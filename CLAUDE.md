@@ -1,0 +1,142 @@
+# CLAUDE.md — working agreement for `fu`
+
+Read this before changing anything here. It is the standing context for every agent
+session in this repository. When it is wrong, fix it in the same commit that makes it
+wrong.
+
+## What this is
+
+`fu` computes a Barra-style cross-sectional equity factor model from the fafnir
+warehouse: raw descriptors, exposures, factor returns, specific returns, a simple risk
+model and factor-mimicking index levels. It reads through `duk` and writes run
+artifacts (Parquet files plus a manifest) that fafnir's loader ingests. It is a Python
+package and a non-interactive CLI, Linux only.
+
+The numbers feed portfolio attribution and risk analysis. **A silently wrong number is
+the worst failure this repository can have** — worse than a crash, worse than a missing
+feature. When in doubt, refuse and explain.
+
+## Status
+
+| Area | Milestone | State |
+|---|---|---|
+| Package, CLI shell, manifest contract, CI, release automation | M1 | **built** |
+| Data layer, universe, descriptors, exposures | M4 | not built |
+| Estimation, risk model, indices, artifact writer | M5 | not built |
+| Diagnostics and the analysis library | M8 | not built |
+| Factor lifecycle commands and skills | M10 | not built |
+
+Keep this table current. `ROADMAP.md` has the detail.
+
+## The invariants
+
+Breaking one is a bug even if every test passes. If you think one is wrong, write the
+next ADR; do not work around it.
+
+1. **No look-ahead.** Exposures used for date t are known at the close of t−1. A
+   fundamental value is used only from its knowledge date, never from its period end.
+   The leakage test (docs/test-strategy.md) changes data dated after t and requires
+   outputs at t to be unchanged; a new input path is added to that test in the same
+   commit.
+2. **The warehouse is read only through `duk`, and only in `fu.data`.** No SQL, no
+   database driver, no knowledge of fafnir's tables anywhere else. A capability `duk`
+   lacks is added to `duk`, in fafnir.
+3. **fu never writes to a database.** Its only output is a run artifact on disk.
+4. **Every run is traceable.** The manifest records the fu version, git commit,
+   configuration hash and the lineage block of every read. Do not add an input that
+   bypasses the manifest.
+5. **No silent defaults and no stubs that pretend to work.** Missing data is imputed
+   only by a recorded rule and is flagged. Unbuilt code raises `NotImplementedError`
+   naming its milestone (`fu._planned.planned`). Never return a zero, an empty frame or
+   a plausible value in place of an answer.
+6. **A published model version is immutable.** Any change that alters outputs — the
+   factor set, a parameter, the universe rule, a descriptor definition — is a new model
+   version (ADR 0009).
+7. **Deterministic.** The same inputs, configuration and code give the same artifact.
+   No wall-clock or locale dependence in computed values, no unordered iteration in
+   output.
+8. **`fu.diagnostics.regression` imports nothing else from fu** (ADR 0008). A test
+   holds it to that.
+9. **The CLI is an interface.** `--format json` output and the exit codes
+   (`fu.errors.ExitCode`) are read by the daily pipeline. Changing either is a breaking
+   change.
+10. **The manifest contract is shared with fafnir.** `src/fu/artifacts/schema/` is a
+    vendored copy of fafnir's `doc/schemas/factor-manifest.schema.json`. Change it only
+    together with fafnir, and raise `contract_version` for a breaking change.
+
+## Commands
+
+```bash
+scripts/bootstrap.sh        # create .venv, install fu editable with the dev tools
+make check                  # everything CI runs: lint, types, tests, the version gate
+make lint | types | test    # one at a time
+make format                 # apply ruff's fixes
+make version                # this branch's version, main's, the last tag
+make bump BUMP=minor        # set the version this branch releases
+fu --version
+fu --format json manifest validate path/to/manifest.json
+```
+
+Exit codes: `0` ok · `1` unexpected error, or a command not built yet · `2` usage ·
+`3` input unavailable or invalid · `4` output invariant failed · `5` diagnostic
+threshold breached · `6` reproduction mismatch.
+
+## Releases
+
+**Every version that reaches `main` is a release** (ADR 0001). The version is written
+once, `__version__` in `src/fu/__init__.py`. A pull request that changes what ships
+(`src/` or `pyproject.toml`) raises it with `make bump`, which also turns
+`CHANGELOG.md`'s `[Unreleased]` into the release's dated section. CI's `version` job is
+the gate; merging publishes `vX.Y.Z`. Never tag by hand. A change that alters computed
+values is at least a minor release while the version is `0.y.z`.
+
+## Where things go
+
+```
+src/fu/
+  data.py          the only module that touches duk
+  universe.py      coverage universe, ESTU, delisting imputation
+  descriptors.py   raw, model-independent descriptors
+  exposures.py     winsorize, standardize, orthogonalize, impute
+  estimation.py    constrained WLS, factor and specific returns, pure-factor weights
+  risk.py          EWMA covariance and specific risk
+  indices.py       factor-mimicking index levels
+  artifacts/       run artifacts, the manifest and its vendored schema
+  diagnostics/     regression.py (generic, no fu imports) and factor.py
+  analysis.py      attribution, risk decomposition, candidate evaluation
+  cli.py           the command; thin
+  errors.py        exit codes and error classes
+tests/             tests and fixtures
+scripts/           bootstrap, install, the version gate, the bump
+docs/adr/          decisions; docs/ holds methodology, test strategy, budgets
+```
+
+Factor math lives in the library modules, never in `cli.py`. Analysis that a skill or
+another tool needs goes in `fu.analysis`, once.
+
+## How to work here
+
+- **Check `docs/adr/` before redesigning anything.** If you disagree, write the next
+  ADR; do not silently revert a decision.
+- **Check `docs/methodology.md` before touching any calculation.** Conventions on
+  timing, units and signs are fixed there.
+- **Tests land with the code they test** and follow `docs/test-strategy.md`: test what
+  can silently produce a wrong number; skip trivial wrappers and coverage chasing. Keep
+  CI to a few minutes.
+- **Stay inside the budgets** in `docs/performance-budgets.md`: process history in date
+  chunks; never hold a full exposure history in memory.
+- **Never commit real warehouse data, run artifacts or credentials.** Fixtures are
+  synthetic.
+- **Ask before** a hard purge of a factor, anything that changes a published model
+  version, and any change to the manifest contract.
+- **Before declaring a task done:** `make check` is green, and a change to what ships
+  carries its version and `CHANGELOG.md` section.
+
+## Reference
+
+- `ROADMAP.md` — milestones; the master roadmap is in rtrimble13/fafnir,
+  `doc/plans/operation-fafnir-master-roadmap.md`.
+- `docs/adr/` — ADRs 0001–0010: package and release, the model, universe and
+  point-in-time rules, industries, the v1 factor set, data in and artifacts out, the
+  risk model, diagnostics and analysis, versioning and lifecycle, agent operability.
+- `docs/methodology.md`, `docs/test-strategy.md`, `docs/performance-budgets.md`.
