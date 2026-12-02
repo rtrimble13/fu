@@ -32,6 +32,9 @@ point-in-time reads in duk, **M6** the loader, **M7** the duk factor API.
 
 ### M1 — Scaffold
 
+**Status: built in 0.1.0**, apart from the one exit criterion that only a merge can
+prove (see below).
+
 R-IDs: R5, R10, R11, R13, R14. Decisions: [ADR 0001](docs/adr/0001-standalone-python-package.md),
 [ADR 0010](docs/adr/0010-agent-operability.md).
 
@@ -50,6 +53,25 @@ Deliverables:
 Exit criteria: a pull request that changes shipped code without a version bump fails CI;
 merging a bumped pull request publishes a release; `make check` passes from a clean
 clone using only `scripts/bootstrap.sh`.
+
+As built:
+
+- Also delivered: `scripts/install.sh`; the run-manifest contract (`fu.artifacts`, the
+  vendored JSON Schema, `fu manifest validate` and a fixture manifest), brought forward
+  from M5 because fafnir's M2 exit criterion needs fu to validate a fixture manifest;
+  the full command surface of ADR 0010, each unbuilt command reporting its milestone
+  with exit status 1.
+- `jsonschema` is a runtime dependency, for manifest validation.
+- Reconciled with fafnir's M2: the manifest and registry schemas are vendored from
+  fafnir's `doc/schemas/`, the model hash (`fu.artifacts.config_hash`) reproduces
+  fafnir's, and a manifest names its model by name, version and hash (ADR 0006,
+  amendment of 2026-12-02).
+- Verified locally: `make check` from a clean clone after `scripts/bootstrap.sh`, and
+  the version gate failing a shipped change without a bump.
+- **Not yet proven:** that merging publishes a release. The release workflow first runs
+  on the merge of this milestone's pull request; check that `v0.1.0` appears.
+- Deferred: `docs/runbooks/` (M10) and the usage guides (M12), listed in
+  `docs/README.md`.
 
 ### M4 — Exposure engine
 
