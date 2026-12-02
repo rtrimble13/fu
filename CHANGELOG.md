@@ -25,3 +25,6 @@ The scaffold (roadmap milestone M1). Nothing is computed yet.
   `NotImplementedError` naming their milestone.
 - Release automation: one version literal, `make bump`, a version gate in CI, and a
   tag and GitHub release on merge to `main`.
+- The model hash writes a number with an integral value as an integer, so `5.0`
+  and `5` are one number with one hash; a factor's absent or null optional fields
+  hash as their defaults; the manifest's `summary` refuses unknown keys.

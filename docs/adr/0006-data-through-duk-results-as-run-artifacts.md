@@ -137,3 +137,20 @@ built side by side and their two drafts of the manifest were compared.
    reproduces the hash fafnir publishes for its example model.
 
 R-IDs: R6, R9, R12.
+
+### Later the same day: three weaknesses in the contract, closed
+
+Reproducing the hash showed three places where the contract could fail silently.
+All three were fixed in fafnir first and refreshed here.
+
+1. **One spelling per number.** `5.0` and `5` used to hash differently, so a
+   configuration that passed through a tool that drops or adds a trailing `.0`
+   would have changed its model's identity. A number with an integral value is now
+   written as an integer in the canonical form; any other number is written in its
+   shortest form that reads back to the same value.
+2. **Defaults are applied inside the hash.** A factor's `definition_version`,
+   `orthogonalize_against` and `descriptor_weights` hash the same whether absent,
+   null or spelled as their empty values, on both sides, and each side tests it.
+3. **The manifest's `summary` is closed.** An unknown key is refused, so a
+   misspelled count cannot pass unread.
+

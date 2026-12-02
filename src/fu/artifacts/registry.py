@@ -22,15 +22,39 @@ from importlib import resources
 from typing import Any
 
 
+def _canonical_value(value: Any) -> Any:
+    """One spelling per number: a float with an integral value becomes an int.
+
+    ``5.0`` and ``5`` are the same number and must hash the same, whatever wrote
+    the file (JSONB, a YAML reader, another language's JSON writer). Other floats
+    are left for ``json`` to write in their shortest round-trip form. Booleans are
+    not numbers. This mirrors ``fafnir.factor.registry`` exactly.
+    """
+    if isinstance(value, Mapping):
+        return {key: _canonical_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical_value(item) for item in value]
+    if isinstance(value, bool) or not isinstance(value, float):
+        return value
+    if value != value or value in (float("inf"), float("-inf")):
+        raise ValueError("NaN and infinities have no canonical JSON form")
+    return int(value) if value.is_integer() else value
+
+
 def canonical_json(value: Any) -> str:
     """``value`` as the one JSON text a hash is taken over.
 
     Object keys sorted, ``,`` and ``:`` as separators with no whitespace, non-ASCII
-    characters written as themselves, numbers as Python's ``json`` writes them. NaN
-    and the infinities are refused with ``ValueError``.
+    characters written as themselves, a number with an integral value written as an
+    integer (``5.0`` as ``5``) and any other number in its shortest round-trip form.
+    NaN and the infinities are refused with ``ValueError``.
     """
     return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        _canonical_value(value),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
     )
 
 
@@ -40,7 +64,7 @@ def model_document(model: Mapping[str, Any]) -> dict[str, Any]:
     Exactly four keys: ``model_family``, ``start_date`` (``YYYY-MM-DD``), ``config``
     and ``factors``. The factors are in ``position`` order, each with exactly
     ``code``, ``role``, ``position``, ``definition_version`` (empty string when
-    absent), ``orthogonalize_against`` (a list of codes, in order; empty when absent)
+    absent or null), ``orthogonalize_against`` (a list of codes, in order; empty when absent)
     and ``descriptor_weights`` (an object; empty when absent). The name, the version
     label, the status and the index definitions are left out: none changes a number.
     A changed factor set is therefore a changed document and a changed hash.

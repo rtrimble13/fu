@@ -19,7 +19,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 REGISTRY = FIXTURES / "factor-registry.example.json"
 # The hash fafnir's doc/operations.md ("The model hash") states for that file's model,
 # and which a test pins on fafnir's side too.
-EXAMPLE_HASH = "986b2c36a2efa3d98b72e3c0fae830020b0fcf05f9e5f159d2ec6c306d6b3270"
+EXAMPLE_HASH = "96a1667afc6f0701f16651c7d8b9e21f3890043ac97a227310d192ff585a6eda"
 
 # The schemas under src/fu/artifacts/schema/ are byte-for-byte copies of
 # rtrimble13/fafnir doc/schemas/*.schema.json, which are authoritative. Never edit the
@@ -29,7 +29,7 @@ EXAMPLE_HASH = "986b2c36a2efa3d98b72e3c0fae830020b0fcf05f9e5f159d2ec6c306d6b3270
 # then update these checksums, the code that reads the changed fields, and CHANGELOG.md.
 VENDORED_SHA256 = {
     "factor-manifest.schema.json": (
-        "d22d3383c76f384e818400153e7fbe858987974a6f6b554ba8ab51f8d95ab029"
+        "e72b0b2b3b7de012ee25eb07263dccfdb24edb5d462d76846d372dd0c63279ae"
     ),
     "factor-registry.schema.json": (
         "77a1d0bc5b953a16ae1997c94a61881d96c8aaefb9bd77a44e9913301e59f592"
@@ -93,6 +93,29 @@ def test_absent_optional_factor_fields_hash_as_their_empty_values(
 
 
 def test_canonical_json_form() -> None:
-    assert canonical_json({"b": 1.0, "a": ["é", 2]}) == '{"a":["é",2],"b":1.0}'
-    with pytest.raises(ValueError):
-        canonical_json({"x": float("nan")})
+    # One spelling per number: 5.0 and 5 are the same number and hash the same.
+    assert canonical_json({"b": 1.0, "a": ["é", 2, 0.25]}) == '{"a":["é",2,0.25],"b":1}'
+    assert canonical_json({"flag": True}) == '{"flag":true}'
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            canonical_json({"x": bad})
+
+
+def test_a_respelled_config_keeps_its_hash(registry: dict[str, Any]) -> None:
+    model = registry["models"][0]
+    respelled = json.loads(
+        json.dumps(model),
+        parse_float=lambda t: int(float(t)) if float(t).is_integer() else float(t),
+    )
+    assert config_hash(respelled) == config_hash(model) == EXAMPLE_HASH
+
+
+def test_a_misspelled_summary_key_is_refused() -> None:
+    from fu.artifacts.manifest import validate_manifest  # noqa: PLC0415
+    from fu.errors import InputError  # noqa: PLC0415
+
+    example = json.loads((REGISTRY.parent / "factor-manifest.example.json").read_text("utf-8"))
+    validate_manifest(example)
+    example["summary"]["sesions"] = 3
+    with pytest.raises(InputError):
+        validate_manifest(example)
