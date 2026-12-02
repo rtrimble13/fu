@@ -1,0 +1,100 @@
+# ADR 0006: Data comes in through duk; results go out as run artifacts
+
+- Status: Accepted
+- Date: 2026-12-02
+- Related: [ADR 0003](0003-universe-and-point-in-time-rules.md),
+  [ADR 0009](0009-model-versioning-factor-lifecycle-retention.md),
+  [test strategy](../test-strategy.md); fafnir ADR 0009 (`mart` is the read seam), and the
+  fafnir ADRs for bulk panel reads, the factor store and the factor loader (master
+  roadmap milestones M2, M3, M6)
+- R-IDs: R2, R5, R6, R11
+
+## Context
+
+fu needs large point-in-time panels from the fafnir warehouse and must deliver large
+results back to it. The requirement behind both is lineage (R6): any stored value must be
+traceable to the source rows, code version and configuration that produced it.
+
+- `duk` is the warehouse's read utility and the one place its point-in-time rules are
+  implemented. When this was decided, it read prices one security at a time, had no
+  bulk panel read, and reported nothing about which loads its answers came from.
+- fafnir's rule is that clients read only its `mart` schema, and only through `duk`.
+- The warehouse host is small. Security-level factor data is stored there as Parquet
+  files that fafnir owns, with small result tables in Postgres.
+
+## Decision
+
+### Reading
+
+1. **fu reads the warehouse only through `duk`.** No SQL, no database driver, no
+   knowledge of fafnir's tables. All of it sits in one module, `fu.data`.
+2. **fu uses duk's bulk panel reads**, which fafnir adds for this purpose:
+   prices, total returns, volume and market cap for all securities over a date range;
+   every statement version with its `known_from` for a set of line items (fu performs
+   the as-of join in memory); universe and lifecycle, including delisting reasons;
+   classification as of dates; Treasury rates and the trading calendar.
+3. **Every read returns a lineage block**: the source relations, the latest load
+   identifier or load stamp behind the answer, and the as-of time. fu copies each block
+   into the run manifest.
+4. **Production runs use duk over a database connection on the host.** The HTTP API's
+   30-second limit and JSON wire suit small research pulls, not a backfill.
+5. A capability `duk` lacks is added to `duk`, in fafnir. It is not worked around in fu.
+
+### Writing
+
+6. **fu writes files, never the database.** It holds no write credentials. Each run
+   writes a *run artifact*: a directory of Parquet files plus one manifest.
+7. **The artifact contract.**
+
+   | File | Contents |
+   |---|---|
+   | `descriptor/year=YYYY/*.parquet` | Model-independent. `security_id`, `date`, one float32 column per descriptor, knowledge-date columns for fundamental inputs |
+   | `exposure/model=<model_id>/year=YYYY/*.parquet` | `security_id`, `date`, transformed and neutralized exposure columns, industry code, `in_estu`, an imputed-values bitmask, regression weight, specific return, specific risk |
+   | `factor_return.parquet` | Factor, date, return, standard error, t-statistic |
+   | `regression_stat.parquet` | Date, observations, R-squared, adjusted R-squared, condition number |
+   | `factor_covariance.parquet` | Date and the packed upper triangle of the covariance matrix |
+   | `index_level.parquet` | Index, date, level, return |
+   | `diagnostic.parquet` | Summary diagnostics by date |
+   | `manifest.json` | See below |
+
+   Security-level files are compressed with zstd and sorted by `security_id` then `date`.
+8. **The manifest** carries: a `run_id`; the run type (daily, backfill or research); the
+   model id and version; the date range; the fu version and git commit; the hash of the
+   full model configuration; the lineage block of every read (the *input snapshot
+   markers*); for every file its path, schema, row count and SHA-256 checksum; start and
+   end times; and the host.
+9. **fafnir's loader takes it from there.** It validates the manifest and schemas, stages
+   the files, runs data-quality checks, and promotes the run in one atomic step keyed on
+   `run_id`. Loading the same run twice changes nothing. fu's responsibility ends at a
+   complete, self-describing artifact.
+10. **The contract is versioned.** The manifest names its contract version. A change to
+    file layout or schema is a coordinated change in both repositories, with a contract
+    test on each side.
+
+### Reproducibility
+
+11. `fu run reproduce <manifest>` re-runs a past run from its manifest against the same
+    input snapshot. Outputs must match the original to within a stated tolerance:
+    identical for flags, counts and identifiers, and within `1e-9` relative for floating
+    values on the same library versions. A mismatch is a failure, not a warning.
+
+## Consequences
+
+- Point-in-time correctness is enforced in one place, `duk`, and recorded per run.
+- fu can be developed and tested without database access, against fixture panels.
+- The artifacts are an audit trail, and for security-level data they are also the stored
+  copy, so nothing is held twice.
+- fu's first real runs wait for fafnir's bulk reads (milestone M3).
+- Reproducing a run exactly requires the same inputs. The warehouse's bitemporal
+  fundamentals support that; prices have no knowledge-time axis, so a later correction
+  to a price changes a re-run. The lineage block makes that visible: a re-run whose
+  input markers differ from the manifest's reports the difference.
+
+## Alternatives considered
+
+- **Direct SQL from fu.** Fastest to build. It breaks fafnir's read seam and puts
+  point-in-time logic in two places.
+- **fu writes to the database through duk.** Fewer moving parts, but fu would need write
+  credentials and there would be no staging gate and no artifact trail.
+- **duk exports files that fu reads.** Unnecessary while fu is Python and can call duk as
+  a library.

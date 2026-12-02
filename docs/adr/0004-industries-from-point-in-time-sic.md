@@ -1,0 +1,81 @@
+# ADR 0004: Industry factors come from point-in-time SEC SIC codes
+
+- Status: Accepted
+- Date: 2026-12-02
+- Related: [ADR 0002](0002-the-model.md), [ADR 0003](0003-universe-and-point-in-time-rules.md);
+  the fafnir ADR that adds classification history from SEC EDGAR (master roadmap
+  milestone M0b)
+- R-IDs: R1, R2, R6
+
+## Context
+
+Industry factors are central to this kind of model: every security has exposure 1 to one
+industry. The classification must be the one that applied on each date. Using today's
+industry for 1999 is look-ahead, and it is simply wrong for a company that changed its
+business.
+
+Discovery found that the warehouse held classification only as of today, with no
+history, and that it was weak for dead companies: about 2,100 delisted securities had no
+sector, and a spot check found Enron filed under capital markets. Licensed
+classifications such as GICS are out of scope because buying data is out of scope.
+
+The owner decided that point-in-time classification is a prerequisite: no backfill until
+it exists. The source is the SEC's EDGAR system. Every filing's header carries the
+Standard Industrial Classification (SIC) code the SEC had assigned to the filer. A
+sampling check of 42 companies, four annual reports each across their history, confirmed
+that the header code is the code *at filing time* and changes with the business:
+MicroStrategy 7372 then 6199; Amazon 2731 in 1998 then 5961; Enron 5172 through 2000
+then 6211 in 2001; Corning 3220, then 3661, then 3357. Coverage reaches back to
+1994-1997 where filings exist.
+
+fafnir loads this history and serves it as of any date. This ADR decides how fu turns it
+into industry factors.
+
+## Decision
+
+1. **Source.** fu reads each security's SIC code as of the exposure date from fafnir,
+   through `duk`. It never reads a current-only classification.
+2. **Mapping.** SIC code, to the Fama-French 49 industries (a published, rule-based
+   mapping from SIC ranges), to about 30 model industries.
+3. **Minimum size.** A model industry must hold at least 20 ESTU names. An industry
+   thinner than that is merged into its nearest neighbour.
+4. **The merge map is data, not code.** The SIC-to-49 table and the 49-to-model table are
+   versioned files in fu, recorded in the model configuration and covered by its hash.
+   The map is fixed for a model version; it is not re-derived each day. It is built once
+   from ESTU counts over the whole history, so that no industry falls below the minimum
+   for long, and the build is recorded.
+5. **Exposure.** Membership is 0 or 1. Fractional membership across several industries
+   would need a new ADR.
+6. **Before the first matched filing.** A security's earliest known code is carried back
+   to its first trading date, and those rows are flagged as carried back.
+7. **No code at all.** A security with no SIC history (for example, no match between its
+   warehouse identity and an SEC filer) is outside the ESTU. It still gets style
+   exposures; its industry is imputed as unclassified and it takes no part in the
+   regression.
+8. **SIC codes with no Fama-French industry** go to a recorded "other" bucket, which is
+   subject to the same minimum size.
+
+## Consequences
+
+- Industry factors have no classification look-ahead from the first filing onward.
+- The backfill cannot start until fafnir's classification history is loaded and reviewed.
+  This moves schedule risk to the front of the project.
+- SEC-assigned SIC is coarser than a commercial classification and sometimes odd: Enron
+  ends its life under a broker-dealer code, and some manufacturers sit under wholesale
+  codes. The methodology guide says so. The diagnostics report industry counts and flag
+  thin or fast-changing industries.
+- Carried-back codes are a mild, flagged form of look-ahead for the months before a
+  company's first electronic filing. The share of ESTU cap resting on them is a reported
+  diagnostic.
+- Changing the mapping changes model outputs, so it is a new model version.
+
+## Alternatives considered
+
+- **Today's classification applied to all history.** This was the first recommendation
+  for v1, as a documented compromise. The owner chose to remove the look-ahead instead.
+- **The warehouse's 11 current sectors.** Simplest, coarsest, same look-ahead.
+- **Licensed GICS.** Out of scope.
+- **A custom text- or return-based classification.** A research project in itself; could
+  enter later as a new model version.
+- **Raw two-digit SIC groups.** Rejected: many groups are too thin, and the Fama-French
+  grouping is a documented standard built for this use.

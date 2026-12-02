@@ -1,0 +1,169 @@
+# fu roadmap
+
+fu is one of several repositories in a single project: adding a factor database to the
+fafnir market-data warehouse. The project's milestones are numbered once, in the master
+roadmap, and this file uses those numbers:
+[`doc/plans/operation-fafnir-master-roadmap.md` in rtrimble13/fafnir](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-master-roadmap.md).
+
+Status on 2026-12-02: **planning complete, nothing built.** The decisions are in
+[`docs/adr/`](docs/adr/README.md).
+
+Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
+Barra-style model; R2 to R4 stored exposures, factor returns and index levels; R5 fu
+itself; R6 lineage; R7 the duk factor API; R8 diagnostics; R9 adding and removing
+factors; R10 documentation; R11 automation; R12 tests; R13 roadmaps and ADRs; R14 fu's
+scaffolding; R15 skills.
+
+## Milestones in this repository
+
+| ID | Milestone | Depends on | Status |
+|---|---|---|---|
+| M1 | Scaffold | — | not started |
+| M4 | Exposure engine | M1; fafnir M3 | not started |
+| M5 | Estimation engine, risk model, run artifacts | M4 | not started |
+| M8 | Diagnostics and analysis library | M5; fafnir M6 | not started |
+| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | not started |
+| M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | not started |
+| M12 | Documentation and handover (fu's part) | all | not started |
+
+The fafnir milestones fu waits on: **M0a** Treasury rates, **M0b** point-in-time
+classification from SEC EDGAR, **M2** the factor schema and store, **M3** bulk
+point-in-time reads in duk, **M6** the loader, **M7** the duk factor API.
+
+### M1 — Scaffold
+
+R-IDs: R5, R10, R11, R13, R14. Decisions: [ADR 0001](docs/adr/0001-standalone-python-package.md),
+[ADR 0010](docs/adr/0010-agent-operability.md).
+
+Deliverables:
+
+- `pyproject.toml`, `src/fu/` package skeleton with the module layout (`fu.data`,
+  `fu.universe`, `fu.descriptors`, `fu.exposures`, `fu.estimation`, `fu.risk`,
+  `fu.indices`, `fu.artifacts`, `fu.diagnostics.regression`, `fu.diagnostics.factor`,
+  `fu.analysis`, `fu.cli`) and a `fu --version` command.
+- `scripts/bootstrap.sh`, a `Makefile` (`install`, `lint`, `types`, `test`, `check`,
+  `bump`, `version`).
+- CI on Linux: lint, type check, tests, the version gate.
+- Release automation: one version literal, `make bump`, tag and GitHub release on merge.
+- `CLAUDE.md`, `CHANGELOG.md`, a documentation skeleton, the ADR index.
+
+Exit criteria: a pull request that changes shipped code without a version bump fails CI;
+merging a bumped pull request publishes a release; `make check` passes from a clean
+clone using only `scripts/bootstrap.sh`.
+
+### M4 — Exposure engine
+
+R-IDs: R1, R2, R5, R6, R9, R12. Decisions: ADRs
+[0003](docs/adr/0003-universe-and-point-in-time-rules.md),
+[0004](docs/adr/0004-industries-from-point-in-time-sic.md),
+[0005](docs/adr/0005-v1-factor-set-and-history-start.md),
+[0006](docs/adr/0006-data-through-duk-results-as-run-artifacts.md).
+
+Deliverables:
+
+- `fu.data`: the only module that calls duk; returns panels plus lineage blocks. A
+  fixture implementation for tests.
+- `fu.universe`: coverage universe, the monthly-reviewed ESTU, delisting-return
+  imputation.
+- The descriptor framework: a descriptor is a registered function declaring its inputs
+  and lookback, so adding one needs no change elsewhere.
+- The v1 descriptors, the industry mapping tables, and the pipeline: winsorize,
+  standardize, combine, orthogonalize, impute.
+- The frozen golden fixture (about 50 securities by 60 days) and the first tests: moment
+  invariants and the point-in-time leakage test.
+- Each factor's first fully observed date, measured and recorded.
+
+Exit criteria: exposures for the fixture match the golden values; ESTU moments hold
+(cap-weighted mean 0, standard deviation 1) to tolerance; the leakage test passes;
+fundamental descriptors agree with the warehouse's screening panel at sampled month-ends
+within a stated tolerance, with differences explained.
+
+### M5 — Estimation engine, risk model, run artifacts
+
+R-IDs: R1, R2, R3, R4, R6, R12. Decisions: ADRs [0002](docs/adr/0002-the-model.md),
+[0006](docs/adr/0006-data-through-duk-results-as-run-artifacts.md),
+[0007](docs/adr/0007-simple-risk-model.md).
+
+Deliverables:
+
+- Constrained weighted least squares; factor returns with standard errors and
+  t-statistics; specific returns; regression statistics.
+- Pure-factor portfolio weights and index levels.
+- EWMA factor covariance and specific risk with the structural fallback.
+- The run-artifact writer and manifest, `fu compute`, `fu backfill`, `fu run reproduce`.
+- The synthetic recovery test, the estimation invariants and the artifact contract test.
+
+Exit criteria: the synthetic recovery test recovers known factor returns within
+tolerance; the industry constraint, pure-factor exposures and index consistency hold to
+tolerance; a run reproduced from its manifest matches; one year for the full universe
+runs inside the budgets.
+
+### M8 — Diagnostics and analysis library
+
+R-IDs: R8, R9, R12, R15. Decision: [ADR 0008](docs/adr/0008-diagnostics-and-analysis-library.md).
+
+Deliverables: `fu.diagnostics.regression` and `fu.diagnostics.factor`; `fu diagnose` with
+thresholds and reports; `fu.analysis` (attribution, risk decomposition, candidate-factor
+evaluation) and `fu factor evaluate`.
+
+Exit criteria: the generic layer imports nothing from fu (tested); attribution and risk
+decomposition reconcile to totals within tolerance on the fixture; a threshold breach
+produces exit code 5 and a JSON list of breaches.
+
+### M9 — Backfill (fu's part)
+
+R-IDs: R1, R2, R3, R4, R6, R8.
+
+1. A one-year pilot for the full universe, loaded into fafnir's development store.
+2. A review of the pilot's diagnostics with the owner, including the descriptor weights
+   and the question of return trimming.
+3. An independent audit: a reviewer with no part in writing the estimation code checks it
+   against the methodology and the point-in-time rules.
+4. The full history from 1999-01-04, in resumable chunks.
+
+Exit criteria: audit findings closed; the full backfill completes within the budget;
+measured disk and memory use are reported against the estimates.
+
+### M10 — Daily automation and the factor-lifecycle skills (fu's part)
+
+R-IDs: R9, R10, R11, R15. Decisions: ADRs
+[0009](docs/adr/0009-model-versioning-factor-lifecycle-retention.md),
+[0010](docs/adr/0010-agent-operability.md).
+
+Deliverables: `fu factor add`, `fu factor retire`, `fu model new`, `fu index rebuild`;
+the add-factor and retire-factor skills under `.claude/skills/`; runbooks. fafnir owns
+the systemd unit and the daily operations skill.
+
+Exit criteria: the daily run completes under the scheduler inside the time and memory
+budgets; an agent has run the add-factor and retire-factor skills end to end on at least
+one real factor.
+
+### M12 — Documentation and handover (fu's part)
+
+R-IDs: R10, R13.
+
+Deliverables: the methodology guide completed from its
+[planning draft](docs/methodology.md); usage guides with runnable examples for the CLI
+and library, adding a factor, reading diagnostics and attribution; fu's rows of the
+project's traceability matrix; this roadmap brought up to date.
+
+Exit criteria: every example in the guides runs in CI or against the fixture.
+
+## Later
+
+Not in this project. Each would be its own ADR and, where it changes outputs, its own
+model version.
+
+- **Advanced risk adjustments**: Newey-West serial-correlation adjustment, a
+  volatility-regime adjustment, eigenfactor adjustment, Bayesian shrinkage of specific
+  risk. Ordered by what the v1 bias statistics show.
+- **A wider factor library**: more technical and fundamental factors, through the
+  add-factor workflow.
+- **Other index constructions**: quintile long-short and investable portfolios on the
+  same factors.
+- **A statistical (PCA) model family**: the `model_family` field is reserved for it.
+- **Return trimming and alternative regression weights**, if the pilot review calls for
+  them.
+- **C++ kernels**, only if a measured run misses a budget.
+- **Extraction of the generic regression diagnostics** into their own package, when a
+  second consumer exists.

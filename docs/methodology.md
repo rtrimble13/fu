@@ -1,0 +1,136 @@
+# fu methodology
+
+> **Planning draft, 2026-12-02.** This outline states the methodology the accepted ADRs
+> commit to. Nothing here has been built or measured yet. It is completed, with measured
+> start dates, the final industry list and worked examples, in milestone M12. Where this
+> draft and an ADR disagree, the ADR governs.
+
+## 1. What the model is
+
+`us_equity_v1` is a daily cross-sectional equity factor model for US common stocks, of
+the kind usually called Barra-style ([ADR 0002](adr/0002-the-model.md)). Each security's
+*exposure* to each factor is computed from its own characteristics. Each trading day,
+one regression of that day's security returns on the previous day's exposures estimates
+the *factor returns*. What the factors do not explain is the security's *specific
+return*.
+
+```text
+r_n(t) = f_mkt(t) + sum_i X_n,i(t-1) f_i(t) + sum_s X_n,s(t-1) f_s(t) + u_n(t)
+```
+
+`i` runs over industries and `s` over style factors.
+
+## 2. Conventions
+
+| Item | Convention |
+|---|---|
+| Frequency | Daily, on fafnir's NYSE trading calendar |
+| History | From 1999-01-04 |
+| Timing | Exposures known at the close of `t-1` explain returns over `t` |
+| Date stamps | Exposures carry `t-1`; factor returns, specific returns and index levels carry `t` |
+| Returns | Total returns, as decimals (0.01 = 1%) |
+| Excess returns | Used only inside descriptors that need them (Beta, Residual Volatility, Momentum) |
+| Risk-free rate | 3-month Treasury bill (FRED `DTB3`), converted to a daily simple return, latest value published as of `t-1` |
+| Signs | A high exposure means more of the named characteristic; Short-Term Reversal is minus the recent return |
+
+## 3. Universe
+
+- **Coverage universe**: primary-share-class securities with statements and a
+  point-in-time market cap. Funds and secondary share classes are excluded.
+- **Estimation universe (ESTU)**: US common stock on NYSE, NASDAQ or AMEX, in USD, with a
+  20-day median price of at least $1, at least 60 sessions of history, trading on at
+  least 90% of the last 63 sessions, a point-in-time industry, and size inside the names
+  making up the top 98% of eligible market cap (leaving beyond 99%). Reviewed on the last
+  session of each month.
+
+Details and reasons: [ADR 0003](adr/0003-universe-and-point-in-time-rules.md).
+
+## 4. Point-in-time rules
+
+- A statement value is used only from its knowledge date, never from its period end.
+- Prices, market cap, corporate actions and classification are read as of the date.
+- A delisted security receives one imputed final return, by a rule based on the recorded
+  reason for delisting. Imputed returns are flagged.
+- Changing any input dated after `t` must not change any output for `t` or earlier. This
+  is tested.
+
+## 5. Factors
+
+- **Market**: every security has exposure 1.
+- **Industries**: about 30, from the SEC's SIC code as assigned at the time, mapped
+  through the Fama-French 49 industries; membership is 0 or 1
+  ([ADR 0004](adr/0004-industries-from-point-in-time-sic.md)).
+- **Styles** (14): Size, Nonlinear Size, Beta, Residual Volatility, Momentum, Short-Term
+  Reversal, Value, Earnings Yield, Growth, Leverage, Liquidity, Dividend Yield,
+  Profitability, Investment. The descriptors behind each, with their weights, are in
+  [ADR 0005](adr/0005-v1-factor-set-and-history-start.md).
+
+## 6. From descriptors to exposures
+
+For each date, using that date's cross-section only:
+
+1. Winsorize each descriptor at `median +/- 5 x 1.4826 x MAD` over the ESTU.
+2. Standardize to cap-weighted mean 0 and equal-weighted standard deviation 1 on the ESTU.
+3. Combine descriptors into a style with the recorded weights.
+4. Re-standardize. The result is the **transformed** exposure.
+5. Orthogonalize where the model says so (Residual Volatility on Beta and Size; Nonlinear
+   Size on Size) and re-standardize. The result is the **neutralized** exposure, which
+   equals the transformed exposure for the other styles.
+6. Impute missing exposures from a regression on Size and industry within the ESTU, and
+   flag them.
+
+The regression uses the neutralized exposures. Securities outside the ESTU are scored
+with the ESTU's statistics.
+
+## 7. Estimation
+
+Weighted least squares on the ESTU with weights proportional to the square root of market
+cap. The market and industry columns are collinear, so the solution is made unique by
+requiring the cap-weighted industry factor returns to sum to zero. Outputs per day:
+factor returns with standard errors and t-statistics, specific returns, the number of
+observations, R-squared, adjusted R-squared and the condition number.
+
+## 8. Pure-factor portfolios and indices
+
+The estimator is linear in returns: `f(t) = Omega(t-1) r(t)` with
+`Omega = R (R' X' W X R)^-1 R' X' W`. Each row of `Omega` is a portfolio over the ESTU,
+the pure-factor (factor-mimicking) portfolio, with exposure 1 to its own style and 0 to
+the other styles. Each factor's index compounds its returns:
+`I_k(t) = I_k(t-1) (1 + f_k(t))`, from a base of 100 on the model's first date.
+
+## 9. Risk
+
+- Factor covariance: exponentially weighted, 126-session half-life, from 252 sessions of
+  factor returns.
+- Specific risk: exponentially weighted squared specific returns, 84-session half-life,
+  with a structural fallback for short histories.
+- Security covariance: `X F X' + D`.
+
+This is a deliberately simple model ([ADR 0007](adr/0007-simple-risk-model.md)). It is
+fit for decomposing and comparing risk. It is expected to understate the risk of
+optimized portfolios until the deferred adjustments are added.
+
+## 10. Versions and lineage
+
+A model version is the hash of its full configuration and is never changed once
+published. Every stored value carries a run id; the run's manifest records the code
+version, the configuration hash and what was read from the warehouse
+([ADR 0006](adr/0006-data-through-duk-results-as-run-artifacts.md),
+[ADR 0009](adr/0009-model-versioning-factor-lifecycle-retention.md)).
+
+## 11. Known data limitations
+
+These come from the source data and are stated wherever results are reported.
+
+| Limitation | Effect |
+|---|---|
+| Survivorship floor at 1998 | No history before 1999; nothing to be done without earlier data |
+| Delisting returns are imputed, not observed | Factor returns around failures are estimates; Size, Value and Momentum are the most affected |
+| Market cap steps at filing dates, has no free-float adjustment, and the primary share class carries the whole issuer | Regression weights, cap-weighted means and the Size and Liquidity factors are slightly stale or coarse |
+| Restatements before the warehouse's 2026 backfill are dated to it | Fundamentals read as first reported, which is the conservative point-in-time view |
+| Some knowledge dates are estimated | Used, flagged, and reported as a share of rows |
+| SEC SIC codes are coarse and sometimes odd; securities with no SEC filer match have no history | Industry factors are noisier than with a commercial classification; unclassified names are outside the ESTU |
+| Industry codes carried back before a company's first filing | A mild, flagged look-ahead in early months |
+| Spin-off price adjustment depends on manually maintained rows in the warehouse | Possible one-day return errors on spin-off dates; screened and flagged |
+| Growth needs several fiscal years | Largely imputed in the first years; see its first fully observed date |
+| No risk forecast in the model's first year | The covariance needs 252 sessions of factor returns |

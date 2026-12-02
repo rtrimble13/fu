@@ -1,0 +1,90 @@
+# ADR 0010: fu is operated by agents through a non-interactive CLI
+
+- Status: Accepted
+- Date: 2026-12-02
+- Related: [ADR 0001](0001-standalone-python-package.md),
+  [ADR 0006](0006-data-through-duk-results-as-run-artifacts.md),
+  [ADR 0008](0008-diagnostics-and-analysis-library.md),
+  [ADR 0009](0009-model-versioning-factor-lifecycle-retention.md)
+- R-IDs: R9, R10, R11, R15
+
+## Context
+
+The platform is built and maintained by agents (R11). An agent can run a command and read
+its output; it cannot answer a prompt reliably, interpret prose progress messages, or
+guess whether a run half-finished. Daily production runs on the warehouse host under a
+scheduler, chained after fafnir's nightly load.
+
+The project's skills were split by where they run. Six read-only analysis skills live in
+alpha-tango. The daily operations skill lives in fafnir, beside the loader, timers and
+runbooks it drives. The add-factor and retire-factor workflows mostly change fu's own
+code (a descriptor, its tests, a registry entry, an ADR, a pull request), so they belong
+with that code.
+
+## Decision
+
+1. **Every operation is a non-interactive command.** Nothing prompts. Anything that would
+   need a human answer has a flag that supplies it.
+
+   | Command | Purpose |
+   |---|---|
+   | `fu compute` | Compute a date or date range for a model version and write a run artifact |
+   | `fu backfill` | The same over a long range, in date chunks; resumable and idempotent by date range |
+   | `fu diagnose` | Compute diagnostics for a run; exit non-zero on a threshold breach |
+   | `fu factor add` | Register a factor from its definition and backfill its raw descriptor |
+   | `fu factor evaluate` | Run the research path for a candidate against a model |
+   | `fu factor retire` | Soft-retire a factor; `--purge --yes` for the hard purge |
+   | `fu model new` | Create a new model version from a configuration |
+   | `fu index rebuild` | Rebuild index levels from stored factor returns |
+   | `fu run reproduce` | Re-run a manifest and compare with the original |
+
+2. **Machine-readable output.** With `--format json`, each command prints one JSON object
+   to stdout: status, the run id, what was written, counts, warnings and any threshold
+   breaches. Logs and progress go to stderr.
+3. **Deterministic exit codes.** `0` success; `1` unexpected error; `2` usage error;
+   `3` input data unavailable or failed validation; `4` output validation failed (an
+   invariant did not hold); `5` diagnostic threshold breached; `6` reproduction mismatch.
+   The table is part of the CLI documentation and is covered by tests.
+4. **Re-running is safe.** A command given the same model version, date range and inputs
+   produces the same artifact. A backfill interrupted at any point resumes from its last
+   completed chunk.
+5. **Bounded resources.** Long ranges are processed in date chunks with a lookback buffer,
+   so memory depends on chunk size, not on history. The daily unit runs under a 2 GB
+   memory cap ([performance budgets](../performance-budgets.md)).
+6. **`CLAUDE.md` at the repository root** is the standing instruction file for agents:
+   the commands, the invariants that must never be broken (no look-ahead, immutability of
+   published versions, no database access outside `fu.data`), the guardrails (what needs
+   confirmation), and where the documents are. It is kept current in the same commit as
+   any change that makes it wrong.
+7. **Two skills live in this repository**, under `.claude/skills/`:
+   - **add-factor**: specification, implementation, tests, raw backfill, diagnostics and
+     candidate evaluation, an ADR, a pull request, and promotion into a new model version
+     if wanted.
+   - **retire-factor**: soft retirement keeping lineage; a hard purge only with explicit
+     confirmation.
+
+   Each calls the commands above. The steps that run on the warehouse host (loading a
+   backfill, promoting a run) are handed to fafnir's operations skill and loader; these
+   skills do not duplicate them.
+8. **Runbooks** in `docs/runbooks/` cover what the skills do, in a form a person can
+   follow: adding a factor, retiring a factor, creating a model version, reproducing a
+   run.
+
+## Consequences
+
+- The daily pipeline is a chain of commands whose exit codes decide what happens next.
+- An agent can add a real factor end to end, which is part of the project's definition
+  of done.
+- The skills are versioned and reviewed with the code they edit, so they cannot drift
+  from it. They are not distributed through alpha-tango's marketplace.
+- JSON output and exit codes are an interface. Changing either is a breaking change and
+  is released as one.
+
+## Alternatives considered
+
+- **All skills in alpha-tango.** One catalogue, but the operations skills would sit apart
+  from the code and runbooks they drive and would ship to analysts who cannot run them.
+- **Interactive commands with a `--yes` flag.** The default would still be a prompt.
+  Non-interactive by default is safer under a scheduler.
+- **A long-running service.** Nothing here needs one; batch commands under systemd are
+  simpler to operate and to reason about.
