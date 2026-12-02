@@ -1,0 +1,85 @@
+# fu performance budgets
+
+Status: planning document, 2026-12-02. The budgets were agreed with the owner before any
+code was written. Requirements served: R5, R11.
+
+## The budgets
+
+| Run | Budget |
+|---|---|
+| Daily incremental run, end to end (read, compute, write the artifact, diagnose) | 10 minutes or less |
+| Full-history backfill, 1999 to date | 8 hours or less, resumable |
+| Memory, daily run | Under 1 GB expected; hard cap 2 GB |
+| Memory, backfill | 1 to 1.5 GB peak expected; hard cap 2 GB |
+
+The 2 GB cap is enforced by the scheduler (`MemoryMax=2G` on the systemd unit), because
+fu shares its host with the database.
+
+## What was measured before deciding
+
+A throwaway timing spike, run once on a synthetic panel and never committed:
+
+| Item | Value |
+|---|---|
+| Panel | 525 sessions (one year plus lookback) by 5,300 securities |
+| Model | 20 style factors, 30 industries, market factor, constrained WLS |
+| Rolling descriptors, whole panel | 0.44 s |
+| Winsorize, standardize, orthogonalize, regress, pure-factor weights, specific returns | 16 ms per day |
+| One year, total | 4.6 s |
+| Peak memory (float64 panels) | 0.64 GB |
+| Implied compute for 28 years | about 2 minutes |
+
+The spike left out imputation regressions, diagnostics and all input and output. Real
+runs will be several times slower. Even so, compute is two orders of magnitude inside
+the budgets. This is the evidence for writing fu in Python
+([ADR 0001](adr/0001-standalone-python-package.md)).
+
+**Reading data is the expected bottleneck.** Through the warehouse's HTTP API, one year
+of daily market cap for 1,000 securities took 15.5 seconds, and prices were one request
+per security. Production runs therefore use duk's bulk reads over a database connection
+on the host ([ADR 0006](adr/0006-data-through-duk-results-as-run-artifacts.md)).
+
+The host, measured the same day: 2 vCPU and 3.7 GiB of RAM with about 1 GiB available.
+The plan assumes it is rescaled to 4 vCPU and 8 GB before fu runs there.
+
+## Memory design
+
+Memory must depend on the size of a chunk, never on the length of history.
+
+- **Date chunks with a lookback buffer.** A backfill processes one month at a time. Each
+  chunk loads its own dates plus the lookback its descriptors need (about 13 months of
+  daily data for the longest price window; fundamentals are held as sparse statement
+  versions, not as daily panels).
+- **float32 panels** for stored outputs and for wide intermediate panels. Regression
+  arithmetic is done in float64 on one date's cross-section, which is a few megabytes.
+- **No whole-history object.** No step may hold all dates of the exposure panel at once.
+  At 150 factors that would be about 44 GB.
+- **Streaming writes.** Each chunk writes its Parquet partitions and releases its panels
+  before the next begins.
+- **State carried between chunks** is small and explicit: the exponentially weighted
+  sums for the risk model, the current ESTU membership, and index levels.
+
+Rough sizes: one daily field for 5,300 securities over 13 months is about 12 MB in
+float64. A descriptor stage holding 30 such fields is under 400 MB.
+
+## How each milestone is measured
+
+| Milestone | Measurement | Passes when |
+|---|---|---|
+| M4 exposure engine | Time and peak memory for one year of exposures, full universe, from fixture-scale and then real reads | Inside the daily and backfill budgets pro rata; peak under 1.5 GB |
+| M5 estimation engine | The same, adding regressions, risk and artifact writing | One year in under 15 minutes including I/O (so 28 years fits in 8 hours with margin); peak under 1.5 GB |
+| M8 diagnostics | Added time for `fu diagnose` on a daily run | Daily total still under 10 minutes |
+| M9 pilot | Wall time, peak memory and bytes written for the one-year pilot on the host | Projects to a full backfill of 8 hours or less |
+| M9 full backfill | Wall time, peak memory, disk used | Within budget; reported against the estimates |
+| M10 daily automation | Wall time and peak memory of scheduled runs over two weeks | Every run under 10 minutes and under the 2 GB cap |
+
+Each measurement is recorded in the pull request that closes the milestone.
+
+## If a budget is missed
+
+1. Profile. Find whether the time is in reading, in fu's arithmetic, or in writing.
+2. Reading: fix it in duk's bulk reads, in fafnir.
+3. Arithmetic: vectorize first. Only if that fails, add a compiled kernel with the Python
+   version kept as its tested reference
+   ([ADR 0001](adr/0001-standalone-python-package.md)).
+4. Memory: shorten the chunk before anything else.
