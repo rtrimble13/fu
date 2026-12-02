@@ -60,9 +60,16 @@ next ADR; do not work around it.
 9. **The CLI is an interface.** `--format json` output and the exit codes
    (`fu.errors.ExitCode`) are read by the daily pipeline. Changing either is a breaking
    change.
-10. **The manifest contract is shared with fafnir.** `src/fu/artifacts/schema/` is a
-    vendored copy of fafnir's `doc/schemas/factor-manifest.schema.json`. Change it only
-    together with fafnir, and raise `contract_version` for a breaking change.
+10. **The contracts with fafnir are fafnir's.** `src/fu/artifacts/schema/` holds
+    byte-for-byte copies of fafnir's `doc/schemas/factor-manifest.schema.json` and
+    `factor-registry.schema.json`, and `tests/fixtures/factor-*.example.json` are
+    fafnir's examples. Never edit the copies: change fafnir's files first (a breaking
+    change is a new `contract_version` or `registry_version`), copy them here, and
+    update the checksums in `tests/test_registry.py`, which also says how to refresh.
+11. **The model hash is computed in one place**, `fu.artifacts.registry.config_hash`,
+    by fafnir's rule (the model document: family, start date, configuration and factor
+    list). A manifest names its model by name, version and that hash, never by
+    fafnir's `model_id` (ADR 0006, amendment).
 
 ## Commands
 

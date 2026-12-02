@@ -1,13 +1,19 @@
 """The run manifest: fu's half of the contract with fafnir's factor loader.
 
-The JSON Schema in ``schema/factor-manifest.schema.json`` is vendored from fafnir
-(``doc/schemas/factor-manifest.schema.json``), where the original lives; a test in
-each repository checks a fixture manifest against it (fu ADR 0006, fafnir ADR 0026).
+The JSON Schema in ``schema/factor-manifest.schema.json`` is a byte-for-byte copy of
+fafnir's ``doc/schemas/factor-manifest.schema.json``, the authoritative file; both
+repositories validate the same example manifest against it (fu ADR 0006 and its
+amendment, fafnir ADR 0026). Never edit the copy here: change fafnir's, then refresh.
 
 Validation here has two parts. The schema checks shape. ``validate_manifest`` then
 checks what a schema cannot say: dates are real dates in order, a run ends after it
-starts, no output is listed twice, and a model run and a descriptor-only run each
-carry the datasets they must.
+starts, no output is listed twice, a descriptor-only run lists no model datasets, and
+the exposure files of one artifact sit under one ``model=`` path segment.
+
+The manifest names the model by name, version and ``config_hash``. fu cannot know
+fafnir's ``model_id``, so the ``model=`` segment is fu's own token,
+``<name>.<version>`` (:func:`model_path_token`); the loader stores the files under its
+``model_id``.
 """
 
 from __future__ import annotations
@@ -59,6 +65,16 @@ def manifest_schema() -> dict[str, Any]:
     )
     schema: dict[str, Any] = json.loads(text)
     return schema
+
+
+def model_path_token(name: str, version: str) -> str:
+    """The ``model=`` path segment fu writes for a model version: ``<name>.<version>``.
+
+    ``us_equity_v1`` version ``1`` gives ``us_equity_v1.1``. It tells models apart inside
+    an artifact and nothing more: fafnir's loader finds the model by the manifest's name,
+    version and ``config_hash`` (ADR 0006, amendment of 2026-12-02).
+    """
+    return f"{name}.{version}"
 
 
 def _where(path: Any) -> str:
@@ -117,6 +133,12 @@ def _semantic_problems(m: dict[str, Any]) -> list[str]:
                 if key not in names:
                     problems.append(f"{where}: security-level file has no {key!r} column")
 
+    for i, block in enumerate(m["inputs"]):
+        try:
+            _timestamp(block["read_at"])
+        except ValueError:
+            problems.append(f"inputs/{i}: read_at is not a real timestamp")
+
     if m["model"] is None:
         extra = sorted(datasets & _MODEL_DATASETS)
         if extra:
@@ -124,10 +146,13 @@ def _semantic_problems(m: dict[str, Any]) -> list[str]:
                 "a descriptor-only run (model is null) lists model datasets: " + ", ".join(extra)
             )
     else:
-        model_dir = f"exposure/model={m['model']['model_id']}/"
-        for i, out in enumerate(m["outputs"]):
-            if out["dataset"] == "exposure" and not out["path"].startswith(model_dir):
-                problems.append(f"outputs/{i}: an exposure file must sit under {model_dir}")
+        tokens = sorted(
+            {out["path"].split("/")[1] for out in m["outputs"] if out["dataset"] == "exposure"}
+        )
+        if len(tokens) > 1:
+            problems.append(
+                "exposure files sit under more than one model segment: " + ", ".join(tokens)
+            )
     return problems
 
 

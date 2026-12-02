@@ -62,6 +62,10 @@ As built:
   the full command surface of ADR 0010, each unbuilt command reporting its milestone
   with exit status 1.
 - `jsonschema` is a runtime dependency, for manifest validation.
+- Reconciled with fafnir's M2: the manifest and registry schemas are vendored from
+  fafnir's `doc/schemas/`, the model hash (`fu.artifacts.config_hash`) reproduces
+  fafnir's, and a manifest names its model by name, version and hash (ADR 0006,
+  amendment of 2026-12-02).
 - Verified locally: `make check` from a clean clone after `scripts/bootstrap.sh`, and
   the version gate failing a shipped change without a bump.
 - **Not yet proven:** that merging publishes a release. The release workflow first runs

@@ -14,7 +14,7 @@ import fu
 from fu.cli import PLANNED_COMMANDS, main
 from fu.errors import ExitCode
 
-FIXTURE = Path(__file__).parent / "fixtures" / "manifest_valid.json"
+FIXTURE = Path(__file__).parent / "fixtures" / "factor-manifest.example.json"
 
 
 def test_exit_code_table_is_the_documented_one() -> None:
@@ -44,7 +44,7 @@ def test_json_mode_prints_one_object_on_success(capsys: pytest.CaptureFixture[st
     assert payload["status"] == "ok"
     assert payload["command"] == "manifest validate"
     assert payload["fu_version"] == fu.__version__
-    assert payload["rows"] == 145
+    assert payload["rows"] == 10677
     assert captured.err == ""
 
 

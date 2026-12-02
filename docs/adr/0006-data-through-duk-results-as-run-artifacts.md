@@ -1,7 +1,7 @@
 # ADR 0006: Data comes in through duk; results go out as run artifacts
 
 - Status: Accepted
-- Date: 2026-12-02
+- Date: 2026-12-02 (amended 2026-12-02, see the end)
 - Related: [ADR 0003](0003-universe-and-point-in-time-rules.md),
   [ADR 0009](0009-model-versioning-factor-lifecycle-retention.md),
   [test strategy](../test-strategy.md); fafnir ADR 0009 (`mart` is the read seam), and the
@@ -49,7 +49,7 @@ traceable to the source rows, code version and configuration that produced it.
    | File | Contents |
    |---|---|
    | `descriptor/year=YYYY/*.parquet` | Model-independent. `security_id`, `date`, one float32 column per descriptor, knowledge-date columns for fundamental inputs |
-   | `exposure/model=<model_id>/year=YYYY/*.parquet` | `security_id`, `date`, transformed and neutralized exposure columns, industry code, `in_estu`, an imputed-values bitmask, regression weight, specific return, specific risk |
+   | `exposure/model=<name>.<version>/year=YYYY/*.parquet` (see the amendment) | `security_id`, `date`, transformed and neutralized exposure columns, industry code, `in_estu`, an imputed-values bitmask, regression weight, specific return, specific risk |
    | `factor_return.parquet` | Factor, date, return, standard error, t-statistic |
    | `regression_stat.parquet` | Date, observations, R-squared, adjusted R-squared, condition number |
    | `factor_covariance.parquet` | Date and the packed upper triangle of the covariance matrix |
@@ -98,3 +98,42 @@ traceable to the source rows, code version and configuration that produced it.
   credentials and there would be no staging gate and no artifact trail.
 - **duk exports files that fu reads.** Unnecessary while fu is Python and can call duk as
   a library.
+
+## Amendment 2026-12-02: fafnir's schemas are authoritative, and the model is named, not numbered
+
+Written when fafnir's factor schema (master milestone M2) and fu's scaffold (M1) were
+built side by side and their two drafts of the manifest were compared.
+
+1. **fafnir's `doc/schemas/` is the authoritative contract.** The manifest schema
+   (`factor-manifest.schema.json`, `contract_version` 1) and the registry-file schema
+   (`factor-registry.schema.json`, `registry_version` 1) live in fafnir. fu vendors
+   both, byte for byte, under `src/fu/artifacts/schema/`, and never edits its copies.
+   A test records each copy's sha256, and both repositories validate the same example
+   files. A change is made in fafnir first, under a new version number, then refreshed
+   here.
+2. **Field names are fafnir's.** In particular a lineage block is `read`, `args`,
+   `relations`, `sources[]` (each with `relation`, `max_ingestion_run_id`,
+   `latest_loaded_at`), `read_at` and `fafnir_version`; the code block is `fu_version`
+   and `fu_git_sha`. Where decision 8 or 9 above describes these in other words, the
+   schema governs.
+3. **The manifest identifies the model by name, version and `config_hash`.** fu cannot
+   know fafnir's `model_id`: that number exists only after fafnir has loaded the
+   registry file. `model.model_id` is optional in the manifest, and the loader refuses
+   one that names a different model.
+4. **The exposure path segment is fu's own token, `model=<name>.<version>`**, for
+   example `exposure/model=us_equity_v1.1/year=2026/...`
+   (`fu.artifacts.model_path_token`). It only tells models apart inside one artifact.
+   fafnir's loader resolves the model from the manifest and stores the files under its
+   own `model_id`. This replaces `model=<model_id>` in decision 7. The validator
+   requires that all exposure files of one artifact share one segment.
+5. **`config_hash` is the hash of the model document, not of the configuration alone.**
+   The document is the model family, the start date, the configuration and the factor
+   list in position order (each factor's code, role, position, definition version,
+   orthogonalization and descriptor weights), serialised as canonical JSON and hashed
+   with sha256. A changed factor set is therefore a changed hash, which is what
+   [ADR 0009](0009-model-versioning-factor-lifecycle-retention.md) requires of a model
+   version. The rule is stated in fafnir's `doc/operations.md` ("The model hash");
+   `fu.artifacts.registry.config_hash` is the one place fu computes it, and a test
+   reproduces the hash fafnir publishes for its example model.
+
+R-IDs: R6, R9, R12.

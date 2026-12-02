@@ -14,7 +14,10 @@ The scaffold (roadmap milestone M1). Nothing is computed yet.
 - The `fu` package and command, installable with pip on Linux, Python 3.11 or later.
 - `fu --version`, and `--format json` output with the exit-code table of ADR 0010.
 - `fu manifest validate`: checks a run manifest against the artifact contract
-  (contract version 1) that fafnir's factor loader reads.
+  (contract version 1) that fafnir's factor loader reads. The schema, and the
+  registry-file schema beside it, are copies of fafnir's authoritative files.
+- `fu.artifacts.config_hash`: the hash that identifies a model version to fafnir,
+  taken over the model document (configuration plus factor list).
 - The command surface of ADR 0010 (`compute`, `backfill`, `diagnose`, `factor`,
   `model`, `index`, `run`) is present and reports the milestone that delivers each
   command; none of them does anything yet.
