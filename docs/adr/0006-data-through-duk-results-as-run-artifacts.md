@@ -67,7 +67,7 @@ traceable to the source rows, code version and configuration that produced it.
    the files, runs data-quality checks, and promotes the run in one atomic step keyed on
    `run_id`. Loading the same run twice changes nothing. fu's responsibility ends at a
    complete, self-describing artifact.
-10. **The contract is versioned.** The manifest names its contract version. A change to
+10. **The contract is versioned.** The manifest carries the field `contract_version` (value 1 for this layout), the name fafnir's loader reads (fafnir ADR 0026). A change to
     file layout or schema is a coordinated change in both repositories, with a contract
     test on each side.
 
