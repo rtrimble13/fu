@@ -69,3 +69,30 @@ layers of refinement on top of the basic estimates.
   Building them before the simple model's bias statistics exist would be guessing.
 - **Separate half-lives for volatilities and correlations.** A common refinement; deferred
   with the others so that v1 has one parameter to reason about.
+
+## Amendment 2026-12-03: what building the risk model fixed
+
+Recorded when M5 was built.
+
+1. **Complete sessions.** The factor covariance adds a session's outer product only
+   when every factor of the model has a return that session; every session still
+   decays the sums. Every pair therefore shares one weight, and the matrix is positive
+   semi-definite by construction. Pairwise sums (each pair over the sessions both were
+   present) were built first and dropped: when a factor misses a stretch of days they
+   drift from positive semi-definite, and the fix would have been to alter the matrix.
+   The cost is that the 252-session minimum counts complete sessions, so where a style
+   is absent early in history (fewer than 30 observed ESTU values) the first covariance
+   comes later than a year after the model's start. A session with an absent factor is
+   recorded in that day's diagnostics.
+2. **Mean zero.** Both EWMAs are of raw products, not of deviations from a mean.
+3. **Specific risk's minimum history** is `specific_min_obs = 63` specific returns.
+4. **The structural fallback** is a weighted regression (weights the square root of
+   cap) of log own-history volatility on the style exposures present that day and
+   industry dummies, fitted on the day's ESTU securities with own history, scaled by
+   Duan's smearing factor (the mean of the exponentiated residuals). A security it
+   cannot score (no exposures, an industry with no fitted name, too few names to fit)
+   has no forecast that day, which is recorded.
+5. **Bias statistics** are diagnostics and are built in M8 with the rest of them.
+6. **Storage.** The covariance is stored per date at daily horizon, packed upper
+   triangle in the model's factor order; specific risk is a daily volatility in each
+   exposure row.

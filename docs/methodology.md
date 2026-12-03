@@ -83,7 +83,17 @@ For each date, using that date's cross-section only:
    cap-weighted mean 0 and standard deviation 1 on the ESTU exactly.
 
 The regression uses the final exposures. Securities outside the ESTU are scored with the
-ESTU's statistics. Nonlinear Size is the cube of the standardized Size exposure. A style
+ESTU's statistics.
+
+**What is stored.** Every style's final exposure is stored. Its transformed exposure is
+stored as a second column only where it is a different variable, the orthogonalized
+styles (Residual Volatility, Nonlinear Size). For Size the two are the same. For every
+other style the transformed exposure is recovered exactly from the final one: on rows
+not imputed, `transformed = final * scale + shift`, with the date's step-7 shift and
+scale stored in the run's diagnostics; imputed rows have no transformed value. The rule
+is part of the model configuration
+([ADR 0006, amendment](adr/0006-data-through-duk-results-as-run-artifacts.md#amendment-2026-12-03-what-building-the-run-fixed),
+item 4). Nonlinear Size is the cube of the standardized Size exposure. A style
 with fewer than 30 observed ESTU values on a date is absent that date: missing, reported,
 never filled with a default.
 
@@ -96,10 +106,20 @@ universe's, so raw descriptors stay model-independent.
 ## 7. Estimation
 
 Weighted least squares on the ESTU with weights proportional to the square root of market
-cap. The market and industry columns are collinear, so the solution is made unique by
-requiring the cap-weighted industry factor returns to sum to zero. Outputs per day:
-factor returns with standard errors and t-statistics, specific returns, the number of
-observations, R-squared, adjusted R-squared and the condition number.
+cap at `t-1`. The market and industry columns are collinear, so the solution is made
+unique by requiring the cap-weighted industry factor returns to sum to zero, the shares
+being each industry's part of the regression rows' cap. Outputs per day: factor returns
+with classical WLS standard errors and t-statistics, specific returns, the number of
+observations, R-squared, adjusted R-squared and the condition number of the restricted
+normal matrix.
+
+The regression takes one-session total returns only. A return at or below -100% or above
++500% is screened out as a data error and flagged; a return spanning a halt is left out;
+an imputed delisting return enters on the session it is placed. A factor the day cannot
+estimate (a style with no exposures, an industry with no regression member) is absent
+that day and reported, never zero. Every covered security gets a specific return; a
+security that leaves the coverage universe on a day it had a return gets an exit row
+carrying it ([ADR 0002, amendment](adr/0002-the-model.md#amendment-2026-12-03-what-building-the-estimation-fixed)).
 
 ## 8. Pure-factor portfolios and indices
 
@@ -107,19 +127,24 @@ The estimator is linear in returns: `f(t) = Omega(t-1) r(t)` with
 `Omega = R (R' X' W X R)^-1 R' X' W`. Each row of `Omega` is a portfolio over the ESTU,
 the pure-factor (factor-mimicking) portfolio, with exposure 1 to its own style and 0 to
 the other styles. Each factor's index compounds its returns:
-`I_k(t) = I_k(t-1) (1 + f_k(t))`, from a base of 100 on the model's first date.
+`I_k(t) = I_k(t-1) (1 + f_k(t))`, from a base of 100 on the model's first date; on a day
+the factor is absent its level is carried and its return is null.
 
 ## 9. Risk
 
-- Factor covariance: exponentially weighted, 126-session half-life, from 252 sessions of
-  factor returns.
+- Factor covariance: exponentially weighted, 126-session half-life, mean zero, over
+  complete sessions (every factor estimated); produced once 252 complete sessions exist.
+  Positive semi-definite by construction.
 - Specific risk: exponentially weighted squared specific returns, 84-session half-life,
-  with a structural fallback for short histories.
+  from 63 returns; below that, a structural forecast from a regression of log
+  volatility on exposures and industry, flagged.
 - Security covariance: `X F X' + D`.
 
-This is a deliberately simple model ([ADR 0007](adr/0007-simple-risk-model.md)). It is
-fit for decomposing and comparing risk. It is expected to understate the risk of
-optimized portfolios until the deferred adjustments are added.
+Both are recursive: a run stores its sums, and the next run starts from them
+([ADR 0007, amendment](adr/0007-simple-risk-model.md#amendment-2026-12-03-what-building-the-risk-model-fixed)).
+This is a deliberately simple model. It is fit for decomposing and comparing risk. It is
+expected to understate the risk of optimized portfolios until the deferred adjustments
+are added.
 
 ## 10. Versions and lineage
 
@@ -146,4 +171,4 @@ These come from the source data and are stated wherever results are reported.
 | No published Fama-French map is committed | French's `Siccodes49` file must be loaded before a real run; the tests use a synthetic one |
 | Spin-off price adjustment depends on manually maintained rows in the warehouse | Possible one-day return errors on spin-off dates; screened and flagged |
 | Growth needs several fiscal years | Largely imputed in the first years; see its first fully observed date |
-| No risk forecast in the model's first year | The covariance needs 252 sessions of factor returns |
+| No risk forecast in the model's first year, or longer | The covariance needs 252 complete sessions, so a style absent early in history delays it further |

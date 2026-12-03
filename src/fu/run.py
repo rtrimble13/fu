@@ -1,0 +1,994 @@
+"""A run: exposures, estimation, risk and indices over a date range, as one artifact.
+
+:func:`compute_run` drives the exposure engine (:mod:`fu.exposures`) chunk by chunk and,
+for every session ``t`` it produces, estimates the day's factor returns from the
+previous session's cross-section and ``t``'s total returns (:mod:`fu.estimation`),
+updates the risk model (:mod:`fu.risk`) and the indices (:mod:`fu.indices`), and
+streams the security-level rows to the artifact writer. At the end it writes the small
+files and the manifest, publishes the artifact, and stores the state the next run
+starts from (:mod:`fu.state`).
+
+What a row of the exposure file holds
+-------------------------------------
+Everything in the row dated ``d`` is known at the close of ``d``:
+
+- the exposures computed at the close of ``d`` (they explain returns over ``d+1``);
+- ``total_return``, the security's return over ``d``;
+- ``specific_return``: that return minus the part the factors explain, from the
+  regression for ``d`` (which used the exposures of ``d-1``), and
+  ``regression_weight``, the security's normalized weight in that regression (null if
+  it was not in it);
+- ``specific_risk``: the daily specific volatility forecast at the close of ``d``.
+
+The run id
+----------
+A run's id is a UUID derived from everything that determines its output: the model's
+configuration hash, its name and version label, the run type and dates, the fu version
+and commit, the state it started from, and every read's lineage apart from the time it
+was read. The same inputs give the same id and the same files, so recomputing an
+already-published run publishes nothing new, and fafnir's loader sees the same
+``run_id`` and does nothing (fafnir ADR 0026 §4).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import socket
+import subprocess
+import uuid
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+
+from fu import __version__
+from fu import state as state_store
+from fu.artifacts.manifest import model_path_token
+from fu.artifacts.registry import canonical_json, config_hash, registry_schema
+from fu.artifacts.writer import ArtifactWriter
+from fu.data import Source
+from fu.errors import FuError, InputError
+from fu.estimation import CrossSection, FactorSpec, estimate_day, model_factors
+from fu.exposures import build_exposures
+from fu.indices import METHOD, IndexState
+from fu.industries import IndustryMap, SicMap
+from fu.model import ModelConfig
+from fu.risk import FactorRiskState, SpecificRiskState, decay, pack_upper, specific_risk
+from fu.universe import EstuState
+
+#: Namespace of run ids (uuid5): a fixed, arbitrary UUID.
+RUN_NAMESPACE = uuid.UUID("5d3f6f6c-3b5e-4b8e-9a0e-2f6a1c7d4e10")
+#: Calendar days searched for the session before a run's first.
+_CALENDAR_LOOKBACK = 20
+DEFINITION_VERSION = "1"
+
+
+# ---------------------------------------------------------------------------
+# Code version, model identity, the registry file
+# ---------------------------------------------------------------------------
+def code_version(allow_dirty: bool = False) -> tuple[str, str]:
+    """fu's version and the full commit it runs from.
+
+    A run must name the exact code that produced it (CLAUDE.md, invariant 4). The commit
+    is read from the checkout fu is installed from, or from ``FU_GIT_SHA`` where there is
+    no checkout. A checkout with uncommitted changes is refused unless ``allow_dirty``:
+    its commit would not describe the code that ran.
+    """
+    import os
+
+    env = os.environ.get("FU_GIT_SHA", "").strip()
+    if env:
+        if len(env) != 40 or any(c not in "0123456789abcdef" for c in env):
+            raise FuError("FU_GIT_SHA must be a full 40-character lower-case commit")
+        return __version__, env
+    here = Path(__file__).resolve().parent
+    try:
+        sha = subprocess.run(
+            ["git", "-C", str(here), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "-C", str(here), "status", "--porcelain", "--untracked-files=no"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise FuError(
+            "cannot tell which commit fu is running: install from a git checkout or set FU_GIT_SHA"
+        ) from exc
+    if dirty and not allow_dirty:
+        raise FuError(
+            "fu's checkout has uncommitted changes, so its commit does not describe the "
+            "code that would run; commit them, or pass --allow-dirty for a research run"
+        )
+    return __version__, sha
+
+
+def industry_map_sha256(industry_map: IndustryMap) -> str:
+    rows = {"model_industry": industry_map.as_rows(), "merges": list(industry_map.merges)}
+    return hashlib.sha256(canonical_json(rows).encode("utf-8")).hexdigest()
+
+
+def bind_maps(config: ModelConfig, sic_map: SicMap, industry_map: IndustryMap) -> ModelConfig:
+    """The configuration with the industry maps' hashes in it (so in the model hash)."""
+    ind_sha = industry_map_sha256(industry_map)
+    for field_name, value in (("sic_map_sha256", sic_map.sha256), ("industry_map_sha256", ind_sha)):
+        held = getattr(config, field_name)
+        if held and held != value:
+            raise InputError(
+                f"the model's {field_name} is {held}, but the map given hashes to {value}"
+            )
+    return replace(config, sic_map_sha256=sic_map.sha256, industry_map_sha256=ind_sha)
+
+
+def model_entry(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> dict[str, Any]:
+    """The model as the registry file carries it, with its ``config_hash``."""
+    entries = []
+    for pos, f in enumerate(factors):
+        entry: dict[str, Any] = {
+            "code": f.code,
+            "role": f.role,
+            "position": pos,
+            "definition_version": DEFINITION_VERSION,
+            "orthogonalize_against": [],
+            "descriptor_weights": {},
+        }
+        if f.role == "style":
+            style = config.style(f.code)
+            entry["orthogonalize_against"] = list(style.orthogonalize_against)
+            entry["descriptor_weights"] = {c: w for c, w in style.descriptors}
+        entries.append(entry)
+    model: dict[str, Any] = {
+        "name": config.name,
+        "version": config.version,
+        "model_family": config.model_family,
+        "start_date": config.start_date,
+        "status": "draft",
+        "config": config.as_config(),
+        "factors": entries,
+        "indices": [
+            {
+                "factor": f.code,
+                "method": METHOD,
+                "base_date": config.start_date,
+                "base_level": config.index_base_level,
+            }
+            for f in factors
+        ],
+    }
+    model["config_hash"] = config_hash(model)
+    return model
+
+
+def registry_document(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> dict[str, Any]:
+    """The file ``fafnir factor registry sync`` reads: the factors and this model."""
+    from jsonschema import Draft202012Validator
+
+    version, sha = code_version(allow_dirty=True)
+    families = {"market": "market", "industry": "industry", "style": "style"}
+    factor_rows = []
+    for f in factors:
+        if f.role == "style":
+            style = config.style(f.code)
+            reads = ["panel_prices", "rates", "panel_universe"]
+            if any(c in _FUNDAMENTAL for c, _ in style.descriptors):
+                reads.append("panel_statements")
+            description = "Style: " + ", ".join(f"{c} x {w}" for c, w in style.descriptors)
+            ref = f"fu.descriptors.{f.code}"
+        elif f.role == "industry":
+            reads, description, ref = (
+                ["panel_classification"],
+                f"Industry: {f.name}",
+                ("fu.industries"),
+            )
+        else:
+            reads, description, ref = [], "Market: every security has exposure 1", "fu.estimation"
+        factor_rows.append(
+            {
+                "code": f.code,
+                "name": f.name,
+                "description": description,
+                "factor_family": families[f.role],
+                "definition_ref": ref,
+                "definition_version": DEFINITION_VERSION,
+                "inputs": {"reads": reads},
+                "lookback_sessions": None,
+                "first_observed_date": None,
+                "status": "active",
+            }
+        )
+    doc = {
+        "registry_version": 1,
+        "generated_by": {"fu_version": version, "fu_git_sha": sha},
+        "factors": factor_rows,
+        "models": [model_entry(config, factors)],
+    }
+    errors = sorted(Draft202012Validator(registry_schema()).iter_errors(doc), key=str)
+    if errors:
+        raise FuError("the registry document does not match fafnir's schema: " + errors[0].message)
+    return doc
+
+
+_FUNDAMENTAL = {
+    "book_to_price",
+    "earnings_to_price",
+    "cash_flow_to_price",
+    "sales_growth",
+    "earnings_growth",
+    "market_leverage",
+    "debt_to_assets",
+    "dividend_to_price",
+    "gross_profit_to_assets",
+    "return_on_equity",
+    "asset_growth",
+    "share_issuance",
+}
+
+
+# ---------------------------------------------------------------------------
+# The run
+# ---------------------------------------------------------------------------
+@dataclass
+class RunResult:
+    run_id: str
+    artifact: Path
+    manifest: dict[str, Any]
+    state_path: Path | None
+    state_sha256: str | None
+    sessions: int
+    new: bool  # False: the identical artifact was already published
+
+
+def _sessions(source: Source, start: date, end: date) -> tuple[np.ndarray, dict[str, Any]]:
+    read = source.rates(start, end)
+    days = np.unique(
+        np.asarray(read.table["date"].to_numpy(zero_copy_only=False), dtype="datetime64[D]")
+    )
+    return days, read.lineage
+
+
+def _to_date(day: np.datetime64) -> date:
+    return date.fromisoformat(str(day))
+
+
+def _engine_end(source: Source, run_sessions: np.ndarray, lineage: list[dict[str, Any]]) -> date:
+    """How far the exposure engine may take the calendar as known.
+
+    The ESTU is reviewed on the last session of each month, and the engine knows a
+    session is a month's last only once its range reaches the month's last calendar
+    day. A run ending on a month's last session (a Friday the 29th) would otherwise
+    skip the review a longer run makes, and a daily run would disagree with a backfill.
+    So when the next session in the exchange calendar falls in a later month, the
+    engine's range runs to the month's last day. No session lies in between, so no
+    price, and no statement or classification usable at the run's sessions, is added:
+    the calendar is published in advance, and the point-in-time test holds every output
+    at the run's sessions to the data known then.
+    """
+    last = _to_date(run_sessions[-1])
+    upcoming, block = _sessions(
+        source, last + timedelta(days=1), last + timedelta(days=_CALENDAR_LOOKBACK)
+    )
+    lineage.append(block)
+    if len(upcoming) == 0:
+        return last  # the calendar is not known further: the month stays open
+    nxt = _to_date(upcoming[0])
+    if (nxt.year, nxt.month) == (last.year, last.month):
+        return last
+    following = date(last.year + (last.month == 12), last.month % 12 + 1, 1)
+    return following - timedelta(days=1)
+
+
+def _fingerprint(block: dict[str, Any]) -> dict[str, Any]:
+    """A lineage block without the time it was read."""
+    return {k: v for k, v in block.items() if k != "read_at"}
+
+
+def _derive_run_id(parts: dict[str, Any]) -> str:
+    return str(uuid.uuid5(RUN_NAMESPACE, canonical_json(parts)))
+
+
+_SCHEMA_SMALL = {
+    "factor_return": pa.schema(
+        [
+            ("factor_code", pa.string()),
+            ("date", pa.date32()),
+            ("factor_return", pa.float64()),
+            ("std_error", pa.float64()),
+            ("t_stat", pa.float64()),
+        ]
+    ),
+    "regression_stat": pa.schema(
+        [
+            ("date", pa.date32()),
+            ("n_obs", pa.int32()),
+            ("n_estu", pa.int32()),
+            ("r2", pa.float64()),
+            ("adj_r2", pa.float64()),
+            ("condition_number", pa.float64()),
+        ]
+    ),
+    "factor_covariance": pa.schema(
+        [
+            ("date", pa.date32()),
+            ("n_factors", pa.int32()),
+            ("packed_upper", pa.list_(pa.float64())),
+            ("half_life_sessions", pa.int32()),
+        ]
+    ),
+    "index_level": pa.schema(
+        [
+            ("factor_code", pa.string()),
+            ("method", pa.string()),
+            ("date", pa.date32()),
+            ("level", pa.float64()),
+            ("index_return", pa.float64()),
+        ]
+    ),
+    "diagnostic": pa.schema(
+        [
+            ("date", pa.date32()),
+            ("scope", pa.string()),
+            ("name", pa.string()),
+            ("factor_code", pa.string()),
+            ("value", pa.float64()),
+            ("threshold", pa.float64()),
+            ("breached", pa.bool_()),
+        ]
+    ),
+}
+
+
+@dataclass
+class _Small:
+    """The small tables, accumulated as column lists."""
+
+    data: dict[str, dict[str, list[Any]]] = field(
+        default_factory=lambda: {
+            name: {col: [] for col in schema.names} for name, schema in _SCHEMA_SMALL.items()
+        }
+    )
+
+    def add(self, table: str, /, **row: Any) -> None:
+        for col, values in self.data[table].items():
+            values.append(row.get(col))
+
+    def tables(self) -> dict[str, pa.Table]:
+        return {
+            name: pa.table(
+                {
+                    col: pa.array(vals, schema.field(col).type)
+                    for col, vals in self.data[name].items()
+                },
+                schema=schema,
+            )
+            for name, schema in _SCHEMA_SMALL.items()
+        }
+
+
+def _diag(
+    small: _Small, day: date, scope: str, name: str, value: float, code: str | None = None
+) -> None:
+    small.add("diagnostic", date=day, scope=scope, name=name, factor_code=code, value=float(value))
+
+
+def _popcount(mask: np.ndarray) -> int:
+    m = mask.astype(np.int64)
+    total = 0
+    while m.any():
+        total += int(np.sum(m & 1))
+        m = m >> 1
+    return total
+
+
+def compute_run(
+    source: Source,
+    config: ModelConfig,
+    sic_map: SicMap,
+    industry_map: IndustryMap,
+    date_from: date,
+    date_to: date,
+    run_type: str,
+    out_dir: Path,
+    state_dir: Path,
+    *,
+    allow_dirty: bool = False,
+    write_state: bool = True,
+) -> RunResult:
+    """Compute ``[date_from, date_to]`` for one model version and publish the artifact."""
+    if run_type not in ("daily", "backfill", "research"):
+        raise InputError(f"run type {run_type!r}: expected daily, backfill or research")
+    started = datetime.now(UTC)
+    fu_version, git_sha = code_version(allow_dirty)
+    config = bind_maps(config, sic_map, industry_map)
+    factors = model_factors(config, industry_map.industries)
+    codes = tuple(f.code for f in factors)
+    model = model_entry(config, factors)
+    model_key = model_path_token(config.name, config.version)
+    style_codes = tuple(s.code for s in config.styles)
+    recoverable = {s for s in style_codes if s not in config.transformed_stored and s != "size"}
+    industry_index = {name: i for i, name in enumerate(industry_map.industries)}
+    industry_codes = [f.code for f in factors if f.role == "industry"]
+    model_start = date.fromisoformat(config.start_date)
+    if date_from < model_start:
+        raise InputError(f"{date_from} is before the model's first date, {model_start}")
+    if date_to < date_from:
+        raise InputError(f"the range ends ({date_to}) before it starts ({date_from})")
+
+    lineage: list[dict[str, Any]] = []
+    run_sessions, cal = _sessions(source, date_from, date_to)
+    lineage.append(cal)
+    if len(run_sessions) == 0:
+        raise InputError(f"no sessions between {date_from} and {date_to}")
+    first_session = _to_date(run_sessions[0])
+    earlier, cal = _sessions(source, model_start, first_session - timedelta(days=1))
+    lineage.append(cal)
+    starts_model = len(earlier) == 0
+    engine_end = _engine_end(source, run_sessions, lineage)
+
+    lam_f = decay(config.factor_cov_half_life)
+    lam_s = decay(config.specific_half_life)
+    state_input: dict[str, Any] | None = None
+    if starts_model:
+        estu_state = EstuState()
+        prev: CrossSection | None = None
+        factor_risk = FactorRiskState.empty(codes)
+        specific = SpecificRiskState.empty()
+        index = IndexState.base(codes, config.index_base_level)
+        prev_day: date | None = None
+    else:
+        prev_day = _to_date(earlier[-1])
+        held, held_sha = state_store.load(state_dir, model_key, prev_day)
+        if held.config_hash != model["config_hash"]:
+            raise InputError(
+                f"the state as of {prev_day} was written for configuration "
+                f"{held.config_hash}, not this model's {model['config_hash']}"
+            )
+        if held.factor_risk.codes != codes or held.style_codes != style_codes:
+            raise InputError(f"the state as of {prev_day} has another factor list")
+        estu_state, prev = held.estu, held.cross_section
+        factor_risk, specific, index = held.factor_risk, held.specific, held.index
+        state_input = {
+            "read": "fu_state",
+            "relations": [f"fu-state:{model_key}/{prev_day.isoformat()}"],
+            "sources": [
+                {
+                    "relation": "fu_state",
+                    "max_ingestion_run_id": None,
+                    "latest_loaded_at": None,
+                    "sha256": held_sha,
+                    "produced_by_run_id": held.produced_by,
+                }
+            ],
+            "read_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "fafnir_version": "none",
+            "args": {"as_of": prev_day.isoformat()},
+        }
+
+    small = _Small()
+    writer = ArtifactWriter(out_dir, f"run-{uuid.uuid4()}", model_key)
+    per_day_rows: list[int] = []
+    per_day_estu: list[int] = []
+    imputed_values = 0
+    exposure_rows = 0
+    first_return_seen = not starts_model
+    try:
+        for chunk in build_exposures(
+            source, config, sic_map, industry_map, date_from, engine_end, estu_state
+        ):
+            lineage.extend(chunk.lineage)
+            rows = chunk.rows
+            rets = chunk.returns
+            if len(rows):
+                rows = rows.sort_values(["date", "security_id"], kind="stable").reset_index(
+                    drop=True
+                )
+                bounds = {
+                    pd.Timestamp(d): (int(g[0]), int(g[-1]) + 1)
+                    for d, g in rows.groupby("date").indices.items()
+                }
+            else:
+                bounds = {}
+            ret_by_day = {pd.Timestamp(d): g for d, g in rets.groupby("date")} if len(rets) else {}
+            n = len(rows)
+            specific_return = np.full(n, np.nan)
+            reg_weight = np.full(n, np.nan)
+            spec_risk = np.full(n, np.nan)
+            structural = np.zeros(n, bool)
+            total_return = np.full(n, np.nan)
+            return_imputed = np.zeros(n, bool)
+            exits: list[dict[str, np.ndarray]] = []
+            for session in chunk.sessions:
+                day = _to_date(session)
+                ts = pd.Timestamp(session)
+                lo, hi = bounds.get(ts, (0, 0))
+                day_ids = rows["security_id"].to_numpy()[lo:hi].astype(np.int64)
+                day_ret = ret_by_day.get(ts)
+                if day_ret is not None and hi > lo:
+                    pos = np.searchsorted(day_ret["security_id"].to_numpy(), day_ids)
+                    ok = (pos < len(day_ret)) & (
+                        day_ret["security_id"].to_numpy()[np.minimum(pos, len(day_ret) - 1)]
+                        == day_ids
+                    )
+                    total_return[lo:hi][ok] = day_ret["total_return"].to_numpy()[pos[ok]]
+                    return_imputed[lo:hi][ok] = day_ret["return_imputed"].to_numpy()[pos[ok]]
+
+                if prev is None:
+                    # The model's first session: exposures only; every index starts here.
+                    for k, code in enumerate(codes):
+                        small.add(
+                            "index_level",
+                            factor_code=code,
+                            method=METHOD,
+                            date=day,
+                            level=float(index.levels[k]),
+                            index_return=None,
+                        )
+                else:
+                    r = np.full(len(prev.ids), np.nan)
+                    one = np.zeros(len(prev.ids), bool)
+                    imputed_prev = np.zeros(len(prev.ids), bool)
+                    if day_ret is not None:
+                        ids_r = day_ret["security_id"].to_numpy()
+                        pos = np.searchsorted(ids_r, prev.ids)
+                        ok = (pos < len(ids_r)) & (
+                            ids_r[np.minimum(pos, len(ids_r) - 1)] == prev.ids
+                        )
+                        r[ok] = day_ret["total_return"].to_numpy()[pos[ok]]
+                        span = day_ret["sessions_spanned"].to_numpy()[pos[ok]]
+                        imp = day_ret["return_imputed"].to_numpy()[pos[ok]]
+                        one[ok] = (span == 1) | imp
+                        imputed_prev[ok] = imp
+
+                    res = estimate_day(prev, r, one, factors, config)
+                    first_return_seen = True
+                    if res.estimated:
+                        small.add(
+                            "regression_stat",
+                            date=day,
+                            n_obs=res.n_obs,
+                            n_estu=res.n_estu,
+                            r2=res.r2,
+                            adj_r2=res.adj_r2,
+                            condition_number=res.condition_number,
+                        )
+                        for k, code in enumerate(codes):
+                            if np.isfinite(res.factor_return[k]):
+                                small.add(
+                                    "factor_return",
+                                    factor_code=code,
+                                    date=day,
+                                    factor_return=float(res.factor_return[k]),
+                                    std_error=float(res.std_error[k]),
+                                    t_stat=float(res.t_stat[k]),
+                                )
+                    else:
+                        _diag(small, day, "return", "regression_not_run", 1.0)
+                    for code in res.absent:
+                        _diag(small, day, "return", "factor_absent", 1.0, code)
+                    if res.screened.any():
+                        _diag(small, day, "return", "returns_screened", float(res.screened.sum()))
+                    index_ret = index.chain(res.factor_return)
+                    for k, code in enumerate(codes):
+                        small.add(
+                            "index_level",
+                            factor_code=code,
+                            method=METHOD,
+                            date=day,
+                            level=float(index.levels[k]),
+                            index_return=None
+                            if not np.isfinite(index_ret[k])
+                            else float(index_ret[k]),
+                        )
+                    if not factor_risk.update(res.factor_return, lam_f):
+                        _diag(small, day, "risk", "covariance_session_incomplete", 1.0)
+                    specific.update(prev.ids, res.specific_return, lam_s)
+                    # The day's specific returns and weights go on the day's rows.
+                    if hi > lo:
+                        pos = np.searchsorted(prev.ids, day_ids)
+                        ok = (pos < len(prev.ids)) & (
+                            prev.ids[np.minimum(pos, len(prev.ids) - 1)] == day_ids
+                        )
+                        specific_return[lo:hi][ok] = res.specific_return[pos[ok]]
+                        reg_weight[lo:hi][ok] = res.regression_weight[pos[ok]]
+                    # A security in yesterday's cross-section with a return today but no
+                    # row today (it left the coverage universe: a delisting, a lapsed
+                    # cap) gets an exit row, so its return, weight and specific return
+                    # are stored and attribution of a portfolio holding it still adds up.
+                    gone = ~np.isin(prev.ids, day_ids) & (
+                        np.isfinite(res.specific_return) | np.isfinite(res.regression_weight)
+                    )
+                    if gone.any():
+                        exits.append(
+                            {
+                                "security_id": prev.ids[gone],
+                                "date": np.full(int(gone.sum()), np.datetime64(day, "D")),
+                                "total_return": r[gone],
+                                "return_imputed": imputed_prev[gone],
+                                "regression_weight": res.regression_weight[gone],
+                                "specific_return": res.specific_return[gone],
+                            }
+                        )
+                        _diag(small, day, "return", "exit_rows", float(gone.sum()))
+
+                if first_return_seen and prev is not None:
+                    cov = factor_risk.covariance(config.factor_cov_min_sessions)
+                    if cov is None:
+                        _diag(
+                            small,
+                            day,
+                            "risk",
+                            "covariance_absent_complete_sessions",
+                            float(factor_risk.count),
+                        )
+                    else:
+                        small.add(
+                            "factor_covariance",
+                            date=day,
+                            n_factors=len(codes),
+                            packed_upper=pack_upper(cov),
+                            half_life_sessions=config.factor_cov_half_life,
+                        )
+
+                # The cross-section at this close: next session's regressors.
+                if hi > lo:
+                    block = rows.iloc[lo:hi]
+                    exposures = np.column_stack(
+                        [block[f"x_{s}"].to_numpy(dtype=float) for s in style_codes]
+                    )
+                    names = block["industry"].to_numpy()
+                    industry = np.array(
+                        [industry_index.get(v, -1) if v is not None else -1 for v in names], int
+                    )
+                    cur = CrossSection(
+                        ids=day_ids,
+                        exposures=exposures,
+                        industry=industry,
+                        in_estu=block["in_estu"].to_numpy(dtype=bool),
+                        cap=block["cap"].to_numpy(dtype=float),
+                    )
+                    vol, struct = specific_risk(
+                        specific,
+                        cur.ids,
+                        cur.exposures,
+                        cur.industry,
+                        cur.in_estu,
+                        cur.cap,
+                        config.specific_min_obs,
+                    )
+                    spec_risk[lo:hi] = vol
+                    structural[lo:hi] = struct
+                    if struct.any():
+                        _diag(small, day, "risk", "specific_risk_structural", float(struct.sum()))
+                    if np.isnan(vol).any():
+                        _diag(
+                            small, day, "risk", "specific_risk_missing", float(np.isnan(vol).sum())
+                        )
+                    per_day_rows.append(hi - lo)
+                    per_day_estu.append(int(cur.in_estu.sum()))
+                else:
+                    cur = CrossSection(
+                        np.zeros(0, np.int64),
+                        np.zeros((0, len(style_codes))),
+                        np.zeros(0, int),
+                        np.zeros(0, bool),
+                        np.zeros(0),
+                    )
+                    _diag(small, day, "exposure", "no_covered_security", 1.0)
+                for style in chunk.absent.get(str(session), []):
+                    _diag(small, day, "exposure", "style_absent", 1.0, style)
+                # Step 7's shift and scale for the styles whose transformed exposure is
+                # not stored: transformed = final * scale + shift on rows not imputed.
+                for style, (shift, scale) in chunk.restandardized.get(str(session), {}).items():
+                    if style in recoverable and np.isfinite(scale):
+                        _diag(small, day, "exposure", "restandardize_shift", shift, style)
+                        _diag(small, day, "exposure", "restandardize_scale", scale, style)
+                prev, prev_day = cur, day
+
+            if n:
+                imputed_values += _popcount(rows["imputed_mask"].to_numpy())
+                writer.add_rows("descriptor", _descriptor_table(rows, config))
+                table = _exposure_table(
+                    rows,
+                    style_codes,
+                    config.transformed_stored,
+                    dict(zip(industry_map.industries, industry_codes, strict=True)),
+                    total_return,
+                    return_imputed,
+                    specific_return,
+                    reg_weight,
+                    spec_risk,
+                    structural,
+                )
+                exposure_rows += table.num_rows
+                writer.add_rows("exposure", table)
+            if exits:
+                table = _exit_table(exits, style_codes, config.transformed_stored)
+                exposure_rows += table.num_rows
+                writer.add_rows("exposure", table)
+            estu_state = chunk.state
+            del rows, rets, chunk
+
+        assert prev is not None and prev_day is not None
+        fingerprint = {
+            "config_hash": model["config_hash"],
+            "model": model_key,
+            "run_type": run_type,
+            "date_from": first_session.isoformat(),
+            "date_to": prev_day.isoformat(),
+            "fu_version": fu_version,
+            "fu_git_sha": git_sha,
+            "inputs": [_fingerprint(b) for b in lineage],
+            "state": None if state_input is None else state_input["sources"][0]["sha256"],
+        }
+        run_id = _derive_run_id(fingerprint)
+        inputs = ([state_input] if state_input else []) + lineage
+        manifest = {
+            "run_id": run_id,
+            "run_type": run_type,
+            "date_from": first_session.isoformat(),
+            "date_to": prev_day.isoformat(),
+            "model": {
+                "name": config.name,
+                "version": config.version,
+                "model_family": config.model_family,
+                "config_hash": model["config_hash"],
+            },
+            "code": {"fu_version": fu_version, "fu_git_sha": git_sha},
+            "started_at": started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "finished_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "host": socket.gethostname(),
+            "inputs": inputs,
+            "summary": {
+                "sessions": len(run_sessions),
+                "security_dates": int(exposure_rows),
+                "estu_security_dates": int(sum(per_day_estu)),
+                "imputed_values": int(imputed_values),
+                "securities_per_day": {
+                    "min": int(min(per_day_rows, default=0)),
+                    "max": int(max(per_day_rows, default=0)),
+                },
+                "estu_per_day": {
+                    "min": int(min(per_day_estu, default=0)),
+                    "max": int(max(per_day_estu, default=0)),
+                },
+            },
+        }
+        writer.run_id = run_id
+        artifact, published, new = writer.finish(
+            small.tables(), manifest, first_session.isoformat(), prev_day.isoformat()
+        )
+    except BaseException:
+        writer.abandon()
+        raise
+    state_path: Path | None = None
+    state_sha: str | None = None
+    if write_state:
+        state_path, state_sha = state_store.save(
+            state_dir,
+            state_store.RunState(
+                model_key=model_key,
+                config_hash=model["config_hash"],
+                as_of=prev_day,
+                estu=estu_state,
+                cross_section=prev,
+                style_codes=style_codes,
+                factor_risk=factor_risk,
+                specific=specific,
+                index=index,
+                produced_by=run_id,
+            ),
+        )
+    return RunResult(run_id, artifact, published, state_path, state_sha, len(run_sessions), new)
+
+
+def _descriptor_table(rows: pd.DataFrame, config: ModelConfig) -> pa.Table:
+    cols: dict[str, Any] = {
+        "security_id": pa.array(rows["security_id"].to_numpy(np.int64), pa.int64()),
+        "date": pa.array(rows["date"].to_numpy("datetime64[D]"), pa.date32()),
+    }
+    for code in config.descriptor_codes:
+        name = f"d_{code}"
+        if name in rows:
+            cols[code] = pa.array(rows[name].to_numpy(np.float32), pa.float32())
+    kd = rows["knowledge_date"].to_numpy("datetime64[D]")
+    cols["knowledge_date"] = pa.array(kd, pa.date32(), mask=np.isnat(kd))
+    cols["estimated_fundamentals"] = pa.array(rows["estimated_fundamentals"].to_numpy(bool))
+    return pa.table(cols)
+
+
+def _exposure_table(
+    rows: pd.DataFrame,
+    style_codes: tuple[str, ...],
+    transformed_styles: tuple[str, ...],
+    industry_code_of: dict[str, str],
+    total_return: np.ndarray,
+    return_imputed: np.ndarray,
+    specific_return: np.ndarray,
+    reg_weight: np.ndarray,
+    spec_risk: np.ndarray,
+    structural: np.ndarray,
+) -> pa.Table:
+    def f64(values: np.ndarray) -> pa.Array:
+        return pa.array(values, pa.float64(), mask=~np.isfinite(values))
+
+    cols: dict[str, Any] = {
+        "security_id": pa.array(rows["security_id"].to_numpy(np.int64), pa.int64()),
+        "date": pa.array(rows["date"].to_numpy("datetime64[D]"), pa.date32()),
+    }
+    for s in style_codes:
+        cols[s] = pa.array(rows[f"x_{s}"].to_numpy(np.float32), pa.float32())
+    for s in transformed_styles:
+        cols[f"{s}__transformed"] = pa.array(rows[f"t_{s}"].to_numpy(np.float32), pa.float32())
+    cols["industry_code"] = pa.array(
+        [industry_code_of.get(v) if v is not None else None for v in rows["industry"]],
+        pa.string(),
+    )
+    cols["industry_carried_back"] = pa.array(rows["industry_carried_back"].to_numpy(bool))
+    cols["in_estu"] = pa.array(rows["in_estu"].to_numpy(bool))
+    cols["imputed"] = pa.array(rows["imputed_mask"].to_numpy(np.int32), pa.int32())
+    cols["total_return"] = f64(total_return)
+    cols["return_imputed"] = pa.array(return_imputed, pa.bool_())
+    cols["regression_weight"] = f64(reg_weight)
+    cols["specific_return"] = f64(specific_return)
+    cols["specific_risk"] = f64(spec_risk)
+    cols["specific_risk_structural"] = pa.array(structural, pa.bool_())
+    cols["covered"] = pa.array(np.ones(len(rows), bool))
+    return pa.table(cols, schema=_exposure_schema(style_codes, transformed_styles))
+
+
+def _exposure_schema(
+    style_codes: tuple[str, ...], transformed_styles: tuple[str, ...]
+) -> pa.Schema:
+    out = [pa.field("security_id", pa.int64()), pa.field("date", pa.date32())]
+    out += [pa.field(s, pa.float32()) for s in style_codes]
+    out += [pa.field(f"{s}__transformed", pa.float32()) for s in transformed_styles]
+    out += [
+        pa.field("industry_code", pa.string()),
+        pa.field("industry_carried_back", pa.bool_()),
+        pa.field("in_estu", pa.bool_()),
+        pa.field("imputed", pa.int32()),
+        pa.field("total_return", pa.float64()),
+        pa.field("return_imputed", pa.bool_()),
+        pa.field("regression_weight", pa.float64()),
+        pa.field("specific_return", pa.float64()),
+        pa.field("specific_risk", pa.float64()),
+        pa.field("specific_risk_structural", pa.bool_()),
+        pa.field("covered", pa.bool_()),
+    ]
+    return pa.schema(out)
+
+
+def _exit_table(
+    exits: list[dict[str, np.ndarray]],
+    style_codes: tuple[str, ...],
+    transformed_styles: tuple[str, ...],
+) -> pa.Table:
+    """Rows for securities that left the coverage universe on a day they had a return.
+
+    They carry the day's return, regression weight and specific return; exposures,
+    industry and specific risk are null (nothing is known about them at that close),
+    and ``covered`` is false.
+    """
+    col = {k: np.concatenate([e[k] for e in exits]) for k in exits[0]}
+    n = len(col["security_id"])
+    schema = _exposure_schema(style_codes, transformed_styles)
+
+    def f64(values: np.ndarray) -> pa.Array:
+        return pa.array(values, pa.float64(), mask=~np.isfinite(values))
+
+    data: dict[str, Any] = {}
+    for fld in schema:
+        if fld.name == "security_id":
+            data[fld.name] = pa.array(col["security_id"].astype(np.int64), pa.int64())
+        elif fld.name == "date":
+            data[fld.name] = pa.array(col["date"], pa.date32())
+        elif fld.name in ("total_return", "regression_weight", "specific_return"):
+            data[fld.name] = f64(col[fld.name].astype(float))
+        elif fld.name == "return_imputed":
+            data[fld.name] = pa.array(col["return_imputed"].astype(bool), pa.bool_())
+        elif fld.name in (
+            "in_estu",
+            "industry_carried_back",
+            "specific_risk_structural",
+            "covered",
+        ):
+            data[fld.name] = pa.array(np.zeros(n, bool), pa.bool_())
+        elif fld.name == "imputed":
+            data[fld.name] = pa.array(np.zeros(n, np.int32), pa.int32())
+        else:
+            data[fld.name] = pa.nulls(n, fld.type)
+    return pa.table(data, schema=schema)
+
+
+def registry_json(config: ModelConfig, sic_map: SicMap, industry_map: IndustryMap) -> str:
+    """The registry file's text for this model, maps bound."""
+    bound = bind_maps(config, sic_map, industry_map)
+    doc = registry_document(bound, model_factors(bound, industry_map.industries))
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Backfill
+# ---------------------------------------------------------------------------
+def _chunk_key(day: np.datetime64, chunk: str) -> tuple[int, ...]:
+    d = _to_date(day)
+    if chunk == "year":
+        return (d.year,)
+    if chunk == "quarter":
+        return (d.year, (d.month - 1) // 3)
+    if chunk == "month":
+        return (d.year, d.month)
+    raise InputError(f"chunk {chunk!r}: expected month, quarter or year")
+
+
+def backfill(
+    source: Source,
+    config: ModelConfig,
+    sic_map: SicMap,
+    industry_map: IndustryMap,
+    date_from: date,
+    date_to: date,
+    out_dir: Path,
+    state_dir: Path,
+    *,
+    chunk: str = "year",
+    allow_dirty: bool = False,
+) -> list[dict[str, Any]]:
+    """Compute a long range as one ``backfill`` run per chunk, resumably.
+
+    Each chunk starts from the state the chunk before it stored, so the chunks equal one
+    long run. A chunk whose end state is stored and whose artifact is published is
+    skipped, which makes an interrupted backfill resumable and a repeated one a no-op.
+    """
+    sessions, _ = _sessions(source, date_from, date_to)
+    if len(sessions) == 0:
+        raise InputError(f"no sessions between {date_from} and {date_to}")
+    bound = bind_maps(config, sic_map, industry_map)
+    key = model_path_token(bound.name, bound.version)
+    groups: dict[tuple[int, ...], list[np.datetime64]] = {}
+    for s in sessions:
+        groups.setdefault(_chunk_key(s, chunk), []).append(s)
+    report: list[dict[str, Any]] = []
+    for days in groups.values():
+        first, last = _to_date(days[0]), _to_date(days[-1])
+        if state_store.exists(state_dir, key, last):
+            held, _ = state_store.load(state_dir, key, last)
+            if (Path(out_dir) / held.produced_by / "manifest.json").exists():
+                report.append(
+                    {
+                        "date_from": first.isoformat(),
+                        "date_to": last.isoformat(),
+                        "run_id": held.produced_by,
+                        "status": "already_done",
+                    }
+                )
+                continue
+        result = compute_run(
+            source,
+            config,
+            sic_map,
+            industry_map,
+            first,
+            last,
+            "backfill",
+            out_dir,
+            state_dir,
+            allow_dirty=allow_dirty,
+        )
+        report.append(
+            {
+                "date_from": first.isoformat(),
+                "date_to": last.isoformat(),
+                "run_id": result.run_id,
+                "status": "computed" if result.new else "already_published",
+            }
+        )
+    return report

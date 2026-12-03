@@ -77,16 +77,23 @@ def winsorize(x: np.ndarray, estu: np.ndarray, k: float) -> tuple[np.ndarray, in
     return np.clip(x, lo, hi), hits
 
 
-def standardize(x: np.ndarray, cap: np.ndarray, estu: np.ndarray) -> np.ndarray:
-    """Cap-weighted mean 0 and equal-weighted sd 1 over the ESTU's observed values."""
+def standardize_with(
+    x: np.ndarray, cap: np.ndarray, estu: np.ndarray
+) -> tuple[np.ndarray, float, float]:
+    """:func:`standardize`, and the shift and scale it applied (NaN when it gave none)."""
     ref = estu & np.isfinite(x)
     if ref.sum() < 2:
-        return np.full_like(x, np.nan)
+        return np.full_like(x, np.nan), float("nan"), float("nan")
     mean = float(np.dot(cap[ref], x[ref]) / cap[ref].sum())
     sd = float(np.std(x[ref]))
     if sd == 0.0:
-        return np.full_like(x, np.nan)
-    return (x - mean) / sd
+        return np.full_like(x, np.nan), float("nan"), float("nan")
+    return (x - mean) / sd, mean, sd
+
+
+def standardize(x: np.ndarray, cap: np.ndarray, estu: np.ndarray) -> np.ndarray:
+    """Cap-weighted mean 0 and equal-weighted sd 1 over the ESTU's observed values."""
+    return standardize_with(x, cap, estu)[0]
 
 
 def combine(parts: list[tuple[np.ndarray, float]]) -> np.ndarray:
@@ -168,6 +175,11 @@ class CrossSection:
     imputed: dict[str, np.ndarray]
     absent: list[str]
     winsor_hits: dict[str, int]
+    #: Per style, the shift and scale of step 7: on every row it did not impute, the
+    #: final exposure is ``(pre - shift) / scale``, where ``pre`` is the value entering
+    #: step 6. For a style the model does not orthogonalize, ``pre`` is the transformed
+    #: exposure, so ``transformed = final * scale + shift`` there (ADR 0006, amendment).
+    restandardized: dict[str, tuple[float, float]] = field(default_factory=dict)
 
 
 def exposures_on(
@@ -182,7 +194,7 @@ def exposures_on(
     if config.styles[0].code != "size":
         raise InputError("the model's first style must be size: the others are imputed on it")
     estu = estu & coverage
-    out = CrossSection({}, {}, {}, [], {})
+    out = CrossSection({}, {}, {}, [], {}, {})
     for style in config.styles:
         parts = []
         for code, weight in style.descriptors:
@@ -211,7 +223,8 @@ def exposures_on(
         imputed = np.zeros(len(cap), bool)
         if style.code != "size":
             final, imputed = impute(final, out.final["size"], industry, cap, estu, coverage)
-            final = standardize(final, cap, estu)
+            final, shift, scale = standardize_with(final, cap, estu)
+            out.restandardized[style.code] = (shift, scale)
         out.transformed[style.code] = np.where(coverage, transformed, np.nan)
         out.final[style.code] = np.where(coverage, final, np.nan)
         out.imputed[style.code] = imputed & coverage
@@ -235,6 +248,15 @@ class ExposureChunk:
     state: EstuState
     absent: dict[str, list[str]] = field(default_factory=dict)  # date -> styles absent
     winsor_hits: dict[str, dict[str, int]] = field(default_factory=dict)
+    #: The chunk's sessions (every one, including those with no covered security).
+    sessions: np.ndarray = field(default_factory=lambda: np.zeros(0, "datetime64[D]"))
+    #: Every security's total return on each of the chunk's sessions where it has one:
+    #: ``security_id``, ``date``, ``total_return``, ``sessions_spanned`` and
+    #: ``return_imputed`` (a delisting return placed by ADR 0003's rule). The estimation
+    #: pairs these with the previous session's exposures (ADR 0002).
+    returns: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: date -> style -> (shift, scale) of step 7 (:class:`CrossSection`).
+    restandardized: dict[str, dict[str, tuple[float, float]]] = field(default_factory=dict)
 
 
 def _months(start: date, end: date) -> Iterator[tuple[date, date]]:
@@ -330,6 +352,7 @@ def _build_chunk(
     records: list[pd.DataFrame] = []
     absent: dict[str, list[str]] = {}
     hits: dict[str, dict[str, int]] = {}
+    restd: dict[str, dict[str, tuple[float, float]]] = {}
     style_codes = [s.code for s in config.styles]
     for k, row in enumerate(out_rows):
         cov = coverage[row]
@@ -347,6 +370,7 @@ def _build_chunk(
         if cs.absent:
             absent[day] = cs.absent
         hits[day] = cs.winsor_hits
+        restd[day] = cs.restandardized
         keep = np.flatnonzero(cov)
         mask = np.zeros(len(keep), np.int32)
         for bit, s in enumerate(style_codes):
@@ -371,7 +395,27 @@ def _build_chunk(
             data[f"x_{s}"] = cs.final[s][keep]
         records.append(pd.DataFrame(data))
     rows = pd.concat(records, ignore_index=True) if records else pd.DataFrame()
-    return ExposureChunk(rows, lineage, new_state, absent, hits)
+    ret = frame.total_return[out_rows]
+    r_t, r_j = np.nonzero(np.isfinite(ret))
+    returns = pd.DataFrame(
+        {
+            "security_id": frame.ids[r_j],
+            "date": frame.sessions[out_rows][r_t],
+            "total_return": ret[r_t, r_j],
+            "sessions_spanned": frame.sessions_spanned[out_rows][r_t, r_j],
+            "return_imputed": frame.imputed_return[out_rows][r_t, r_j],
+        }
+    )
+    return ExposureChunk(
+        rows,
+        lineage,
+        new_state,
+        absent,
+        hits,
+        frame.sessions[out_rows].copy(),
+        returns,
+        restd,
+    )
 
 
 def first_fully_observed(

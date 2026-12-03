@@ -167,3 +167,89 @@ panel reads), installed in the same environment. `fu.data.DukSource` checks the 
 and refuses an older one with a message; nothing else in fu imports duk, and a test
 holds it to that. Every test reads through `fu.data.FixtureSource`, which serves the
 same tables from Parquet files in the reads' schemas.
+
+## Amendment 2026-12-03: what building the run fixed
+
+Recorded when M5 was built. Items 4 and 5 change what fafnir's loader (M6) must
+accept and are listed for it.
+
+1. **The state a run carries.** A day's regression needs the previous session's
+   exposures, the ESTU review carries hysteresis, and the risk model and indices are
+   recursive. A run that does not start on the model's first session therefore starts
+   from the state the run before it stored as of the previous session: the ESTU review,
+   that session's cross-section, the risk sums and the index levels. fu writes it under
+   `--state-dir`, one immutable directory per model version and session, and records it
+   in the next run's manifest as an input: a lineage block with `read` `fu_state`, the
+   state's sha256 and the run that wrote it. A run without the state it needs refuses
+   to start. `fu run reproduce` checks the state it starts from is the one the original
+   read.
+2. **The run id is derived**, a uuid5 of everything that determines the output: the
+   model's hash, name and version, the run type and dates, the fu version and commit,
+   the starting state, and every read's lineage apart from the time it was read. The
+   same inputs give the same id and byte-identical files, so recomputing a published run
+   publishes nothing new and fafnir's loader sees a run it already has.
+3. **The code version.** A run records the full commit of the checkout fu runs from, or
+   `FU_GIT_SHA` where there is none. A checkout with uncommitted changes is refused
+   unless `--allow-dirty` (research only), because its commit would not describe the
+   code that ran.
+4. **The exposure file's columns** (for fafnir ADR 0024 §2 and the M6 loader):
+   `security_id`, `date`; one column per style holding the *final* exposure, the one the
+   regression used (orthogonalized, imputed and re-standardized); `<style>__transformed`
+   for the styles the model orthogonalizes only (below); `industry_code` (the industry's
+   factor code), `industry_carried_back`, `in_estu`, `imputed` (bitmask in style order),
+   `total_return`, `return_imputed`, `regression_weight`, `specific_return`,
+   `specific_risk`, `specific_risk_structural`, `covered` (false on an exit row, ADR 0002
+   amendment), `run_id`. The descriptor file adds `estimated_fundamentals` beside
+   `knowledge_date`. Exposures and descriptors are float32; returns, weights and risk
+   are float64.
+
+   **Which styles carry a transformed column, and what its absence means.** This
+   applies the approved decision that the second exposure value is stored only where it
+   differs (fafnir ADR 0024 §2), to the pipeline as built (ADR 0005, amendment):
+   transformed exposure at step 4, final at step 7.
+
+   - A style the model **orthogonalizes** carries `<style>__transformed`: its final
+     exposure is a different variable. In v1, Residual Volatility and Nonlinear Size.
+   - **Size** carries none: it is neither orthogonalized nor imputed, so its transformed
+     exposure is its final exposure, exactly.
+   - **Every other style** carries none, and its transformed exposure is recovered
+     exactly (at the float32 precision exposures are stored in): on a row whose bit in
+     `imputed` is clear, `transformed = final * scale + shift`; on a row whose bit is
+     set, there is no transformed value (it was imputed). `shift` and `scale` are the
+     date's step-7 re-standardization, written to `diagnostic.parquet` as rows with
+     `scope` `exposure`, `name` `restandardize_shift` and `restandardize_scale`, and
+     `factor_code` the style, one pair per style and date. Without imputation in the
+     ESTU they are 0 and 1 to rounding; with it, they are what imputing moved.
+
+   The rule is per model and recorded in its configuration, so in the registry file and
+   the model hash: `config.artifact.transformed_stored_for` lists the styles that carry
+   the column (`ModelConfig.transformed_stored`: those with `orthogonalize_against`), and
+   `config.artifact.transformed_recovered_from` names the diagnostic rows. **fafnir's
+   loader must assume** that an exposure file's transformed columns are exactly those
+   listed, refuse a file that differs, keep the `restandardize_*` diagnostic rows
+   whenever it keeps the exposure files, and, where it serves a transformed exposure
+   for a style without the column (M7), apply the rule above. The rule is not "absent
+   means equal to the final value": that holds for Size only, and a reader assuming it
+   for the others would be off by the date's re-standardization.
+
+   Measured on one synthetic year of 5,300 securities: 344 MB with a transformed
+   column for all 14 styles; 257 MB under this rule (exposures 111.5 bytes per
+   security-date, descriptors 73.8).
+5. **The lineage block of a `fu_state` input** has `fafnir_version` `none`, one source
+   with `relation` `fu_state`, and `sha256` and `produced_by_run_id` on that source.
+6. **The month's last session.** The ESTU is reviewed on each month's last session, and
+   the exposure engine knows a session is one only when its range reaches the month's
+   last calendar day. A run ending on such a session (a Friday the 29th) reads the
+   exchange calendar's next session and, if it falls in a later month, lets the engine's
+   range run to the month's last day. No session lies in between, so no data usable at
+   the run's sessions is added, and the calendar is published in advance. Without this,
+   a daily run would skip the review a backfill makes. A test runs single days across a
+   month-end review and requires them to equal one run.
+7. **Equal within tolerance, not bit for bit, across chunkings.** The engine's rolling
+   windows are differences of cumulative sums, so a run whose reads start on another
+   date rounds differently (measured: up to 1e-12 relative on exposures). A backfill
+   whose chunks match the engine's months equals one run exactly; day-by-day runs equal
+   it within the reproduction tolerance.
+8. **The registry file.** `fu registry export` writes the file `fafnir factor registry
+   sync` reads, validated against the vendored registry schema: every factor of the
+   model and the model with its hash, which is the hash every run's manifest names.
