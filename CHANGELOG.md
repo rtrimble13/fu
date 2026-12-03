@@ -7,6 +7,34 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+The exposure engine (roadmap milestone M4). fu computes raw descriptors and the 14 v1
+style exposures, industries and the estimation universe from fafnir's bulk reads. It
+does not yet estimate factor returns or write run artifacts (M5).
+
+- `fu.data`: the reads behind one interface. `DukSource` calls fafnir's bulk panel reads
+  (fafnir 3.18.0 or later, installed beside fu on the host); `FixtureSource` serves the
+  same tables from Parquet for tests. Each read's columns are checked against the
+  contract and its lineage block kept.
+- `fu.fundamentals`: statement values as known on each date, from the version with the
+  latest knowledge date on or before it; TTM flows, latest and year-ago stocks, and
+  five-year growth, with share counts put in one share terms across splits.
+- `fu.industries`: SIC codes as of each date, through a Fama-French map file to model
+  industries; `build_industry_map` merges thin industries into named neighbours.
+- `fu.universe`: the coverage universe, the monthly ESTU with its size hysteresis
+  carried between runs, and delisting returns by reason and venue, on the session the
+  delisting is known.
+- `fu.descriptors`: a registry of descriptors, each declaring inputs and lookback, and
+  the v1 set (ADR 0005 and its amendment).
+- `fu.exposures`: winsorize, standardize, combine, orthogonalize, impute and
+  re-standardize, one date at a time; `build_exposures` runs a month per chunk.
+- The golden fixture (48 securities, 60 output sessions) with its expected exposures,
+  and tests for the ESTU moments, orthogonality, point-in-time leakage, chunking,
+  descriptors checked by hand, delisting returns and the industry maps.
+- `scripts/compare_fundamental_panel.py` (fu against fafnir's screening panel) and
+  `scripts/time_exposures.py` (one synthetic year, timed).
+
 ## [0.1.0] - 2026-12-02
 
 The scaffold (roadmap milestone M1). Nothing is computed yet.

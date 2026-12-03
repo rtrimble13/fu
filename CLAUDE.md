@@ -21,7 +21,7 @@ feature. When in doubt, refuse and explain.
 | Area | Milestone | State |
 |---|---|---|
 | Package, CLI shell, manifest contract, CI, release automation | M1 | **built** |
-| Data layer, universe, descriptors, exposures | M4 | not built |
+| Data layer, universe, descriptors, exposures | M4 | **built** (0.2.0); host checks open |
 | Estimation, risk model, indices, artifact writer | M5 | not built |
 | Diagnostics and the analysis library | M8 | not built |
 | Factor lifecycle commands and skills | M10 | not built |
@@ -101,10 +101,14 @@ values is at least a minor release while the version is `0.y.z`.
 
 ```
 src/fu/
-  data.py          the only module that touches duk
+  data.py          the only module that touches duk; FixtureSource for tests
+  model.py         the model configuration: every number that changes an exposure
+  frames.py        reads pivoted to session x security arrays; rolling helpers
+  fundamentals.py  statement values as known on each date (TTM, stocks, growth)
+  industries.py    SIC -> Fama-French -> model industry, as of each date
   universe.py      coverage universe, ESTU, delisting imputation
-  descriptors.py   raw, model-independent descriptors
-  exposures.py     winsorize, standardize, orthogonalize, impute
+  descriptors.py   raw, model-independent descriptors (a registry)
+  exposures.py     winsorize, standardize, orthogonalize, impute; the chunked engine
   estimation.py    constrained WLS, factor and specific returns, pure-factor weights
   risk.py          EWMA covariance and specific risk
   indices.py       factor-mimicking index levels
@@ -113,8 +117,9 @@ src/fu/
   analysis.py      attribution, risk decomposition, candidate evaluation
   cli.py           the command; thin
   errors.py        exit codes and error classes
-tests/             tests and fixtures
-scripts/           bootstrap, install, the version gate, the bump
+tests/             tests; fixtures/golden is the frozen fixture (make_golden_fixture.py)
+scripts/           bootstrap, install, the version gate, the bump, the golden fixture,
+                   the screening-panel cross-check, the timing run
 docs/adr/          decisions; docs/ holds methodology, test strategy, budgets
 ```
 
