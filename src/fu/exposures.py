@@ -235,6 +235,13 @@ class ExposureChunk:
     state: EstuState
     absent: dict[str, list[str]] = field(default_factory=dict)  # date -> styles absent
     winsor_hits: dict[str, dict[str, int]] = field(default_factory=dict)
+    #: The chunk's sessions (every one, including those with no covered security).
+    sessions: np.ndarray = field(default_factory=lambda: np.zeros(0, "datetime64[D]"))
+    #: Every security's total return on each of the chunk's sessions where it has one:
+    #: ``security_id``, ``date``, ``total_return``, ``sessions_spanned`` and
+    #: ``return_imputed`` (a delisting return placed by ADR 0003's rule). The estimation
+    #: pairs these with the previous session's exposures (ADR 0002).
+    returns: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _months(start: date, end: date) -> Iterator[tuple[date, date]]:
@@ -371,7 +378,20 @@ def _build_chunk(
             data[f"x_{s}"] = cs.final[s][keep]
         records.append(pd.DataFrame(data))
     rows = pd.concat(records, ignore_index=True) if records else pd.DataFrame()
-    return ExposureChunk(rows, lineage, new_state, absent, hits)
+    ret = frame.total_return[out_rows]
+    r_t, r_j = np.nonzero(np.isfinite(ret))
+    returns = pd.DataFrame(
+        {
+            "security_id": frame.ids[r_j],
+            "date": frame.sessions[out_rows][r_t],
+            "total_return": ret[r_t, r_j],
+            "sessions_spanned": frame.sessions_spanned[out_rows][r_t, r_j],
+            "return_imputed": frame.imputed_return[out_rows][r_t, r_j],
+        }
+    )
+    return ExposureChunk(
+        rows, lineage, new_state, absent, hits, frame.sessions[out_rows].copy(), returns
+    )
 
 
 def first_fully_observed(

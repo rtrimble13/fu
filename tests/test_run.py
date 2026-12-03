@@ -1,0 +1,492 @@
+"""A run end to end on the golden fixture (test strategy, sections 2, 3, 5, 6 and 8).
+
+The model starts on the fixture's first output session so a run needs no stored state,
+and its risk minimums are shortened to 20 sessions so the 60-session fixture produces a
+covariance and own-history specific risk to check.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+import pytest
+from jsonschema import Draft202012Validator
+
+from fu.artifacts import registry_schema, validate_manifest
+from fu.cli import main
+from fu.errors import InputError, ReproductionMismatch
+from fu.industries import load_industry_map, load_sic_map
+from fu.model import US_EQUITY_V1, V1_STYLES
+from fu.reproduce import reproduce
+from fu.risk import decay, unpack_upper
+from fu.run import RunResult, backfill, compute_run, registry_json
+from golden_support import GOLDEN, OUTPUT_END, OUTPUT_START, golden_source
+
+CONFIG = replace(
+    US_EQUITY_V1,
+    start_date=OUTPUT_START.isoformat(),
+    factor_cov_min_sessions=20,
+    specific_min_obs=20,
+)
+SIC = GOLDEN / "siccodes_synthetic.txt"
+IND = GOLDEN / "industry_map_synthetic.csv"
+
+
+def _run(
+    tmp: Path,
+    source: Any = None,
+    start: date = OUTPUT_START,
+    end: date = OUTPUT_END,
+    config: Any = CONFIG,
+    state: str = "state",
+) -> RunResult:
+    return compute_run(
+        source or golden_source(),
+        config,
+        load_sic_map(SIC),
+        load_industry_map(IND),
+        start,
+        end,
+        "research",
+        tmp / "out",
+        tmp / state,
+        allow_dirty=True,
+    )
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory: pytest.TempPathFactory) -> RunResult:
+    return _run(tmp_path_factory.mktemp("golden-run"))
+
+
+def _table(run: RunResult, name: str) -> pd.DataFrame:
+    return pq.read_table(run.artifact / f"{name}.parquet").to_pandas()
+
+
+def _exposures(run: RunResult) -> pd.DataFrame:
+    frames = [
+        pq.read_table(p).to_pandas() for p in sorted(run.artifact.glob("exposure/*/*/*.parquet"))
+    ]
+    return pd.concat(frames, ignore_index=True).sort_values(["date", "security_id"])
+
+
+# -- the artifact contract (section 5) -----------------------------------------------
+def test_the_artifact_matches_its_manifest_and_the_contract(run: RunResult) -> None:
+    manifest = json.loads((run.artifact / "manifest.json").read_text(encoding="utf-8"))
+    validate_manifest(manifest)
+    assert run.artifact.name == manifest["run_id"]
+    for out in manifest["outputs"]:
+        path = run.artifact / out["path"]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == out["sha256"]
+        meta = pq.read_metadata(path)
+        assert meta.num_rows == out["row_count"]
+        assert [c["name"] for c in out["columns"]] == pq.read_schema(path).names
+    datasets = sorted({o["dataset"] for o in manifest["outputs"]})
+    assert datasets == sorted(
+        [
+            "descriptor",
+            "exposure",
+            "factor_return",
+            "regression_stat",
+            "factor_covariance",
+            "index_level",
+            "diagnostic",
+        ]
+    )
+    reads = {b["read"] for b in manifest["inputs"]}
+    assert {
+        "panel_prices",
+        "panel_statements",
+        "panel_universe",
+        "panel_classification",
+        "panel_rates",
+    } <= reads
+    ex = _exposures(run)
+    assert manifest["summary"]["security_dates"] == len(ex)
+    assert manifest["summary"]["estu_security_dates"] == int(ex["in_estu"].sum())
+    assert set(ex["run_id"]) == {manifest["run_id"]}
+    sorted_ok = ex.sort_values(["security_id", "date"])
+    on_disk = pd.concat(
+        pq.read_table(p).to_pandas() for p in sorted(run.artifact.glob("exposure/*/*/*.parquet"))
+    )
+    assert (
+        on_disk[["security_id", "date"]]
+        .reset_index(drop=True)
+        .equals(sorted_ok[["security_id", "date"]].reset_index(drop=True))
+    )
+
+
+# -- invariants (section 2) -----------------------------------------------------------
+def _factor_wide(run: RunResult) -> pd.DataFrame:
+    return _table(run, "factor_return").pivot(
+        index="date", columns="factor_code", values="factor_return"
+    )
+
+
+def _check_identity(run: RunResult, lag: int) -> float:
+    """Largest |return - fitted - specific| pairing day d's returns with day d-lag's exposures."""
+    ex = _exposures(run)
+    f = _factor_wide(run)
+    days = sorted(ex["date"].unique())
+    worst = 0.0
+    for prev, day in zip(days[: len(days) - lag], days[lag:], strict=True):
+        if pd.Timestamp(day).date() not in set(pd.to_datetime(f.index).date):
+            continue
+        fd = f.loc[f.index == pd.Timestamp(day).date()].iloc[0]
+        x = ex[ex["date"] == prev].set_index("security_id")
+        y = ex[(ex["date"] == day) & ex["specific_return"].notna()].set_index("security_id")
+        y = y[y.index.isin(x.index)]
+        xs = x.loc[y.index]
+        fitted = fd["market"] + xs["industry_code"].map(fd).to_numpy()
+        fitted = fitted + sum(xs[s].to_numpy(float) * fd[s] for s in V1_STYLES)
+        gap = np.abs(y["total_return"].to_numpy() - fitted - y["specific_return"].to_numpy())
+        worst = max(worst, float(np.max(gap)))
+    return worst
+
+
+def test_returns_are_explained_by_the_previous_sessions_exposures(run: RunResult) -> None:
+    """Return identity, and the timing: exposures of d-1 explain returns over d.
+
+    Exposures are stored as float32, so the identity holds to about 1e-6 on the stored
+    values. Pairing the same returns with the same day's exposures (a one-day
+    misalignment) breaks it by orders of magnitude, so the test detects one.
+    """
+    assert _check_identity(run, lag=1) < 2e-6
+    ex = _exposures(run)
+    f = _factor_wide(run)
+    worst = 0.0
+    for day in sorted(ex["date"].unique())[1:]:
+        fd = f.loc[f.index == pd.Timestamp(day).date()].iloc[0]
+        y = ex[(ex["date"] == day) & ex["specific_return"].notna()]
+        fitted = fd["market"] + y["industry_code"].map(fd).to_numpy()
+        fitted = fitted + sum(y[s].to_numpy(float) * fd[s] for s in V1_STYLES)
+        worst = max(worst, float(np.max(np.abs(y["total_return"] - fitted - y["specific_return"]))))
+    assert worst > 1e-3
+
+
+def test_cap_weighted_industry_returns_sum_to_zero(run: RunResult) -> None:
+    ex = _exposures(run)
+    f = _factor_wide(run)
+    for day, rows in ex[ex["regression_weight"].notna()].groupby("date"):
+        fd = f.loc[f.index == pd.Timestamp(day).date()].iloc[0]
+        # regression_weight is sqrt(cap) normalized, so cap is proportional to its square.
+        prev = ex[ex["date"] < day]["date"].max()
+        ind = ex[ex["date"] == prev].set_index("security_id")["industry_code"]
+        cap = rows.set_index("security_id")["regression_weight"] ** 2
+        shares = cap.groupby(ind.loc[cap.index]).sum() / cap.sum()
+        assert float((shares * fd[shares.index]).sum()) == pytest.approx(0.0, abs=1e-14)
+
+
+def test_index_levels_compound_the_factor_returns(run: RunResult) -> None:
+    idx = _table(run, "index_level").sort_values(["factor_code", "date"])
+    f = _table(run, "factor_return").set_index(["factor_code", "date"])["factor_return"]
+    for code, rows in idx.groupby("factor_code"):
+        levels = rows["level"].to_numpy()
+        assert levels[0] == CONFIG.index_base_level
+        assert np.isnan(rows["index_return"].to_numpy()[0])
+        for prev, (_, row) in zip(levels[:-1], rows.iloc[1:].iterrows(), strict=True):
+            assert row["level"] == pytest.approx(prev * (1 + f[(code, row["date"])]), rel=1e-14)
+
+
+def test_the_covariance_is_the_ewma_of_the_stored_factor_returns(run: RunResult) -> None:
+    cov = _table(run, "factor_covariance")
+    assert len(cov) > 0
+    f = _factor_wide(run)
+    codes = json.loads(registry_json(CONFIG, load_sic_map(SIC), load_industry_map(IND)))
+    order = [x["code"] for x in codes["models"][0]["factors"]]
+    lam = decay(CONFIG.factor_cov_half_life)
+    for _, row in cov.iterrows():
+        hist = f.loc[f.index <= row["date"], order].to_numpy()
+        w = lam ** np.arange(len(hist) - 1, -1, -1)
+        want = (hist * w[:, None]).T @ hist / w.sum()
+        got = unpack_upper(row["packed_upper"], row["n_factors"])
+        np.testing.assert_allclose(got, want, rtol=1e-10, atol=1e-18)
+        assert np.linalg.eigvalsh(got).min() >= -1e-15
+
+
+def test_own_specific_risk_is_the_ewma_of_the_stored_specific_returns(run: RunResult) -> None:
+    ex = _exposures(run)
+    lam = decay(CONFIG.specific_half_life)
+    days = sorted(ex["date"].unique())
+    own = ex[ex["specific_risk"].notna() & ~ex["specific_risk_structural"]]
+    assert len(own) > 0
+    sid, last = own.iloc[-1]["security_id"], own.iloc[-1]["date"]
+    series = ex[ex["security_id"] == sid].set_index("date")["specific_return"]
+    s = w = 0.0
+    for day in days[1:]:  # the first session has no regression
+        if day > last:
+            break
+        s, w = lam * s, lam * w
+        u = series.get(day, np.nan)
+        if np.isfinite(u):
+            s, w = s + u * u, w + 1.0
+    assert own.iloc[-1]["specific_risk"] == pytest.approx(np.sqrt(s / w), rel=1e-12)
+
+
+# -- chunking, determinism, state (sections 2 and 6) ------------------------------------
+def test_a_monthly_backfill_equals_one_run(run: RunResult, tmp_path: Path) -> None:
+    report = backfill(
+        golden_source(),
+        CONFIG,
+        load_sic_map(SIC),
+        load_industry_map(IND),
+        OUTPUT_START,
+        OUTPUT_END,
+        tmp_path / "out",
+        tmp_path / "state",
+        chunk="month",
+        allow_dirty=True,
+    )
+    assert [c["status"] for c in report] == ["computed"] * 4
+    again = backfill(
+        golden_source(),
+        CONFIG,
+        load_sic_map(SIC),
+        load_industry_map(IND),
+        OUTPUT_START,
+        OUTPUT_END,
+        tmp_path / "out",
+        tmp_path / "state",
+        chunk="month",
+        allow_dirty=True,
+    )
+    assert [c["status"] for c in again] == ["already_done"] * 4
+    for name in ("factor_return", "regression_stat", "factor_covariance", "index_level"):
+        chunks = pd.concat(
+            pq.read_table(tmp_path / "out" / c["run_id"] / f"{name}.parquet").to_pandas()
+            for c in report
+        ).reset_index(drop=True)
+        pd.testing.assert_frame_equal(chunks, _table(run, name), check_exact=True)
+    chunk_ex = (
+        pd.concat(
+            pq.read_table(p).to_pandas()
+            for c in report
+            for p in sorted((tmp_path / "out" / c["run_id"]).glob("exposure/*/*/*.parquet"))
+        )
+        .drop(columns="run_id")
+        .sort_values(["date", "security_id"])
+        .reset_index(drop=True)
+    )
+    one = _exposures(run).drop(columns="run_id").reset_index(drop=True)
+    pd.testing.assert_frame_equal(chunk_ex, one, check_exact=True)
+
+
+def test_daily_runs_across_a_month_end_equal_one_run(run: RunResult, tmp_path: Path) -> None:
+    """Production computes one session at a time; it must agree with the backfill.
+
+    The ESTU is reviewed on a month's last session (2020-05-29 here, a review that
+    changes membership), which a run ending on that session knows only from the exchange
+    calendar (``fu.run._engine_end``): without that, membership from 2020-05-29 differs
+    and so does every factor return after it.
+    """
+    first = _run(tmp_path, end=date(2020, 5, 22))
+    days = [date(2020, 5, d) for d in (25, 26, 27, 28, 29)] + [date(2020, 6, d) for d in (1, 2, 3)]
+    run_ids = [first.run_id]
+    for day in days:
+        run_ids.append(_run(tmp_path, start=day, end=day).run_id)
+    for name in ("factor_return", "regression_stat", "factor_covariance", "index_level"):
+        daily = pd.concat(
+            pq.read_table(tmp_path / "out" / rid / f"{name}.parquet").to_pandas() for rid in run_ids
+        ).reset_index(drop=True)
+        whole = _table(run, name)
+        whole = whole[whole["date"] <= days[-1]].reset_index(drop=True)
+        # Equal within the reproduction tolerance (ADR 0006), not bit for bit: the
+        # engine's rolling windows are differences of cumulative sums, so a frame read
+        # from a different first date rounds differently (measured: up to 1e-12 relative).
+        pd.testing.assert_frame_equal(daily, whole, check_exact=False, rtol=1e-9, atol=1e-15)
+
+
+def test_the_same_run_writes_the_same_bytes_and_publishes_once(
+    run: RunResult, tmp_path: Path
+) -> None:
+    again = _run(tmp_path)
+    assert again.run_id == run.run_id
+    ours = {o["path"]: o["sha256"] for o in again.manifest["outputs"]}
+    theirs = {o["path"]: o["sha256"] for o in run.manifest["outputs"]}
+    assert ours == theirs
+    third = compute_run(
+        golden_source(),
+        CONFIG,
+        load_sic_map(SIC),
+        load_industry_map(IND),
+        OUTPUT_START,
+        OUTPUT_END,
+        "research",
+        tmp_path / "out",
+        tmp_path / "state2",
+        allow_dirty=True,
+    )
+    assert not third.new and third.run_id == run.run_id
+
+
+def test_a_run_needs_the_state_the_run_before_it_left(tmp_path: Path) -> None:
+    with pytest.raises(InputError, match="no stored state"):
+        _run(tmp_path, start=date(2020, 4, 1))
+
+
+# -- point-in-time leakage, end to end (section 3) -------------------------------------
+def test_changing_inputs_after_t_leaves_every_output_at_t_unchanged(
+    run: RunResult, tmp_path: Path
+) -> None:
+    from test_golden import CUT, _perturbed
+
+    changed = _run(tmp_path, source=_perturbed())
+    cut = CUT
+    for name in (
+        "factor_return",
+        "regression_stat",
+        "factor_covariance",
+        "index_level",
+        "diagnostic",
+    ):
+        a, b = _table(run, name), _table(changed, name)
+        pd.testing.assert_frame_equal(
+            b[b["date"] <= cut].reset_index(drop=True),
+            a[a["date"] <= cut].reset_index(drop=True),
+            check_exact=True,
+        )
+        assert name == "diagnostic" or not b[b["date"] > cut].equals(a[a["date"] > cut]), name
+    ex_a = _exposures(run).drop(columns="run_id")
+    ex_b = _exposures(changed).drop(columns="run_id")
+    cut_ts = pd.Timestamp(cut)
+    pd.testing.assert_frame_equal(
+        ex_b[pd.to_datetime(ex_b["date"]) <= cut_ts].reset_index(drop=True),
+        ex_a[pd.to_datetime(ex_a["date"]) <= cut_ts].reset_index(drop=True),
+        check_exact=True,
+    )
+
+
+# -- reproduction (section 6) -----------------------------------------------------------
+def test_reproduce_matches_and_a_changed_output_is_a_mismatch(
+    run: RunResult, tmp_path: Path
+) -> None:
+    report = reproduce(
+        run.artifact / "manifest.json",
+        golden_source(),
+        CONFIG,
+        load_sic_map(SIC),
+        load_industry_map(IND),
+        run.state_path.parent if run.state_path else tmp_path,
+        allow_dirty=True,
+    )
+    assert report["same_run_id"] and report["files_compared"] == 7
+    copy = tmp_path / run.run_id
+    import shutil
+
+    shutil.copytree(run.artifact, copy)
+    fr = pq.read_table(copy / "factor_return.parquet").to_pandas()
+    fr.loc[3, "factor_return"] *= 1 + 1e-7
+    pq.write_table(
+        pq.read_table(copy / "factor_return.parquet").from_pandas(fr, preserve_index=False),
+        copy / "factor_return.parquet",
+    )
+    with pytest.raises(ReproductionMismatch) as err:
+        reproduce(
+            copy / "manifest.json",
+            golden_source(),
+            CONFIG,
+            load_sic_map(SIC),
+            load_industry_map(IND),
+            tmp_path,
+            allow_dirty=True,
+        )
+    assert any("factor_return.parquet.factor_return" in p for p in err.value.context["problems"])
+
+
+# -- the registry file and the commands (section 8) ------------------------------------
+def test_the_registry_export_is_valid_and_names_the_runs_model(run: RunResult) -> None:
+    doc = json.loads(registry_json(CONFIG, load_sic_map(SIC), load_industry_map(IND)))
+    assert not list(Draft202012Validator(registry_schema()).iter_errors(doc))
+    model = doc["models"][0]
+    assert model["config_hash"] == run.manifest["model"]["config_hash"]
+    assert [f["code"] for f in model["factors"]][:3] == ["market", "ind_alpha", "ind_beta"]
+
+
+def _cli(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, dict[str, Any]]:
+    code = main(["--format", "json", *args])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_compute_and_reproduce_commands(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cfg = tmp_path / "cfg.json"
+    cfg.write_text(json.dumps({"start_date": OUTPUT_START.isoformat()}), encoding="utf-8")
+    common = [
+        "--fixture",
+        str(GOLDEN),
+        "--sic-map",
+        str(SIC),
+        "--industry-map",
+        str(IND),
+        "--config",
+        str(cfg),
+        "--state-dir",
+        str(tmp_path / "state"),
+        "--allow-dirty",
+    ]
+    code, out = _cli(
+        [
+            "compute",
+            "--from",
+            "2020-03-25",
+            "--to",
+            "2020-04-30",
+            "--out",
+            str(tmp_path / "out"),
+            *common,
+        ],
+        capsys,
+    )
+    assert code == 0 and out["status"] == "ok" and out["new"] is True
+    assert {"run_id", "artifact", "summary", "state", "sessions"} <= set(out)
+    code, rep = _cli(
+        ["run", "reproduce", str(Path(out["artifact"]) / "manifest.json"), *common], capsys
+    )
+    assert code == 0 and rep["same_run_id"] is True
+    code, err = _cli(
+        [
+            "compute",
+            "--from",
+            "2020-03-25",
+            "--to",
+            "2020-04-30",
+            "--out",
+            str(tmp_path / "out"),
+            "--sic-map",
+            str(SIC),
+            "--industry-map",
+            str(IND),
+            "--state-dir",
+            str(tmp_path / "s"),
+        ],
+        capsys,
+    )
+    assert code == 2 and err["error"]["code"] == "usage"
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"styles": []}), encoding="utf-8")
+    code, err = _cli(
+        [
+            "compute",
+            "--from",
+            "2020-03-25",
+            "--to",
+            "2020-04-30",
+            "--out",
+            str(tmp_path / "o2"),
+            *common[:6],
+            "--config",
+            str(bad),
+            "--state-dir",
+            str(tmp_path / "s2"),
+            "--allow-dirty",
+        ],
+        capsys,
+    )
+    assert code == 3 and "not a scalar model setting" in err["error"]["message"]

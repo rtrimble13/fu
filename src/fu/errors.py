@@ -33,6 +33,13 @@ class FuError(Exception):
         self.context = context
 
 
+class UsageError(FuError):
+    """The command was called wrongly (arguments that parse but do not fit together)."""
+
+    exit_code = ExitCode.USAGE
+    code = "usage"
+
+
 class InputError(FuError):
     """Input data is unavailable or failed validation."""
 

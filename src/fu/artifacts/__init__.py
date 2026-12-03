@@ -1,12 +1,11 @@
 """Run artifacts: the files a run writes and the manifest that describes them (ADR 0006).
 
-Built in M1: the manifest contract and its validation, and the model hash
-(``config_hash``) that the manifest and the registry file both carry. The artifact writer is M5.
+The manifest contract and its validation and the model hash (``config_hash``) that the
+manifest and the registry file both carry (M1); the artifact writer (M5).
 """
 
 from __future__ import annotations
 
-from fu._planned import planned
 from fu.artifacts.manifest import (
     CONTRACT_VERSION,
     ManifestError,
@@ -21,9 +20,11 @@ from fu.artifacts.registry import (
     model_document,
     registry_schema,
 )
+from fu.artifacts.writer import ArtifactWriter
 
 __all__ = [
     "CONTRACT_VERSION",
+    "ArtifactWriter",
     "ManifestError",
     "canonical_json",
     "config_hash",
@@ -33,10 +34,4 @@ __all__ = [
     "model_path_token",
     "registry_schema",
     "validate_manifest",
-    "write_run_artifact",
 ]
-
-
-def write_run_artifact() -> None:
-    """Planned: the run-artifact writer (Parquet files plus manifest) (M5)."""
-    planned("M5", "The run-artifact writer")
