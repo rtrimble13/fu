@@ -100,11 +100,16 @@ styles (Residual Volatility, Nonlinear Size). For Size the two are the same. For
 other style the transformed exposure is recovered exactly from the final one: on rows
 not imputed, `transformed = final * scale + shift`, with the date's step-7 shift and
 scale stored in the run's diagnostics; imputed rows have no transformed value. The rule
-is part of the model configuration
+is part of the model configuration, which names it for every style
+(`config.artifact.transformed_rule`: `stored`, `equal` or `recovered`)
 ([ADR 0006, amendment](adr/0006-data-through-duk-results-as-run-artifacts.md#amendment-2026-12-03-what-building-the-run-fixed),
 item 4). Nonlinear Size is the cube of the standardized Size exposure. A style
 with fewer than 30 observed ESTU values on a date is absent that date: missing, reported,
 never filled with a default.
+
+**Diagnostic rows.** Every row of a run's `diagnostic.parquet` says whether it breached
+a threshold. A statistic with no threshold has `threshold` null and `breached` false,
+never null: fafnir's `factor.diagnostic.breached` is NOT NULL.
 
 Every choice the ADRs left open (windows, minimum observations, the TTM rule, the
 equity item, the treatment of returns spanning a halt, the currency rule, imputation

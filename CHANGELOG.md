@@ -27,6 +27,24 @@ on the estimation-universe look-ahead, ADR 0003 amendment). Computed values chan
 - `scripts/measure_estu_attributes.py`: the M9 pilot gate's measurement of what the
   current-state attributes change.
 
+Fixes from fafnir's loader (M6), which loaded fu's artifacts and found:
+
+- A diagnostic row with no threshold wrote `breached` as null; fafnir's
+  `factor.diagnostic.breached` is NOT NULL. It is now false.
+- The golden fixture treated every weekday as a session, Good Friday (2020-04-10) and
+  Memorial Day (2020-05-25) among them, and fafnir refused those dates. It is drawn on
+  the same weekday grid with the same seeds and keeps only NYSE sessions
+  (`scripts/nyse_sessions.py`, a port of fafnir's calendar rules); a closed day's move
+  folds into the next session's return. Expected exposures are regenerated. A test
+  holds the fixture to the NYSE calendar, and the month-end daily-runs test no longer
+  runs on Memorial Day. `scripts/time_exposures.py` uses the same calendar.
+- `config.artifact` now names every style's transformed-value rule in
+  `transformed_rule` (`stored`, `equal` or `recovered`), not only the stored ones; the
+  model hash changes again.
+- `fu compute` published its artifact and then failed when a different state was
+  already stored for the run's end date. The state is now staged and checked before
+  anything is published (`fu.state.stage`, `commit`, `discard`).
+
 ## [0.3.0] - 2026-12-03
 
 The estimation engine, the risk model and run artifacts (roadmap milestone M5). fu now

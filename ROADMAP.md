@@ -156,6 +156,16 @@ Waiting on fafnir: `panel_filings` (and the nightly attribute snapshot the measu
 reads with `--snapshot`). Until it ships, `DukSource` refuses to run against a fafnir
 older than 3.20.0.
 
+Also in 0.4.0, from fafnir's M6 loader: `breached` false where no threshold applies;
+`config.artifact.transformed_rule` names every style's rule; the golden fixture keeps
+only NYSE sessions; a run never publishes and then fails on its state (ADR 0006,
+amendment).
+
+**Pending follow-up (fafnir contract version 2):** add `market_cap` (float64, the cap
+the regression weight is built from) to the exposure file once fafnir's
+`factor-manifest.schema.json` has it, and copy the schema here. Not before: the vendored
+schema is fafnir's.
+
 ### M5 — Estimation engine, risk model, run artifacts
 
 R-IDs: R1, R2, R3, R4, R6, R12. Decisions: ADRs [0002](docs/adr/0002-the-model.md),
