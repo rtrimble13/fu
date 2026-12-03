@@ -122,6 +122,32 @@ class DayResult:
     omega: FloatArray | None = None  # (n_factors, n) pure-factor weights; zero off the rows
     estimated: bool = True  # False: the day's regression did not run (reason in ``note``)
     note: str = ""
+    design: Design | None = None  # the regression's internals, for the diagnostics (M8)
+
+
+@dataclass
+class Design:
+    """What the day's regression used, kept only when the diagnostics ask for it.
+
+    ``x`` is the design over the day's present factors (market, present industries,
+    present styles); ``restrict`` maps the unconstrained parameters to them
+    (``f = restrict g``), so ``x @ restrict`` has full column rank. ``weight`` is the
+    regression weight (the square root of cap, scaled to mean one), ``resid`` the
+    regression rows' residuals, ``shares`` each present industry's share of the rows'
+    cap (the constraint is ``shares . f_industries = 0``), ``factor_return`` the present
+    factors' returns, and ``omega`` the pure-factor weights over the rows.
+    """
+
+    rows: np.ndarray  # indices into the cross-section
+    x: FloatArray
+    restrict: FloatArray
+    weight: FloatArray
+    resid: FloatArray
+    shares: FloatArray
+    factor_return: FloatArray
+    omega: FloatArray
+    n_industries: int
+    present_styles: np.ndarray
 
 
 def _absent_result(n: int, k: int, codes: list[str], note: str, n_estu: int) -> DayResult:
@@ -151,6 +177,7 @@ def estimate_day(
     factors: tuple[FactorSpec, ...],
     config: ModelConfig,
     keep_omega: bool = False,
+    keep_design: bool = False,
 ) -> DayResult:
     """The day's constrained WLS, given ``t-1``'s cross-section and ``t``'s returns.
 
@@ -263,10 +290,25 @@ def estimate_day(
     weight = np.full(n, np.nan)
     weight[idx] = w / w.sum()
     omega_full = None
-    if keep_omega:
+    design = None
+    if keep_omega or keep_design:
         omega_present = restrict @ normal_inv @ aw.T  # (p_full, n_obs)
-        omega_full = np.zeros((k, n))
-        omega_full[np.ix_(slot, idx)] = omega_present
+        if keep_omega:
+            omega_full = np.zeros((k, n))
+            omega_full[np.ix_(slot, idx)] = omega_present
+        if keep_design:
+            design = Design(
+                rows=idx,
+                x=x_full,
+                restrict=restrict,
+                weight=w,
+                resid=resid,
+                shares=shares,
+                factor_return=f_present,
+                omega=omega_present,
+                n_industries=m,
+                present_styles=np.asarray(present_styles, int),
+            )
     return DayResult(
         factor_return=f,
         std_error=se,
@@ -281,4 +323,5 @@ def estimate_day(
         screened=screened,
         absent=absent,
         omega=omega_full,
+        design=design,
     )

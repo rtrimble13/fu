@@ -5,7 +5,8 @@ exactly one JSON object to stdout; logs and human text for errors go to stderr. 
 exit status follows ``fu.errors.ExitCode``.
 
 Built: ``fu --version`` and ``fu manifest validate`` (M1); ``fu compute``,
-``fu backfill``, ``fu run reproduce`` and ``fu registry export`` (M5). Every other
+``fu backfill``, ``fu run reproduce`` and ``fu registry export`` (M5); ``fu diagnose``
+and ``fu factor evaluate`` (M8). Every other
 command exists so the interface is fixed, and reports the milestone that delivers it
 with exit status 1; none of them pretends to work.
 
@@ -37,9 +38,7 @@ Handler = Callable[[argparse.Namespace], Result]
 
 #: Commands fixed by ADR 0010 and not built yet: (path, milestone, what it will do).
 PLANNED_COMMANDS: tuple[tuple[tuple[str, ...], str, str], ...] = (
-    (("diagnose",), "M8", "Compute diagnostics for a run"),
     (("factor", "add"), "M10", "Register a factor and backfill its raw descriptor"),
-    (("factor", "evaluate"), "M8", "Run the research path for a candidate factor"),
     (("factor", "retire"), "M10", "Soft-retire a factor"),
     (("model", "new"), "M10", "Create a new model version from a configuration"),
     (("index", "rebuild"), "M10", "Rebuild index levels from stored factor returns"),
@@ -125,6 +124,7 @@ def _compute(args: argparse.Namespace) -> Result:
         Path(args.out),
         Path(args.state_dir),
         allow_dirty=args.allow_dirty,
+        **_diagnostics_kw(args),
     )
     return {
         "run_id": result.run_id,
@@ -153,6 +153,7 @@ def _backfill(args: argparse.Namespace) -> Result:
         Path(args.state_dir),
         chunk=args.chunk,
         allow_dirty=args.allow_dirty,
+        **_diagnostics_kw(args),
     )
     return {"chunks": chunks}
 
@@ -188,6 +189,173 @@ def _registry_export(args: argparse.Namespace) -> Result:
         "factors": len(model["factors"]),
         **({} if args.out else {"registry": doc}),
     }
+
+
+def _diagnostics_config(path: str | None) -> Any:
+    from fu.diagnostics.factor import DiagnosticsConfig
+
+    if not path:
+        return None
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        return DiagnosticsConfig.from_dict(doc)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, KeyError) as exc:
+        raise InputError(f"cannot read the diagnostics configuration {path}: {exc}") from exc
+
+
+def _diagnostics_kw(args: argparse.Namespace) -> dict[str, Any]:
+    config = _diagnostics_config(getattr(args, "diagnostics", None))
+    return {} if config is None else {"diagnostics": config}
+
+
+def _diagnose(args: argparse.Namespace) -> Result:
+    from fu.artifacts.reader import RunArtifact
+    from fu.diagnostics.factor import (
+        DEFAULT_DIAGNOSTICS,
+        DiagnosticsConfig,
+        breaches,
+        rejudge,
+        report_markdown,
+    )
+    from fu.errors import ThresholdBreach
+
+    artifact = RunArtifact.open(args.artifact)
+    rows = artifact.diagnostic_rows()
+    given = _diagnostics_config(args.diagnostics)
+    recorded = artifact.diagnostics_configuration()
+    if given is not None:
+        config = given
+        rows = rejudge(rows, config)
+        judged_by = "given"
+    elif recorded is not None:
+        config = DiagnosticsConfig.from_dict(recorded)
+        judged_by = "recorded"
+    else:
+        config = DEFAULT_DIAGNOSTICS
+        rows = rejudge(rows, config)
+        judged_by = "default"
+    found = breaches(rows)
+    if args.report:
+        Path(args.report).write_text(report_markdown(artifact.manifest, rows, config), "utf-8")
+    result: Result = {
+        "run_id": artifact.run_id,
+        **artifact.context(),
+        "diagnostics_version": config.version,
+        "diagnostics_sha256": config.sha256(),
+        "thresholds": judged_by,
+        "rows": len(rows),
+        "breach_count": len(found),
+        "breaches": found,
+        "report": args.report,
+    }
+    if found:
+        raise ThresholdBreach(
+            f"{len(found)} diagnostic threshold(s) breached in run {artifact.run_id}",
+            **{k: v for k, v in result.items() if k != "run_id"},
+            run=artifact.run_id,
+        )
+    return result
+
+
+def _read_candidate(path: str) -> Any:
+    import pandas as pd
+
+    p = Path(path)
+    try:
+        frame = pd.read_parquet(p) if p.suffix == ".parquet" else pd.read_csv(p)
+    except (OSError, ValueError) as exc:
+        raise InputError(f"cannot read the candidate file {path}: {exc}") from exc
+    missing = {"date", "security_id", "value"} - set(frame.columns)
+    if missing:
+        raise InputError(f"{path}: missing columns {', '.join(sorted(missing))}")
+    frame["date"] = pd.to_datetime(frame["date"]).dt.date
+    frame["security_id"] = frame["security_id"].astype("int64")
+    return frame[["date", "security_id", "value"]]
+
+
+def _factor_evaluate(args: argparse.Namespace) -> Result:
+    from fu.analysis import evaluate_candidate
+    from fu.artifacts.reader import RunArtifact
+
+    artifact = RunArtifact.open(args.artifact)
+    candidate = _read_candidate(args.candidate)
+    exposures = artifact.exposures()
+    styles = tuple(
+        c
+        for c in exposures.columns
+        if c
+        not in {
+            "security_id",
+            "date",
+            "industry_code",
+            "industry_carried_back",
+            "in_estu",
+            "imputed",
+            "total_return",
+            "return_imputed",
+            "regression_weight",
+            "specific_return",
+            "specific_risk",
+            "specific_risk_structural",
+            "covered",
+            "run_id",
+        }
+        and not c.endswith("__transformed")
+    )
+    try:
+        horizons = tuple(int(h) for h in args.horizons.split(","))
+    except ValueError as exc:
+        raise UsageError(f"--horizons {args.horizons!r}: expected integers like 1,5,21") from exc
+    result = evaluate_candidate(
+        candidate,
+        exposures,
+        styles,
+        horizons=horizons,
+        quantiles=args.quantiles,
+        context=artifact.context(),
+    )
+    if args.report:
+        Path(args.report).write_text(_evaluation_markdown(args.candidate, result), "utf-8")
+    return {"candidate": args.candidate, "evaluation": result, "report": args.report}
+
+
+def _evaluation_markdown(name: str, result: dict[str, Any]) -> str:
+    def fmt(v: Any) -> str:
+        return "–" if v is None else f"{v:.4g}" if isinstance(v, float) else str(v)
+
+    ctx = result["context"]
+    lines = [
+        f"# Candidate factor: {name}",
+        "",
+        f"- Model: {ctx.get('model_name')} version {ctx.get('model_version')}; "
+        f"run {', '.join(ctx.get('run_ids', []))}",
+        f"- Dates evaluated: {result['dates_evaluated']}; ESTU coverage "
+        f"{fmt(result['estu_coverage_mean'])}",
+        "",
+        "| Horizon | IC mean | IC t | Rank IC mean | Rank IC t | n |",
+        "|---|---|---|---|---|---|",
+    ]
+    for h, v in result["ic_by_horizon"].items():
+        lines.append(
+            f"| {h} | {fmt(v['ic']['mean'])} | {fmt(v['ic']['t_stat'])} | "
+            f"{fmt(v['rank_ic']['mean'])} | {fmt(v['rank_ic']['t_stat'])} | {v['ic']['n']} |"
+        )
+    net = result["return_net_of_model"]
+    lines += [
+        "",
+        f"- Return net of the model: mean {fmt(net['mean'])} (t {fmt(net['t_stat'])}), "
+        f"annualized {fmt(net.get('mean_annualized'))}",
+        f"- Quantile spread (next session): {fmt(result['quantile_spread']['mean'])}",
+        f"- Incremental R-squared: {fmt(result['incremental_r2_mean'])}",
+        f"- Variance inflation: {fmt(result['vif_mean'])}",
+        f"- Exposure autocorrelation: {fmt(result['exposure_autocorrelation_mean'])}; "
+        f"top-quantile turnover {fmt(result['top_quantile_turnover_mean'])}",
+        "",
+        "## Limitations",
+        "",
+    ]
+    lines += [f"- {x}" for x in result["limitations"]] or ["- none"]
+    return "\n".join(lines) + "\n"
 
 
 def _planned_handler(milestone: str, what: str) -> Handler:
@@ -243,6 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
             action="store_true",
             help="run from a checkout with uncommitted changes (research only)",
         )
+        if out:
+            sub.add_argument(
+                "--diagnostics",
+                help="diagnostics configuration (JSON) to judge the run's diagnostics by",
+            )
 
     compute = top.add_parser("compute", help="Compute a date range for a model version")
     compute.add_argument("--from", dest="date_from", required=True, help="first date")
@@ -279,6 +452,28 @@ def build_parser() -> argparse.ArgumentParser:
     reg.add_argument("--config", help="JSON object of model settings to override")
     reg.add_argument("--out", help="file to write; without it the document is printed")
     reg.set_defaults(handler=_registry_export, name="registry export")
+
+    diag = top.add_parser(
+        "diagnose", help="Report a run's diagnostics and breaches (exit 5 on a breach)"
+    )
+    diag.add_argument("artifact", help="a run artifact's directory (or its manifest.json)")
+    diag.add_argument(
+        "--diagnostics", help="judge with this diagnostics configuration (JSON) instead"
+    )
+    diag.add_argument("--report", help="also write a Markdown report here")
+    diag.set_defaults(handler=_diagnose, name="diagnose")
+
+    evaluate = group("factor", group_help["factor"]).add_parser(
+        "evaluate", help="Run the research path for a candidate factor against a run"
+    )
+    evaluate.add_argument(
+        "--candidate", required=True, help="Parquet or CSV: date, security_id, value"
+    )
+    evaluate.add_argument("--artifact", required=True, help="the run artifact to evaluate against")
+    evaluate.add_argument("--horizons", default="1,5,21", help="forward horizons in sessions")
+    evaluate.add_argument("--quantiles", type=int, default=5)
+    evaluate.add_argument("--report", help="also write a Markdown report here")
+    evaluate.set_defaults(handler=_factor_evaluate, name="factor evaluate")
 
     for path, milestone, what in PLANNED_COMMANDS:
         text = f"{what} (not built: milestone {milestone})"
