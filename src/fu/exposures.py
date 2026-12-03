@@ -276,14 +276,21 @@ def _build_chunk(
     codes: tuple[str, ...],
 ) -> ExposureChunk:
     read_from = chunk_start - timedelta(days=LOOKBACK_DAYS)
+    # Each read is released as soon as it is consumed: memory follows the chunk's
+    # arrays, not the reads behind them. Only the lineage blocks are kept.
+    lineage: list[dict[str, Any]] = []
     rates = source.rates(read_from, chunk_end)
     prices = source.prices(read_from, chunk_end)
     frame = build_price_frame(prices.table, rates.table)
+    lineage += [rates.lineage, prices.lineage]
+    del rates, prices
     universe_read = source.universe(read_from, chunk_end)
     universe = align_universe(universe_read.table, frame.ids)
+    lineage.append(universe_read.lineage)
+    del universe_read
     statements = source.statements(V1_ITEMS, read_from, chunk_end)
     classification = source.classification()
-    lineage = [r.lineage for r in (rates, prices, universe_read, statements, classification)]
+    lineage += [statements.lineage, classification.lineage]
 
     impute_delisting_returns(frame, universe, config.delisting)
     complete = np.datetime64(chunk_end, "D")
@@ -294,6 +301,7 @@ def _build_chunk(
     fundamentals = fundamental_panel(
         statements.table, statements.extras["splits"], frame.sessions, frame.ids, needed_from
     )
+    del statements
     industries = industry_panel(
         classification.table, sic_map, industry_map, frame.sessions, frame.ids
     )

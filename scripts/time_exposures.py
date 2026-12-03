@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import resource
+import subprocess
 import sys
 import tempfile
 import time
@@ -213,13 +214,31 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--securities", type=int, default=5300)
     parser.add_argument("--year", type=int, default=2021)
+    parser.add_argument("--generate", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.generate:  # the child process: write the fixture and exit
+        write_fixture(args.generate, args.securities, args.year)
+        return 0
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         t0 = time.perf_counter()
-        write_fixture(directory, args.securities, args.year)
+        # Generated in a child process, so the peak memory reported is the engine's.
+        subprocess.run(
+            [
+                sys.executable,
+                __file__,
+                "--securities",
+                str(args.securities),
+                "--year",
+                str(args.year),
+                "--generate",
+                str(directory),
+            ],
+            check=True,
+        )
         generated = time.perf_counter() - t0
-        source = FixtureSource(directory)
+        # Not cached: each chunk reads its own range, as the warehouse reads do.
+        source = FixtureSource(directory, cache=False)
         imap = IndustryMap({0: "A", 1: "A", 2: "B", 3: "C"})
         t1 = time.perf_counter()
         rows = 0

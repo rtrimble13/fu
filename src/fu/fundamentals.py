@@ -32,6 +32,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 
 FLOW_ITEMS = (
     "revenue",
@@ -328,35 +329,56 @@ def fundamental_panel(
             fields, ages["flow"], ages["stock"], ages["annual"], known, has, estimated, usd
         )
 
-    col = {
-        name: statements[name].to_pylist()
-        for name in (
-            "security_id",
-            "item",
-            "period_type",
-            "version_no",
-            "value",
-            "knowledge_source",
-            "reported_currency",
-        )
-    }
-    fiscal_days = _days(statements["fiscal_date"].to_pylist())
-    known_days = _days(statements["known_from"].to_pylist())
-    by_sec: dict[int, dict[str, dict[str, list[_Row]]]] = defaultdict(
-        lambda: defaultdict(lambda: defaultdict(list))
+    # Columns as arrays, rows grouped by security; a security's rows become objects
+    # only while it is being derived, so memory follows one security, not the read.
+    def codes(name: str) -> tuple[np.ndarray, list[str]]:
+        enc = pc.dictionary_encode(statements[name]).combine_chunks()
+        return np.asarray(enc.indices.to_numpy(zero_copy_only=False)), enc.dictionary.to_pylist()
+
+    def flag(name: str, wanted: str) -> np.ndarray:
+        hit = pc.fill_null(pc.equal(statements[name], wanted), False)
+        return np.asarray(hit.to_numpy(zero_copy_only=False), dtype=bool)
+
+    sid_all = np.asarray(statements["security_id"].to_numpy(zero_copy_only=False), np.int64)
+    item_idx, item_names = codes("item")
+    period_idx, period_names = codes("period_type")
+    version_all = np.asarray(
+        pc.fill_null(statements["version_no"], 0).to_numpy(zero_copy_only=False), np.int64
     )
-    for i in range(statements.num_rows):
-        value = col["value"][i]
-        by_sec[int(col["security_id"][i])][col["item"][i]][col["period_type"][i]].append(
-            _Row(
-                int(fiscal_days[i]),
-                int(known_days[i]),
-                int(col["version_no"][i]),
-                float("nan") if value is None else float(value),
-                col["knowledge_source"][i] == "estimated",
-                col["reported_currency"][i] == "USD",
+    value_all = np.asarray(
+        pc.fill_null(statements["value"].cast(pa.float64()), float("nan")).to_numpy(
+            zero_copy_only=False
+        ),
+        dtype=float,
+    )
+    fiscal_all = np.asarray(
+        statements["fiscal_date"].cast(pa.int32()).to_numpy(zero_copy_only=False), np.int64
+    )
+    known_all = np.asarray(
+        statements["known_from"].cast(pa.int32()).to_numpy(zero_copy_only=False), np.int64
+    )
+    estimated_all = flag("knowledge_source", "estimated")
+    usd_all = flag("reported_currency", "USD")
+    order = np.argsort(sid_all, kind="stable")
+    unique_sid, starts = np.unique(sid_all[order], return_index=True)
+    bounds = list(zip(starts.tolist(), [*starts[1:].tolist(), len(order)], strict=True))
+
+    def rows_of(k: int) -> dict[str, dict[str, list[_Row]]]:
+        items: dict[str, dict[str, list[_Row]]] = defaultdict(lambda: defaultdict(list))
+        lo, hi = bounds[k]
+        for i in order[lo:hi]:
+            items[item_names[item_idx[i]]][period_names[period_idx[i]]].append(
+                _Row(
+                    int(fiscal_all[i]),
+                    int(known_all[i]),
+                    int(version_all[i]),
+                    float(value_all[i]),
+                    bool(estimated_all[i]),
+                    bool(usd_all[i]),
+                )
             )
-        )
+        return items
+
     split_index = _split_index(splits)
     column_of = {int(s): j for j, s in enumerate(ids.tolist())}
     from_row = min(max(from_row, 0), t)
@@ -365,22 +387,24 @@ def fundamental_panel(
     else:
         first, last = int(day_of[from_row]), int(day_of[-1])
 
-    for sid, items in by_sec.items():
-        j = column_of.get(sid)
+    for k, sid in enumerate(unique_sid.tolist()):
+        j = column_of.get(int(sid))
         if j is None:
             continue
-        dates = sorted({r.known for per in items.values() for rows in per.values() for r in rows})
+        lo_k, hi_k = bounds[k]
+        dates = sorted(set(known_all[order[lo_k:hi_k]].tolist()))
         has[:, j] = day_of >= dates[0]
         if first is None or last is None:
             continue
         before = [d for d in dates if d <= first]
         events = ([before[-1]] if before else []) + [d for d in dates if first < d <= last]
-        for k, event in enumerate(events):
-            vals, fiscal, used = _derive(items, event, split_index.get(sid))
+        items = rows_of(k)
+        for e, event in enumerate(events):
+            vals, fiscal, used = _derive(items, event, split_index.get(int(sid)))
             lo = from_row if event <= first else int(np.searchsorted(day_of, event, side="left"))
             hi = (
-                int(np.searchsorted(day_of, events[k + 1], side="left"))
-                if k + 1 < len(events)
+                int(np.searchsorted(day_of, events[e + 1], side="left"))
+                if e + 1 < len(events)
                 else t
             )
             if lo >= hi:

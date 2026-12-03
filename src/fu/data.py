@@ -213,17 +213,22 @@ class FixtureSource:
     exactly as fafnir's read filters the warehouse.
     """
 
-    def __init__(self, directory: str | Path) -> None:
+    def __init__(self, directory: str | Path, cache: bool = True) -> None:
         self.directory = Path(directory)
+        self.cache = cache
         self._tables: dict[str, pa.Table] = {}
 
     def table(self, name: str) -> pa.Table:
-        if name not in self._tables:
-            path = self.directory / f"{name}.parquet"
-            if not path.exists():
-                raise InputError(f"fixture read {name} is missing: {path}")
-            self._tables[name] = check_contract(name, pq.read_table(path))
-        return self._tables[name]
+        """The whole file; held between reads unless ``cache`` is off (a timing run)."""
+        if name in self._tables:
+            return self._tables[name]
+        path = self.directory / f"{name}.parquet"
+        if not path.exists():
+            raise InputError(f"fixture read {name} is missing: {path}")
+        table = check_contract(name, pq.read_table(path))
+        if self.cache:
+            self._tables[name] = table
+        return table
 
     def replace(self, name: str, table: pa.Table) -> None:
         """Substitute a table (a test perturbing an input)."""
@@ -246,7 +251,16 @@ class FixtureSource:
         return block
 
     def prices(self, start: date, end: date) -> Read:
-        t = self.table("prices")
+        if self.cache or "prices" in self._tables:
+            t = self.table("prices")
+        else:  # read only the range, as the warehouse read does
+            t = check_contract(
+                "prices",
+                pq.read_table(
+                    self.directory / "prices.parquet",
+                    filters=[("trade_date", ">=", start), ("trade_date", "<=", end)],
+                ),
+            )
         mask = pc.and_(
             pc.greater_equal(t["trade_date"], pa.scalar(start, pa.date32())),
             pc.less_equal(t["trade_date"], pa.scalar(end, pa.date32())),
