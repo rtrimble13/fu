@@ -188,6 +188,22 @@ Exit criteria: the generic layer imports nothing from fu (tested); attribution a
 decomposition reconcile to totals within tolerance on the fixture; a threshold breach
 produces exit code 5 and a JSON list of breaches.
 
+**Status (2026-12-03): built, fu 0.4.0.** All three exit criteria are met by tests:
+import isolation (`tests/test_stubs.py`); attribution reconciles daily within 1e-8 (the
+float32 exposures) with exact linking (below 1e-14), and risk decomposition by factor
+and by security to the total variance within 1e-15 (`tests/test_analysis.py`); a
+planted breach exits 5 with its JSON list (`tests/test_diagnostics_factor.py`).
+Decisions are in ADR 0008's amendment (diagnostics configuration outside the model
+hash, inside the run id; Koenker Breusch-Pagan; Ljung-Box; Carino linking) and ADR
+0007's (bias statistics over the run, judged from 60 observations). Cost: one
+synthetic year of 5,300 securities takes 88 to 89 s at 1.51 to 1.53 GB with the
+diagnostics, against M5's 82 to 88 s and 1.43 GB.
+
+Open, for M9 and M11: the default thresholds are first settings, to be reviewed on the
+pilot's full-universe year; a rolling bias window over stored history belongs to the
+model-health review (M11); first fully observed dates are an input to attribution's
+limitations that fafnir's registry will supply.
+
 ### M9 — Backfill (fu's part)
 
 R-IDs: R1, R2, R3, R4, R6, R8.
