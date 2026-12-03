@@ -22,7 +22,7 @@ feature. When in doubt, refuse and explain.
 |---|---|---|
 | Package, CLI shell, manifest contract, CI, release automation | M1 | **built** |
 | Data layer, universe, descriptors, exposures | M4 | **built** (0.2.0); host checks open |
-| Estimation, risk model, indices, artifact writer | M5 | not built |
+| Estimation, risk model, indices, artifact writer, run state | M5 | **built** (0.3.0); host checks open |
 | Diagnostics and the analysis library | M8 | not built |
 | Factor lifecycle commands and skills | M10 | not built |
 
@@ -82,6 +82,11 @@ make version                # this branch's version, main's, the last tag
 make bump BUMP=minor        # set the version this branch releases
 fu --version
 fu --format json manifest validate path/to/manifest.json
+fu --format json compute --from D --to D --dsn DSN --sic-map F --industry-map F \
+   --state-dir DIR --out DIR                     # one run; --fixture DIR for Parquet
+fu --format json backfill --from D --to D --chunk year ...   # resumable chunks
+fu --format json run reproduce DIR/manifest.json ...          # exit 6 on a mismatch
+fu --format json registry export --sic-map F --industry-map F --out registry.json
 ```
 
 Exit codes: `0` ok · `1` unexpected error, or a command not built yet · `2` usage ·
@@ -112,7 +117,10 @@ src/fu/
   estimation.py    constrained WLS, factor and specific returns, pure-factor weights
   risk.py          EWMA covariance and specific risk
   indices.py       factor-mimicking index levels
-  artifacts/       run artifacts, the manifest and its vendored schema
+  run.py           a run: engine, estimation, risk, indices, artifact; backfill
+  state.py         the state a run leaves for the next (ESTU, cross-section, sums)
+  reproduce.py     re-run a manifest and compare
+  artifacts/       run artifacts: the writer, the manifest and the vendored schemas
   diagnostics/     regression.py (generic, no fu imports) and factor.py
   analysis.py      attribution, risk decomposition, candidate evaluation
   cli.py           the command; thin

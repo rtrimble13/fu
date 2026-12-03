@@ -7,6 +7,29 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
+The estimation engine, the risk model and run artifacts (roadmap milestone M5). fu now
+computes a model end to end and publishes it in fafnir's artifact contract.
+
+- `fu.estimation`: one day's constrained WLS (weights the square root of cap, the
+  cap-weighted industry returns summing to zero), factor returns with standard errors
+  and t-statistics, regression statistics, pure-factor portfolio weights and specific
+  returns; absent factors reported, never zero; a data-error screen.
+- `fu.risk`: EWMA factor covariance over complete sessions (half-life 126, from 252
+  sessions) and EWMA specific risk (half-life 84, from 63 returns) with a flagged
+  structural fallback. `fu.indices`: pure-factor index levels from 100.
+- `fu.run`, `fu.state`, `fu.reproduce`, `fu.artifacts.writer`: a run publishes one
+  artifact (descriptor and exposure datasets, the five small files, the manifest) and
+  stores the state the next run starts from; the run id is derived from the inputs, so
+  a repeated run publishes nothing new.
+- Commands: `fu compute`, `fu backfill` (resumable), `fu run reproduce` (exit 6 on a
+  mismatch) and `fu registry export`.
+- The model configuration gains the estimation and risk parameters and a version label.
+- Tests: synthetic recovery, the estimation invariants, the risk model against hand
+  EWMAs, the artifact contract, chunked and daily runs equal to one run, point-in-time
+  leakage end to end, reproduction. `scripts/time_run.py` times a synthetic year.
+
 ## [0.2.0] - 2026-12-03
 
 The exposure engine (roadmap milestone M4). fu computes raw descriptors and the 14 v1

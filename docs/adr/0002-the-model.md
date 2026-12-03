@@ -132,3 +132,40 @@ can be added later without changing any schema. It is not implemented.
 - **Dropping one industry instead of a constraint.** Rejected: the market factor would
   then mean "the omitted industry", and results would depend on which one was dropped.
 - **Latent (PCA) factors in v1.** Not requested; the family field keeps the door open.
+
+## Amendment 2026-12-03: what building the estimation fixed
+
+Recorded when M5 was built. None of these changes the model's equation; each fixes a
+point this ADR left open, and each parameter is in the model configuration and its
+hash.
+
+1. **The data-error screen.** A one-session total return at or below -100% or above
+   +500% (`return_screen_max = 5.0`) is implausible on its face. It is left out of the
+   regression, flagged in the day's diagnostics, and given no specific return.
+2. **Daily returns only.** A return spanning several sessions (after a halt) is not a
+   daily return: it is left out of the regression and given no specific return. The
+   exception is an imputed delisting return (ADR 0003), which enters the regression on
+   the session the rule places it, whatever span it covers: it is the security's exit,
+   and leaving it out would undo the imputation.
+3. **Absent factors.** A factor the day cannot estimate is absent that day: no row in
+   `factor_return`, listed in the day's diagnostics, its index level carried with a
+   null return. That is a style with no exposures that day, or an industry with no
+   member among the regression rows (the constraint is then over the industries
+   present). A day with fewer than `min_regression_dof = 5` observations beyond its
+   parameters is not estimated at all, and says so.
+4. **The constraint's shares** are each present industry's share of the regression
+   rows' market cap at `t-1`.
+5. **Standard errors** are the classical WLS ones; they are not heteroskedasticity-
+   robust. **The condition number** is that of the restricted normal matrix
+   `R' X' W X R`; the unrestricted `X' W X` is singular by construction.
+6. **Specific returns** go to every covered security with a plausible one-session
+   return. An unclassified security takes no industry term (the constraint makes zero
+   the cap-weighted average industry); a security whose industry is absent that day has
+   no specific return.
+7. **What a stored row holds.** Everything in the exposure row dated `d` is known at
+   the close of `d`: the exposures computed then, the total return over `d`, the
+   specific return and regression weight from the regression for `d` (which used the
+   exposures of `d-1`), and the specific risk forecast at that close. A security that
+   leaves the coverage universe on a day it had a return gets an *exit row* that day
+   (`covered` false): its return, weight and specific return, with null exposures, so
+   attribution of a portfolio holding it still adds up.

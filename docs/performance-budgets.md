@@ -67,6 +67,7 @@ float64. A descriptor stage holding 30 such fields is under 400 MB.
 | Date | Milestone | Run | Result |
 |---|---|---|---|
 | 2026-12-03 | M4 | One synthetic year, 5,300 securities, 1.38 million exposure rows, chunk reads from Parquet, 4 cores (`scripts/time_exposures.py`) | 76 s; peak 1.34 GB |
+| 2026-12-03 | M5 | The same year, a whole run: exposures, 261 regressions, risk model, indices, the artifact written and published (`scripts/time_run.py`) | 86 s; peak 1.52 GB; artifact 344 MB, state 0.8 MB |
 
 Reading from the warehouse is not in that figure; fafnir's `scripts/time_panel_reads.py`
 measures it on the host. Two changes found by measuring: fundamentals are derived only
@@ -94,3 +95,12 @@ Each measurement is recorded in the pull request that closes the milestone.
    version kept as its tested reference
    ([ADR 0001](adr/0001-standalone-python-package.md)).
 4. Memory: shorten the chunk before anything else.
+
+The M5 artifact is larger than the sizing report expected per security-date: every
+style's final and transformed exposures are stored (the final value differs from the
+transformed one for every style once imputation re-standardizes), and synthetic
+descriptors compress worse than real ones, which step at filing dates. A full-history
+run on the host measures the real figure; if it is too large, storing the transformed
+exposure only for orthogonalized styles is the first saving, and is a contract change
+with fafnir.
+

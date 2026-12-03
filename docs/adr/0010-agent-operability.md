@@ -88,3 +88,11 @@ with that code.
   Non-interactive by default is safer under a scheduler.
 - **A long-running service.** Nothing here needs one; batch commands under systemd are
   simpler to operate and to reason about.
+
+## Amendment 2026-12-03: the M5 commands
+
+`fu compute`, `fu backfill` and `fu run reproduce` are built (M5; `run reproduce` was
+listed under M9 and arrived with the run itself). `fu registry export` is added: it
+writes the registry file fafnir reads. Arguments that parse but do not fit together
+(both or neither of `--fixture` and `--dsn`, a date that is not one) exit 2, like any
+other usage error.
