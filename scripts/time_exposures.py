@@ -35,14 +35,13 @@ from fu.exposures import build_exposures  # noqa: E402
 from fu.industries import IndustryMap, load_sic_map  # noqa: E402
 from fu.model import US_EQUITY_V1  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "scripts"))
+import nyse_sessions  # noqa: E402
+
 
 def _sessions(start: date, end: date) -> list[date]:
-    out, d = [], start
-    while d <= end:
-        if d.weekday() < 5:
-            out.append(d)
-        d += timedelta(days=1)
-    return out
+    """NYSE sessions, as the warehouse's rates read returns them (not every weekday)."""
+    return list(nyse_sessions.sessions(start, end))
 
 
 def write_fixture(directory: Path, n: int, year: int, seed: int = 1) -> None:

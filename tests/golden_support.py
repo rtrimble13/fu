@@ -16,7 +16,7 @@ from fu.industries import load_industry_map, load_sic_map
 from fu.model import US_EQUITY_V1, ModelConfig
 
 GOLDEN = Path(__file__).resolve().parent / "fixtures" / "golden"
-#: The fixture's last 60 sessions.
+#: The fixture's output window: its NYSE sessions from 2020-03-25 to 2020-06-16 (58).
 OUTPUT_START = date(2020, 3, 25)
 OUTPUT_END = date(2020, 6, 16)
 

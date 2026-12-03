@@ -75,8 +75,47 @@ def exists(state_dir: Path, model_key: str, as_of: date) -> bool:
     return (_dir(state_dir, model_key, as_of) / "state.json").exists()
 
 
+@dataclass
+class StagedState:
+    """A state written beside its final place and checked, but not yet in place.
+
+    :func:`stage` refuses, before anything is published, a state that differs from one
+    already stored for the date; :func:`commit` then moves it into place. A run stages
+    its state before it publishes its artifact, so it never publishes and then fails
+    on its state.
+    """
+
+    partial: Path
+    final: Path
+    digest: str
+    already_stored: bool
+
+
 def save(state_dir: Path, state: RunState) -> tuple[Path, str]:
     """Write ``state`` atomically; an existing directory for the date must be identical."""
+    return commit(stage(state_dir, state))
+
+
+def discard(staged: StagedState) -> None:
+    """Drop a staged state that will not be committed (its run did not publish)."""
+    if staged.partial.exists():
+        shutil.rmtree(staged.partial)
+
+
+def commit(staged: StagedState) -> tuple[Path, str]:
+    """Move a staged state into place; an identical stored state is kept as it is."""
+    if staged.already_stored:
+        return staged.final, staged.digest
+    staged.partial.rename(staged.final)
+    return staged.final, staged.digest
+
+
+def stage(state_dir: Path, state: RunState) -> StagedState:
+    """Write ``state`` beside its final place and check it against any stored state.
+
+    Raises :class:`InputError` if a different state is already stored for the date;
+    nothing is left behind in that case.
+    """
     final = _dir(state_dir, state.model_key, state.as_of)
     partial = final.with_name(f".{final.name}.partial")
     if partial.exists():
@@ -131,9 +170,8 @@ def save(state_dir: Path, state: RunState) -> tuple[Path, str]:
                 f"a different state is already stored for {state.model_key} as of "
                 f"{state.as_of}; states are never overwritten (remove it deliberately)"
             )
-        return final, digest
-    partial.rename(final)
-    return final, digest
+        return StagedState(partial, final, digest, already_stored=True)
+    return StagedState(partial, final, digest, already_stored=False)
 
 
 def load(state_dir: Path, model_key: str, as_of: date) -> tuple[RunState, str]:

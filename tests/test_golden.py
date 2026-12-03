@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
+import pyarrow.parquet as pq
 import pytest
 
 from fu.data import FixtureSource
@@ -270,3 +272,21 @@ def test_changing_inputs_after_t_leaves_outputs_at_t_unchanged(rows: pd.DataFram
     sec30 = perturbed[(perturbed["security_id"] == ID[30]) & (perturbed["date"] >= late)]
     base30 = rows[(rows["security_id"] == ID[30]) & (rows["date"] >= late)]
     assert base30["in_estu"].all() and not sec30["in_estu"].any()
+
+
+def test_the_fixture_has_no_session_the_nyse_was_closed() -> None:
+    # fafnir's loader refuses a date that is not a session of the warehouse's calendar.
+    # The fixture once treated every weekday as one (Good Friday 2020-04-10 and Memorial
+    # Day 2020-05-25 included); its sessions now follow the NYSE rules fafnir uses.
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import nyse_sessions
+
+    rates = pq.read_table(GOLDEN / "rates.parquet").column("date").to_pylist()
+    prices = set(pq.read_table(GOLDEN / "prices.parquet").column("trade_date").to_pylist())
+    expected = list(nyse_sessions.sessions(rates[0], rates[-1]))
+    assert rates == expected
+    assert prices <= set(rates)
+    for closed in (date(2019, 4, 19), date(2020, 4, 10), date(2020, 5, 25)):
+        assert closed not in prices and closed not in rates

@@ -30,6 +30,11 @@ V1_STYLES: tuple[str, ...] = (
 )
 
 
+#: The style the others are imputed on (step 6). It is itself never imputed or
+#: re-standardized, so its transformed and final exposures are equal.
+IMPUTATION_ANCHOR = "size"
+
+
 @dataclass(frozen=True)
 class EstuRule:
     """ADR 0003's estimation-universe rule."""
@@ -191,6 +196,31 @@ class ModelConfig:
         return tuple(seen)
 
     @property
+    def transformed_rule(self) -> dict[str, str]:
+        """For every style, how its transformed exposure is had from the exposure files.
+
+        - ``stored``: the style is orthogonalized, so its final exposure is another
+          variable and the file carries ``<style>__transformed``.
+        - ``equal``: the imputation anchor (:data:`IMPUTATION_ANCHOR`, Size) is neither
+          orthogonalized, imputed nor re-standardized, so transformed equals final.
+        - ``recovered``: ``final * scale + shift`` on rows whose ``imputed`` bit is
+          clear, with the date's step-7 constants in ``diagnostic.parquet``.
+
+        These are the same predicates :func:`fu.exposures.cross_section` branches on,
+        so the declaration cannot drift from what the pipeline does. Every style is
+        named: a reader never infers a rule from an absent column.
+        """
+        rule: dict[str, str] = {}
+        for s in self.styles:
+            if s.orthogonalize_against:
+                rule[s.code] = "stored"
+            elif s.code == IMPUTATION_ANCHOR:
+                rule[s.code] = "equal"
+            else:
+                rule[s.code] = "recovered"
+        return rule
+
+    @property
     def transformed_stored(self) -> tuple[str, ...]:
         """Styles whose exposure files carry a ``<style>__transformed`` column.
 
@@ -213,6 +243,7 @@ class ModelConfig:
             data.pop(key)
         data["artifact"] = {
             "transformed_stored_for": list(self.transformed_stored),
+            "transformed_rule": self.transformed_rule,
             "transformed_recovered_from": [
                 "diagnostic:exposure/restandardize_shift",
                 "diagnostic:exposure/restandardize_scale",
