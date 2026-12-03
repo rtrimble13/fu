@@ -5,8 +5,9 @@ fafnir market-data warehouse. The project's milestones are numbered once, in the
 roadmap, and this file uses those numbers:
 [`doc/plans/operation-fafnir-master-roadmap.md` in rtrimble13/fafnir](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-master-roadmap.md).
 
-Status on 2026-12-03: **M1 built and released (0.1.0); M4 built (0.2.0), with three
-exit checks waiting for the warehouse.** The decisions are in
+Status on 2026-12-03: **M1 built and released (0.1.0); M4 built and released (0.2.0)
+and M5 (0.3.0), with exit checks waiting for the warehouse; M4b built (0.4.0), waiting
+for fafnir's `panel_filings`.** The decisions are in
 [`docs/adr/`](docs/adr/README.md).
 
 Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
@@ -19,9 +20,10 @@ scaffolding; R15 skills.
 
 | ID | Milestone | Depends on | Status |
 |---|---|---|---|
-| M1 | Scaffold | — | not started |
-| M4 | Exposure engine | M1; fafnir M3 | not started |
-| M5 | Estimation engine, risk model, run artifacts | M4 | not started |
+| M1 | Scaffold | — | built, released 0.1.0 |
+| M4 | Exposure engine | M1; fafnir M3 | built, released 0.2.0; host checks open |
+| M4b | Point-in-time domestic test in the ESTU | M4; fafnir `panel_filings` | built (0.4.0); fafnir read pending |
+| M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | not started |
 | M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | not started |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | not started |
@@ -129,10 +131,30 @@ Open, needing the warehouse:
 3. **The Fama-French map** (`Siccodes49`) and the model-industry merge order: loaded from
    French's library and built with `fu.industries.build_industry_map` on real ESTU
    counts before M9. Until then the industry step is tested on a synthetic map only.
-4. **The ESTU's vendor categories** (`EstuRule.categories`) are to be checked against
-   the warehouse's vocabulary.
+4. **The ESTU's vendor categories** (`EstuRule.common_stock_categories` since M4b) are
+   to be checked against the warehouse's vocabulary.
 5. **Timing on real reads**: the engine's time above excludes reading; fafnir's
    `scripts/time_panel_reads.py` measures that side on the host.
+
+### M4b — Point-in-time domestic test in the ESTU
+
+R-IDs: R1, R6, R12. Decision: [ADR 0003, amendment 2026-12-03 (M4b)](docs/adr/0003-universe-and-point-in-time-rules.md);
+the owner's option 2 on the estimation-universe look-ahead.
+
+Deliverables (built, 0.4.0):
+
+- The ESTU's domicile test reads each security's SEC filer status on the review date,
+  from EDGAR form types (`fu.universe.filer_status_panel`); the vendor category keeps
+  only the instrument type.
+- `fu.data` reads fafnir's `panel_filings` (contract in the ADR amendment);
+  `FixtureSource` reads `filings.parquet`; `MIN_FAFNIR` is 3.20.0.
+- The leakage test adds filings dated after the cut; the golden fixture plants filer
+  histories.
+- `scripts/measure_estu_attributes.py`, the M9 pilot gate's measurement.
+
+Waiting on fafnir: `panel_filings` (and the nightly attribute snapshot the measurement
+reads with `--snapshot`). Until it ships, `DukSource` refuses to run against a fafnir
+older than 3.20.0.
 
 ### M5 — Estimation engine, risk model, run artifacts
 
@@ -195,6 +217,11 @@ R-IDs: R1, R2, R3, R4, R6, R8.
 1. A one-year pilot for the full universe, loaded into fafnir's development store.
 2. A review of the pilot's diagnostics with the owner, including the descriptor weights
    and the question of return trimming.
+   **Gate (M4b): the ESTU attribute measurement is reviewed before the full backfill.**
+   `scripts/measure_estu_attributes.py` over the pilot year reports the ESTU
+   security-dates on which the filer rule and the category rule disagree and the
+   factor-return difference, and, with fafnir's snapshot, the securities whose
+   attributes changed. A material difference stops the backfill for a decision.
 3. An independent audit: a reviewer with no part in writing the estimation code checks it
    against the methodology and the point-in-time rules.
 4. The full history from 1999-01-04, in resumable chunks.

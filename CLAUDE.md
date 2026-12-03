@@ -23,6 +23,7 @@ feature. When in doubt, refuse and explain.
 | Package, CLI shell, manifest contract, CI, release automation | M1 | **built** |
 | Data layer, universe, descriptors, exposures | M4 | **built** (0.2.0); host checks open |
 | Estimation, risk model, indices, artifact writer, run state | M5 | **built** (0.3.0); host checks open |
+| Point-in-time domestic test (SEC filer status) in the ESTU | M4b | **built** (0.4.0); waits for fafnir's `panel_filings` |
 | Diagnostics and the analysis library | M8 | not built |
 | Factor lifecycle commands and skills | M10 | not built |
 
@@ -111,7 +112,7 @@ src/fu/
   frames.py        reads pivoted to session x security arrays; rolling helpers
   fundamentals.py  statement values as known on each date (TTM, stocks, growth)
   industries.py    SIC -> Fama-French -> model industry, as of each date
-  universe.py      coverage universe, ESTU, delisting imputation
+  universe.py      coverage universe, ESTU, SEC filer status, delisting imputation
   descriptors.py   raw, model-independent descriptors (a registry)
   exposures.py     winsorize, standardize, orthogonalize, impute; the chunked engine
   estimation.py    constrained WLS, factor and specific returns, pure-factor weights
@@ -127,7 +128,8 @@ src/fu/
   errors.py        exit codes and error classes
 tests/             tests; fixtures/golden is the frozen fixture (make_golden_fixture.py)
 scripts/           bootstrap, install, the version gate, the bump, the golden fixture,
-                   the screening-panel cross-check, the timing run
+                   the screening-panel cross-check, the timing run, the ESTU
+                   attribute measurement (the M9 pilot gate)
 docs/adr/          decisions; docs/ holds methodology, test strategy, budgets
 ```
 

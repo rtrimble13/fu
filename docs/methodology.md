@@ -38,18 +38,27 @@ r_n(t) = f_mkt(t) + sum_i X_n,i(t-1) f_i(t) + sum_s X_n,s(t-1) f_s(t) + u_n(t)
 
 - **Coverage universe**: primary-share-class securities with statements and a
   point-in-time market cap. Funds and secondary share classes are excluded.
-- **Estimation universe (ESTU)**: US common stock on NYSE, NASDAQ or AMEX, in USD, with a
-  20-day median price of at least $1, at least 60 sessions of history, trading on at
+- **Estimation universe (ESTU)**: common stock of a domestic SEC filer on NYSE, NASDAQ or
+  AMEX, in USD, with a 20-day median price of at least $1, at least 60 sessions of history, trading on at
   least 90% of the last 63 sessions, a point-in-time industry, and size inside the names
   making up the top 98% of eligible market cap (leaving beyond 99%). Reviewed on the last
   session of each month.
+- **Domestic filer**, point in time: on a review date, a security is a domestic filer
+  when its latest EDGAR filing of either family, filed on or before that date, is a
+  10-K or 10-Q form (10-K, 10-K405, 10-KSB, 10-KSB40, 10-KT, 10-Q, 10-QSB, 10-QT and
+  their `/A` amendments) rather than a foreign private issuer's (20-F, 40-F, 6-K and
+  amendments). Other forms say nothing. A day with filings of both families changes
+  nothing. A security with no filing of either family yet is not a domestic filer.
+  The vendor category, read as of today, contributes only the instrument type: common
+  stock of any domicile prefix, never an ADR.
 
 Details and reasons: [ADR 0003](adr/0003-universe-and-point-in-time-rules.md).
 
 ## 4. Point-in-time rules
 
 - A statement value is used only from its knowledge date, never from its period end.
-- Prices, market cap, corporate actions and classification are read as of the date.
+- Prices, market cap, corporate actions, classification and SEC filer status are read
+  as of the date.
 - A delisted security receives one imputed final return, by a rule based on the recorded
   reason for delisting. Imputed returns are flagged.
 - Changing any input dated after `t` must not change any output for `t` or earlier. This
@@ -167,7 +176,8 @@ These come from the source data and are stated wherever results are reported.
 | Some knowledge dates are estimated | Used, flagged, and reported as a share of rows |
 | SEC SIC codes are coarse and sometimes odd; securities with no SEC filer match have no history | Industry factors are noisier than with a commercial classification; unclassified names are outside the ESTU |
 | Industry codes carried back before a company's first filing | A mild, flagged look-ahead in early months |
-| Type, venue, vendor category and trading currency are held only as of today | The ESTU's type and venue rules read current or terminal attributes for every date: a mild look-ahead |
+| Venue, fund or ETF status, the vendor's instrument category and trading currency are held only as of today | The ESTU reads them as current or terminal attributes for every date: a mild look-ahead in membership. Domicile is point in time (SEC filer status); fafnir's nightly snapshot accrues history of the rest from 2026, and the M9 pilot measures the effect before the full backfill |
+| SEC filer status comes from the headers fafnir lands, one per company and quarter | Status changes are dated to the quarter's landed filing; a company with no landed filing of either family is outside the ESTU until it has one |
 | No published Fama-French map is committed | French's `Siccodes49` file must be loaded before a real run; the tests use a synthetic one |
 | Spin-off price adjustment depends on manually maintained rows in the warehouse | Possible one-day return errors on spin-off dates; screened and flagged |
 | Growth needs several fiscal years | Largely imputed in the first years; see its first fully observed date |
