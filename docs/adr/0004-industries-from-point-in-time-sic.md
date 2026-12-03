@@ -79,3 +79,22 @@ into industry factors.
   enter later as a new model version.
 - **Raw two-digit SIC groups.** Rejected: many groups are too thin, and the Fama-French
   grouping is a documented standard built for this use.
+
+## Amendment 2026-12-03: what building the industry step fixed
+
+Written when the engine was built (milestone M4). R-IDs: R1, R2, R6.
+
+1. **The maps are fu's files.** fafnir also stores a SIC-to-Fama-French map for its own
+   checks; fu does not read it, so the model's map stays under fu's version control and
+   in its configuration hash, as decided above.
+2. **No published map is committed yet.** French's `Siccodes49` file is to be loaded
+   from his data library before a model is built on real data. `fu.industries` reads
+   that format; the tests use a synthetic file in it.
+3. **Thin, exactly:** fewer than 20 ESTU names on more than 5% of review dates. The
+   thinnest (lowest median count) is merged first. The neighbour order is model data
+   that the build requires; an industry with no standing neighbour is refused, never
+   merged by a guess.
+4. **An interval with no usable code** makes the security unclassified from its start;
+   the previous code is not carried on.
+5. **The interval's end is never read.** The code in force on a date is that of the
+   latest interval starting on or before it.

@@ -1,9 +1,10 @@
 # fu methodology
 
-> **Planning draft, 2026-12-02.** This outline states the methodology the accepted ADRs
-> commit to. Nothing here has been built or measured yet. It is completed, with measured
-> start dates, the final industry list and worked examples, in milestone M12. Where this
-> draft and an ADR disagree, the ADR governs.
+> **Draft, updated 2026-12-03.** Sections 3 to 6 describe the exposure engine as built in
+> fu 0.2.0 (milestone M4); the rest states what the accepted ADRs commit to and is built
+> in later milestones. It is completed, with measured start dates, the final industry
+> list and worked examples, in milestone M12. Where this draft and an ADR disagree, the
+> ADR governs.
 
 ## 1. What the model is
 
@@ -78,9 +79,19 @@ For each date, using that date's cross-section only:
    equals the transformed exposure for the other styles.
 6. Impute missing exposures from a regression on Size and industry within the ESTU, and
    flag them.
+7. Re-standardize once more, so the final exposures, imputed values included, have
+   cap-weighted mean 0 and standard deviation 1 on the ESTU exactly.
 
-The regression uses the neutralized exposures. Securities outside the ESTU are scored
-with the ESTU's statistics.
+The regression uses the final exposures. Securities outside the ESTU are scored with the
+ESTU's statistics. Nonlinear Size is the cube of the standardized Size exposure. A style
+with fewer than 30 observed ESTU values on a date is absent that date: missing, reported,
+never filled with a default.
+
+Every choice the ADRs left open (windows, minimum observations, the TTM rule, the
+equity item, the treatment of returns spanning a halt, the currency rule, imputation
+weights) is listed in [ADR 0005's amendment](adr/0005-v1-factor-set-and-history-start.md#amendment-2026-12-03-what-building-the-exposure-engine-fixed).
+The market return inside Beta and Residual Volatility is the cap-weighted coverage
+universe's, so raw descriptors stay model-independent.
 
 ## 7. Estimation
 
@@ -131,6 +142,8 @@ These come from the source data and are stated wherever results are reported.
 | Some knowledge dates are estimated | Used, flagged, and reported as a share of rows |
 | SEC SIC codes are coarse and sometimes odd; securities with no SEC filer match have no history | Industry factors are noisier than with a commercial classification; unclassified names are outside the ESTU |
 | Industry codes carried back before a company's first filing | A mild, flagged look-ahead in early months |
+| Type, venue, vendor category and trading currency are held only as of today | The ESTU's type and venue rules read current or terminal attributes for every date: a mild look-ahead |
+| No published Fama-French map is committed | French's `Siccodes49` file must be loaded before a real run; the tests use a synthetic one |
 | Spin-off price adjustment depends on manually maintained rows in the warehouse | Possible one-day return errors on spin-off dates; screened and flagged |
 | Growth needs several fiscal years | Largely imputed in the first years; see its first fully observed date |
 | No risk forecast in the model's first year | The covariance needs 252 sessions of factor returns |

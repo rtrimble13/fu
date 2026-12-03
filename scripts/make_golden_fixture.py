@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""Generate the frozen golden fixture (test strategy, section 4) from fixed seeds.
+
+Synthetic data only, in the schemas of fafnir's bulk reads, small enough to review by
+eye: 48 securities over 380 sessions, of which the exposure engine outputs the last
+60. It plants the cases the tests need: a split, a halt, a bankruptcy on NASDAQ, a
+merger recorded two days after the last trade, a restated quarter, an estimated
+knowledge date, a SIC change, a carried-back code, an unclassified security, an
+unmapped SIC code, a non-USD reporter, a secondary share class, an ETF, an ADR and
+negative equity.
+
+    python scripts/make_golden_fixture.py            # inputs only
+    python scripts/make_golden_fixture.py --expected # also the expected exposures
+
+Regenerating the expected file is a change of model output: it needs a reason in the
+commit message and, once a model version is published, a new model version.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "tests" / "fixtures" / "golden"
+N_SEC = 48
+N_SESSIONS = 380
+OUTPUT_SESSIONS = 60
+FIRST = date(2019, 1, 2)
+
+
+def sessions() -> list[date]:
+    out, d = [], FIRST
+    while len(out) < N_SESSIONS:
+        if d.weekday() < 5:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def write(name: str, table: pa.Table) -> None:
+    pq.write_table(table, OUT / f"{name}.parquet", compression="zstd")
+    lineage = {
+        "read": f"panel_{name}",
+        "relations": [f"fixture:{name}.parquet"],
+        "sources": [],
+        "read_at": "2020-06-30T22:00:00Z",
+        "fafnir_version": "fixture",
+        "args": {},
+    }
+    (OUT / f"{name}.lineage.json").write_text(json.dumps(lineage, indent=1) + "\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--expected", action="store_true")
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(20261203)
+    days = sessions()
+    t = len(days)
+    ids = np.arange(1001, 1001 + N_SEC)
+
+    # ---- returns: a market factor, three industries, noise ------------------------
+    sic_choices = np.array([1500, 2500, 3500])
+    sic = sic_choices[rng.integers(0, 3, N_SEC)]
+    market = rng.normal(0.0004, 0.010, t)
+    ind_ret = rng.normal(0.0, 0.006, (t, 3))
+    beta = rng.uniform(0.6, 1.5, N_SEC)
+    vol = rng.uniform(0.010, 0.030, N_SEC)
+    ind_index = (sic // 1000) - 1
+    ret = market[:, None] * beta + ind_ret[:, ind_index] + rng.normal(0, 1, (t, N_SEC)) * vol
+    ret = np.round(ret, 6)
+    ret[0] = np.nan  # no previous bar
+    cap0 = np.exp(rng.normal(21.5, 1.4, N_SEC))
+    price0 = rng.uniform(5, 120, N_SEC)
+    price0[7] = 0.8  # a penny stock: out of the ESTU on price
+    shares0 = np.round(cap0 / price0)
+    has_bar = np.ones((t, N_SEC), bool)
+
+    # a halt: security 3 has no bars on sessions 330-332
+    has_bar[330:333, 3] = False
+    # bankruptcy on NASDAQ: security 5 last trades on session 345
+    has_bar[346:, 5] = False
+    # merger: security 6 last trades on session 352, event recorded two days later
+    has_bar[353:, 6] = False
+
+    close = np.empty((t, N_SEC))
+    shares = np.tile(shares0, (t, 1))
+    split_day = 300  # security 2 splits 2-for-1 on session 300
+    for j in range(N_SEC):
+        level = price0[j]
+        for i in range(t):
+            if i > 0 and has_bar[i, j]:
+                level *= 1.0 + ret[i, j]
+                if j == 2 and i == split_day:
+                    level /= 2.0
+            close[i, j] = level
+    shares[split_day:, 2] *= 2
+
+    rows = []
+    for j, sid in enumerate(ids):
+        prev = None
+        for i, d in enumerate(days):
+            if not has_bar[i, j]:
+                continue
+            span = None if prev is None else i - prev
+            if prev is None:
+                total = None
+            elif span == 1:
+                total = float(ret[i, j])
+            else:  # the return over the halt: compound the days missed
+                total = float(np.prod(1.0 + ret[prev + 1 : i + 1, j]) - 1.0)
+            cap = float(close[i, j] * shares[i, j])
+            rows.append(
+                {
+                    "security_id": int(sid),
+                    "trade_date": d,
+                    "close_raw": round(float(close[i, j]), 6),
+                    "close_adj": round(float(close[i, j]), 6),
+                    "volume": int(shares[i, j] * rng.uniform(0.002, 0.012)),
+                    "total_return": None if total is None else round(total, 8),
+                    "prev_trade_date": None if prev is None else days[prev],
+                    "sessions_spanned": span,
+                    "currency": "USD",
+                    "shares_outstanding": float(shares[i, j]),
+                    "market_cap": round(cap, 2),
+                    "mcap_known_from": date(2018, 11, 1),
+                }
+            )
+            prev = i
+    prices = pa.Table.from_pylist(
+        rows,
+        schema=pa.schema(
+            [
+                ("security_id", pa.int64()),
+                ("trade_date", pa.date32()),
+                ("close_raw", pa.float64()),
+                ("close_adj", pa.float64()),
+                ("volume", pa.int64()),
+                ("total_return", pa.float64()),
+                ("prev_trade_date", pa.date32()),
+                ("sessions_spanned", pa.int32()),
+                ("currency", pa.string()),
+                ("shares_outstanding", pa.float64()),
+                ("market_cap", pa.float64()),
+                ("mcap_known_from", pa.date32()),
+            ]
+        ),
+    )
+    write("prices", prices)
+
+    # ---- rates ---------------------------------------------------------------------
+    rates = pa.table(
+        {
+            "date": pa.array(days, pa.date32()),
+            "rf_return": pa.array([0.0001] * t, pa.float64()),
+            "rate_carried": pa.array([i == 200 for i in range(t)], pa.bool_()),
+            "vintage_source": pa.array(["estimated"] * t, pa.string()),
+        }
+    )
+    write("rates", rates)
+
+    # ---- statements: quarters and fiscal years, 2012 to 2020 ---------------------
+    statement_of = {
+        "revenue": "income",
+        "gross_profit": "income",
+        "net_income_common": "income",
+        "weighted_average_shares": "income",
+        "total_assets": "balance_sheet",
+        "total_debt": "balance_sheet",
+        "total_equity_parent": "balance_sheet",
+        "shares_outstanding": "balance_sheet",
+        "net_cash_operating": "cash_flow",
+        "dividends_paid": "cash_flow",
+    }
+    item_class = {
+        "revenue": "flow",
+        "gross_profit": "flow",
+        "net_income_common": "flow",
+        "weighted_average_shares": "share_count",
+        "total_assets": "stock",
+        "total_debt": "stock",
+        "total_equity_parent": "stock",
+        "shares_outstanding": "share_count",
+        "net_cash_operating": "flow",
+        "dividends_paid": "flow",
+    }
+    srows = []
+    quarter_ends = [
+        date(y, m, d) for y in range(2012, 2021) for m, d in ((3, 31), (6, 30), (9, 30), (12, 31))
+    ]
+    quarter_ends = [q for q in quarter_ends if q <= date(2020, 3, 31)]
+    for j, sid in enumerate(ids):
+        growth = rng.normal(0.02, 0.03)
+        scale = cap0[j] * rng.uniform(0.1, 0.6) / 4
+        margin = rng.uniform(0.02, 0.20)
+        for k, fd in enumerate(quarter_ends):
+            level = scale * (1 + growth) ** k
+            sh = float(shares0[j] * (1 + 0.005 * k))
+            if j == 2:  # reported in the shares of each filing: the split doubles them
+                sh = sh * (2 if fd > days[split_day] else 1)
+            values = {
+                "revenue": level,
+                "gross_profit": level * rng.uniform(0.3, 0.5),
+                "net_income_common": level * margin * rng.uniform(0.5, 1.5),
+                "weighted_average_shares": sh,
+                "total_assets": level * 6,
+                "total_debt": level * rng.uniform(0.5, 2.0),
+                "total_equity_parent": level * 2 * (-1 if j == 9 else 1),
+                "shares_outstanding": sh,
+                "net_cash_operating": level * margin * 1.2,
+                "dividends_paid": -level * margin * 0.3 if j % 3 == 0 else 0.0,
+            }
+            known = fd + timedelta(days=35)
+            source = "estimated" if (j == 4 and k % 4 == 1) else "filed"
+            currency = "EUR" if j == 8 else "USD"
+            for item, value in values.items():
+                srows.append(
+                    dict(
+                        security_id=int(sid),
+                        statement=statement_of[item],
+                        item=item,
+                        item_class=item_class[item],
+                        period_type="quarter",
+                        fiscal_date=fd,
+                        value=round(float(value), 2),
+                        version_no=1,
+                        known_from=known,
+                        known_to=None,
+                        knowledge_source=source,
+                        reported_currency=currency,
+                    )
+                )
+                if fd.month == 12:  # the fiscal year: flows are four quarters' worth
+                    annual = value * 4 if item_class[item] == "flow" else value
+                    srows.append(
+                        dict(
+                            security_id=int(sid),
+                            statement=statement_of[item],
+                            item=item,
+                            item_class=item_class[item],
+                            period_type="annual",
+                            fiscal_date=fd,
+                            value=round(float(annual), 2),
+                            version_no=1,
+                            known_from=fd + timedelta(days=60),
+                            known_to=None,
+                            knowledge_source=source,
+                            reported_currency=currency,
+                        )
+                    )
+    # a restatement of security 0's Q3 2019 net income, known in 2020
+    for r in srows:
+        if (
+            r["security_id"] == ids[0]
+            and r["fiscal_date"] == date(2019, 9, 30)
+            and r["item"] == "net_income_common"
+            and r["period_type"] == "quarter"
+        ):
+            r["known_to"] = date(2020, 2, 10)
+            restated = dict(
+                r,
+                value=round(r["value"] * 0.5, 2),
+                version_no=2,
+                known_from=date(2020, 2, 10),
+                known_to=None,
+            )
+            srows.append(restated)
+            break
+    statements = pa.Table.from_pylist(
+        srows,
+        schema=pa.schema(
+            [
+                ("security_id", pa.int64()),
+                ("statement", pa.string()),
+                ("item", pa.string()),
+                ("item_class", pa.string()),
+                ("period_type", pa.string()),
+                ("fiscal_date", pa.date32()),
+                ("value", pa.float64()),
+                ("version_no", pa.int32()),
+                ("known_from", pa.date32()),
+                ("known_to", pa.date32()),
+                ("knowledge_source", pa.string()),
+                ("reported_currency", pa.string()),
+            ]
+        ),
+    )
+    write("statements", statements)
+    splits = pa.table(
+        {
+            "security_id": pa.array([int(ids[2])], pa.int64()),
+            "ex_date": pa.array([days[split_day]], pa.date32()),
+            "split_ratio": pa.array([2.0], pa.float64()),
+        }
+    )
+    write("splits", splits)
+
+    # ---- universe ------------------------------------------------------------------
+    urows = []
+    for j, sid in enumerate(ids):
+        bars = np.flatnonzero(has_bar[:, j])
+        urows.append(
+            dict(
+                security_id=int(sid),
+                first_trade_date=days[bars[0]],
+                last_trade_date=days[bars[-1]],
+                delisted_date=None,
+                delist_reason=None,
+                delist_event_date=None,
+                share_class_role="secondary" if j == 10 else "own",
+                exchange_code_current="NASDAQ" if j % 2 else "NYSE",
+                asset_type_current="etf" if j == 11 else "equity",
+                is_etf_current=j == 11,
+                is_fund_current=False,
+                trading_currency_current="USD",
+                vendor_category_current="ADR Common Stock" if j == 12 else "Domestic Common Stock",
+            )
+        )
+    urows[5].update(
+        delisted_date=days[345],
+        delist_reason="bankruptcyliquidation",
+        delist_event_date=days[345],
+        exchange_code_current="NASDAQ",
+    )
+    urows[6].update(
+        delisted_date=days[352], delist_reason="acquisitionby", delist_event_date=days[354]
+    )
+    universe = pa.Table.from_pylist(
+        urows,
+        schema=pa.schema(
+            [
+                ("security_id", pa.int64()),
+                ("first_trade_date", pa.date32()),
+                ("last_trade_date", pa.date32()),
+                ("delisted_date", pa.date32()),
+                ("delist_reason", pa.string()),
+                ("delist_event_date", pa.date32()),
+                ("share_class_role", pa.string()),
+                ("exchange_code_current", pa.string()),
+                ("asset_type_current", pa.string()),
+                ("is_etf_current", pa.bool_()),
+                ("is_fund_current", pa.bool_()),
+                ("trading_currency_current", pa.string()),
+                ("vendor_category_current", pa.string()),
+            ]
+        ),
+    )
+    write("universe", universe)
+
+    # ---- classification ----------------------------------------------------------
+    crows = []
+    for j, sid in enumerate(ids):
+        if j == 13:
+            continue  # no SEC filer match: unclassified
+        code = "9999" if j == 14 else str(int(sic[j]))
+        source = "carried_back" if j == 15 else "filed"
+        crows.append(
+            dict(
+                security_id=int(sid),
+                scheme="sic",
+                code=code,
+                valid_from=date(2010, 1, 4),
+                knowledge_source=source,
+            )
+        )
+        if j == 15:
+            crows.append(
+                dict(
+                    security_id=int(sid),
+                    scheme="sic",
+                    code=code,
+                    valid_from=date(2019, 5, 1),
+                    knowledge_source="filed",
+                )
+            )
+    # security 16 changes industry in the output window
+    crows.append(
+        dict(
+            security_id=int(ids[16]),
+            scheme="sic",
+            code="1500",
+            valid_from=days[340],
+            knowledge_source="filed",
+        )
+    )
+    classification = pa.Table.from_pylist(
+        crows,
+        schema=pa.schema(
+            [
+                ("security_id", pa.int64()),
+                ("scheme", pa.string()),
+                ("code", pa.string()),
+                ("valid_from", pa.date32()),
+                ("knowledge_source", pa.string()),
+            ]
+        ),
+    )
+    write("classification", classification)
+
+    # ---- the synthetic industry maps (not French's) --------------------------------
+    (OUT / "siccodes_synthetic.txt").write_text(
+        " 1 Alpha  Synthetic industry one\n          1000-1999 synthetic\n"
+        " 2 Beta   Synthetic industry two\n          2000-2999 synthetic\n"
+        " 3 Gamma  Synthetic industry three\n          3000-3999 synthetic\n"
+    )
+    (OUT / "industry_map_synthetic.csv").write_text(
+        "ff_code,model_industry\n0,Alpha\n1,Alpha\n2,Beta\n3,Beta\n"
+    )
+    print(f"wrote {OUT}", file=sys.stderr)
+
+    if args.expected:
+        sys.path.insert(0, str(ROOT / "src"))
+        sys.path.insert(0, str(ROOT / "tests"))
+        from golden_support import golden_rows
+
+        golden_rows().to_parquet(OUT / "expected_exposures.parquet", compression="zstd")
+        print("wrote expected_exposures.parquet", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

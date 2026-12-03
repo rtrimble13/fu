@@ -132,3 +132,32 @@ unchanged, bit for bit. This is tested directly ([test strategy](../test-strateg
 - **Daily ESTU review.** Rejected: more churn in the regression for no benefit.
 - **Drop `estimated` knowledge dates.** Rejected: see the rule above. A model
   configuration may still exclude them.
+
+## Amendment 2026-12-03: what building the universe rules fixed
+
+Written when the engine was built (milestone M4). R-IDs: R1, R2, R6.
+
+1. **A delisting return lands when the delisting is known.** The decision places it on
+   the first session after the last trade. Where the warehouse records the delisting
+   date or the vendor's terminal event later than that, the return lands on the first
+   session on or after the later of the two, covering every session since the last
+   trade. Otherwise the return on that session would rest on a fact dated after it,
+   and the leakage standard forbids that.
+2. **Reasons outside the table.** `voluntarydelisting` and a bare `delisted` are treated
+   as unknown (-30%). A distressed delisting on a venue other than NASDAQ is treated
+   as NYSE or AMEX (-30%).
+3. **Type, venue, category and trading currency are today's.** fafnir holds them only
+   as of today (its `*_current` columns). The ESTU's type and venue rules therefore read
+   a security's current or terminal attributes for every date, a mild look-ahead that
+   the methodology states. The accepted vendor categories are configuration and are to
+   be checked against the warehouse's vocabulary on the host.
+4. **Coverage**, exactly: a primary share class (`share_class_role = own`) that is not
+   a fund or ETF, with a market cap from a bar at most 21 sessions old, some statement
+   version known by the date, and not past its delisting date.
+5. **History** is counted in bars, and the trading rule needs at least 57 of the last
+   63 sessions.
+6. **Seeding the hysteresis.** The size rule depends on the previous review's members.
+   A run given no stored state seeds the rule at the first month-end with a full
+   63-session window in its lookback; every later chunk and run carries the state
+   forward. A daily run continues from the stored state, so the ESTU is a function of
+   the model's start, not of where a run happened to begin.

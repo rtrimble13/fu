@@ -154,3 +154,16 @@ All three were fixed in fafnir first and refreshed here.
 3. **The manifest's `summary` is closed.** An unknown key is refused, so a
    misspelled count cannot pass unread.
 
+
+## Amendment 2026-12-03: how fu gets duk
+
+Written when the data layer was built (milestone M4). R-IDs: R5, R6.
+
+duk ships inside the `fafnir` distribution, which is installed from its repository on
+the host and is not on a package index. fu does not declare it as a dependency: that
+would pull fafnir's database driver into every fu install and test run. It is a
+runtime requirement on the host, `fafnir` 3.18.0 or later (the release with the bulk
+panel reads), installed in the same environment. `fu.data.DukSource` checks the version
+and refuses an older one with a message; nothing else in fu imports duk, and a test
+holds it to that. Every test reads through `fu.data.FixtureSource`, which serves the
+same tables from Parquet files in the reads' schemas.

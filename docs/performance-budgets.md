@@ -62,6 +62,17 @@ Memory must depend on the size of a chunk, never on the length of history.
 Rough sizes: one daily field for 5,300 securities over 13 months is about 12 MB in
 float64. A descriptor stage holding 30 such fields is under 400 MB.
 
+## Measured
+
+| Date | Milestone | Run | Result |
+|---|---|---|---|
+| 2026-12-03 | M4 | One synthetic year, 5,300 securities, 1.38 million exposure rows, chunk reads from Parquet, 4 cores (`scripts/time_exposures.py`) | 76 s; peak 1.34 GB |
+
+Reading from the warehouse is not in that figure; fafnir's `scripts/time_panel_reads.py`
+measures it on the host. Two changes found by measuring: fundamentals are derived only
+for the rows something reads (a chunk's output rows and pending ESTU reviews), and each
+read is released as soon as it is consumed. Before them the same run took 2 GB.
+
 ## How each milestone is measured
 
 | Milestone | Measurement | Passes when |

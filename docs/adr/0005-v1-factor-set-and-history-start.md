@@ -132,3 +132,57 @@ superseded by fu's descriptors and is not built separately.
 - **Read fundamental descriptors from `mart.fundamental_panel`.** It is month-end only,
   unwinsorized, and would put half the model's definitions outside fu's version control.
 - **A common start date forced on all factors.** Rejected in favour of per-factor dates.
+
+## Amendment 2026-12-03: what building the exposure engine fixed
+
+Written when the engine was built (milestone M4). Where the decision above was silent,
+this records what was chosen; where it is changed, it says so and why. The methodology
+guide carries the same list. R-IDs: R1, R2, R9.
+
+### Changes to the decision
+
+1. **The market return behind Beta and Residual Volatility is the coverage universe's,
+   not the ESTU's.** The cap-weighted ESTU return depends on the model's ESTU rule, so a
+   descriptor built on it would not be model-independent, which the "Stored values" and
+   "Consequences" sections require. The engine uses the cap-weighted one-session return
+   of the coverage universe, weighted by the previous session's cap. At cap weights the
+   two differ by the smallest few percent of cap.
+2. **Nonlinear Size is the cube of the standardized Size exposure**, not of
+   `ln(cap)`. Cubing `ln(cap)` (values near 20) gives a curve almost linear in Size,
+   which orthogonalization then reduces to noise. The cube is taken in the exposure
+   pipeline, so it is a derived quantity, not a stored raw descriptor.
+3. **A seventh step: after imputation every style is re-standardized once more** on the
+   ESTU, imputed values included. Without it the cap-weighted ESTU exposure is not
+   exactly zero on a date with imputed values, and the market factor is no longer the
+   cap-weighted market. Orthogonality then holds exactly only on dates with no imputed
+   value for the styles concerned; the effect is a rescaling of a few values.
+4. **A style can be absent on a date.** With fewer than 30 observed ESTU values it
+   cannot be standardized or imputed from; every exposure for it is missing that date
+   and the date is reported. It is never filled with a default. In the first years this
+   is what happens to Growth before enough companies have three fiscal years known.
+
+### Choices where the decision was silent
+
+| Descriptor or step | Choice |
+|---|---|
+| Returns used | Daily regressions and dispersions (Beta, the volatility descriptors) use only returns covering one session; cumulative sums (Momentum, Short-Term Reversal, the range of cumulative returns) also use a return spanning a halt. Excess returns subtract the risk-free return of every session a return spans. |
+| Beta | Simple excess returns; 252 sessions, half-life 63, at least 120. Residual sd from the same weighted fit. |
+| Daily sd | Weighted (half-life 42) sd about the weighted mean, at least 120 of 252. |
+| Range of cumulative returns | Cumulative log excess return over the last 1 to 12 months of 21 sessions; maximum minus minimum; needs 80% of 252 returns present. |
+| Momentum | Equal weights over its 231 returns; at least 126. |
+| Short-Term Reversal | At least 15 of 21 returns. |
+| Liquidity | A session with no bar has zero volume; each window needs bars on at least half its sessions; the logs are of the sum, the sum over 3 and the sum over 12. |
+| Value | Equity is `total_equity_parent`. |
+| TTM | The four most recent quarters known, if each is 60 to 120 days after the last and all are present; otherwise the latest fiscal year, if it is later. Flows older than 450 days at the date are not used; stocks likewise; fiscal-year values behind Growth up to 550 days. |
+| Dividend Yield | TTM cash dividends paid (cash-flow statement) over cap: the quantity the ADR names, aggregated. The bulk price read carries no per-share dividend records. |
+| Profitability | Return on equity uses the average of the latest equity and the equity 330 to 400 days before it. |
+| Investment | Asset growth over the fiscal date 330 to 400 days before; issuance from balance-sheet shares outstanding, both counts put in one share terms with the splits. |
+| Growth | Fiscal-year rows only, consecutive years (330 to 400 days apart); per-share values use weighted-average shares put in one share terms. |
+| Currency | A ratio of a statement value to market cap is missing when the statements are not in USD or the security does not trade in USD. |
+| Winsorization | With a median absolute deviation of 0, nothing is clipped. |
+| Orthogonalization | On the named styles' final exposures, cap-weighted with an intercept, on the ESTU. |
+| Imputation | Weighted least squares with weights the square root of cap, on Size and one dummy per industry present; a security whose industry is not among them takes the ESTU cap-weighted average industry term. |
+| Market cap | Carried from the last bar for at most 21 sessions. |
+
+All of these are in `fu.model.ModelConfig` or in a descriptor's definition, so changing
+one is a new model version (ADR 0009) or a new descriptor definition version.

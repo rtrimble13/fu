@@ -1,0 +1,10 @@
+{
+ "read": "panel_universe",
+ "relations": [
+  "fixture:universe.parquet"
+ ],
+ "sources": [],
+ "read_at": "2020-06-30T22:00:00Z",
+ "fafnir_version": "fixture",
+ "args": {}
+}
