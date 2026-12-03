@@ -205,6 +205,17 @@ def write_fixture(directory: Path, n: int, year: int, seed: int = 1) -> None:
         ),
         directory / "classification.parquet",
     )
+    pq.write_table(  # every security a domestic filer from before the lookback
+        pa.table(
+            {
+                "security_id": ids,
+                "cik": [f"{i:010d}" for i in range(n)],
+                "filing_date": pa.array([date(year - 10, 3, 1)] * n, pa.date32()),
+                "form_type": ["10-K"] * n,
+            }
+        ),
+        directory / "filings.parquet",
+    )
     (directory / "sic.txt").write_text(
         " 1 A x\n          1000-1999\n 2 B y\n          2000-2999\n 3 C z\n          3000-3999\n"
     )

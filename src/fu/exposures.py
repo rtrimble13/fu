@@ -48,6 +48,7 @@ from fu.universe import (
     coverage_mask,
     estimation_universe,
     estu_valid_from,
+    filer_status_panel,
     first_review_row,
     impute_delisting_returns,
 )
@@ -312,7 +313,10 @@ def _build_chunk(
     del universe_read
     statements = source.statements(V1_ITEMS, read_from, chunk_end)
     classification = source.classification()
-    lineage += [statements.lineage, classification.lineage]
+    filings = source.filings(read_from, chunk_end)
+    lineage += [statements.lineage, classification.lineage, filings.lineage]
+    filer = filer_status_panel(filings.table, frame.sessions, frame.ids, config.estu)
+    del filings
 
     impute_delisting_returns(frame, universe, config.delisting)
     complete = np.datetime64(chunk_end, "D")
@@ -331,7 +335,16 @@ def _build_chunk(
     coverage = coverage_mask(frame, universe, fundamentals, cap)
     first_valid = estu_valid_from(frame, state, config.estu, complete)
     estu, new_state = estimation_universe(
-        frame, universe, fundamentals, industries, coverage, cap, config.estu, state, complete
+        frame,
+        universe,
+        fundamentals,
+        industries,
+        coverage,
+        cap,
+        config.estu,
+        state,
+        complete,
+        filer,
     )
     if first_valid > lo:
         raise InputError(

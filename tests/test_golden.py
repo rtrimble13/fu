@@ -81,6 +81,31 @@ def test_the_estu_rule_excludes_the_planted_cases(rows: pd.DataFrame) -> None:
     assert pd.Timestamp(last) <= pd.Timestamp("2020-04-29")
 
 
+def test_the_estu_follows_each_securitys_filer_status_on_the_date(rows: pd.DataFrame) -> None:
+    """ADR 0003, amendment M4b: domestic is the SEC filer status on the review date."""
+
+    def in_estu(j: int) -> pd.Series:
+        return rows[rows["security_id"] == ID[j]].set_index("date")["in_estu"]
+
+    def days_in(j: int) -> tuple[pd.Timestamp, pd.Timestamp]:
+        s = in_estu(j)
+        return s[s].index.min(), s[s].index.max()
+
+    # 17 files a 20-F on 2020-05-14: out from the 2020-05-29 review.
+    assert days_in(17)[1] == pd.Timestamp("2020-05-28")
+    # 26 files its first 10-K on 2020-04-15, 23 its first report on 2020-04-14: in
+    # from the 2020-04-30 review, not before.
+    for j in (23, 26):
+        assert days_in(j)[0] == pd.Timestamp("2020-04-30"), j
+    # 27 turned foreign (a 6-K on 2020-01-15) and back by an amendment (a 10-K/A on
+    # 2020-02-18): domestic again at the 2020-02-28 review, so in throughout.
+    assert in_estu(27).all()
+    # 28 filed a 10-Q and a 6-K on one day: nothing changes.
+    assert in_estu(28).all()
+    # 24 is a domestic filer the vendor calls Canadian today: common stock, in.
+    assert in_estu(24).all()
+
+
 def test_carried_back_and_changed_industries(rows: pd.DataFrame) -> None:
     sec15 = rows[rows["security_id"] == ID[15]]
     assert not sec15["industry_carried_back"].any()  # its filed interval started in 2019
@@ -206,6 +231,18 @@ def _perturbed() -> FixtureSource:
     )
     src.replace("rates", rates)
 
+    fl = src.table("filings")
+    later = pa.table(
+        {
+            # 30 turns foreign after the cut; 12 (the ADR) files a 10-K after it.
+            "security_id": pa.array([ID[30], ID[12]], pa.int64()),
+            "cik": pa.array([f"{9000030:010d}", f"{9000012:010d}"], pa.string()),
+            "filing_date": pa.array([date(2020, 5, 20), date(2020, 5, 21)], pa.date32()),
+            "form_type": pa.array(["20-F", "10-K"], pa.string()),
+        }
+    )
+    src.replace("filings", pa.concat_tables([fl, later]))
+
     uni = src.table("universe").to_pylist()
     for r in uni:
         if r["security_id"] == ID[22]:  # a delisting announced after the cut
@@ -228,3 +265,8 @@ def test_changing_inputs_after_t_leaves_outputs_at_t_unchanged(rows: pd.DataFram
     assert not perturbed[perturbed["date"] > cut]["x_momentum"].equals(
         rows[rows["date"] > cut]["x_momentum"]
     )
+    # ... and the filing after the cut moved ESTU membership after it.
+    late = pd.Timestamp("2020-05-29")
+    sec30 = perturbed[(perturbed["security_id"] == ID[30]) & (perturbed["date"] >= late)]
+    base30 = rows[(rows["security_id"] == ID[30]) & (rows["date"] >= late)]
+    assert base30["in_estu"].all() and not sec30["in_estu"].any()

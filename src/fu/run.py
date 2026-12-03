@@ -178,7 +178,7 @@ def registry_document(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> d
     for f in factors:
         if f.role == "style":
             style = config.style(f.code)
-            reads = ["panel_prices", "rates", "panel_universe"]
+            reads = ["panel_prices", "rates", "panel_universe", "panel_filings"]
             if any(c in _FUNDAMENTAL for c, _ in style.descriptors):
                 reads.append("panel_statements")
             description = "Style: " + ", ".join(f"{c} x {w}" for c, w in style.descriptors)

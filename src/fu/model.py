@@ -35,13 +35,40 @@ class EstuRule:
     """ADR 0003's estimation-universe rule."""
 
     exchanges: tuple[str, ...] = ("NYSE", "NASDAQ", "AMEX")
-    #: Sharadar categories counted as US-domiciled common stock. Read from the
-    #: security's *current* vendor row: fafnir holds no history of it.
-    categories: tuple[str, ...] = (
+    #: Sharadar categories counted as common stock, whatever domicile their prefix
+    #: names. Read from the security's *current* vendor row (fafnir holds no history
+    #: of it), so only the instrument type is taken from it: domicile is the filer
+    #: rule's, point in time (ADR 0003, amendment 2026-12-03 M4b). An ADR is a
+    #: depositary receipt, another instrument, and stays out. To be checked against
+    #: the warehouse's vocabulary on the host.
+    common_stock_categories: tuple[str, ...] = (
         "Domestic Common Stock",
         "Domestic Common Stock Primary Class",
         "Domestic Common Stock Secondary Class",
+        "Canadian Common Stock",
+        "Canadian Common Stock Primary Class",
+        "Canadian Common Stock Secondary Class",
+        "Foreign Common Stock",
+        "Foreign Common Stock Primary Class",
+        "Foreign Common Stock Secondary Class",
     )
+    #: EDGAR form types a domestic filer files (its periodic reports). An amendment
+    #: (``/A``) counts as its form.
+    domestic_forms: tuple[str, ...] = (
+        "10-K",
+        "10-K405",
+        "10-KSB",
+        "10-KSB40",
+        "10-KT",
+        "10-Q",
+        "10-QSB",
+        "10-QT",
+    )
+    #: EDGAR form types a foreign private issuer files instead.
+    foreign_forms: tuple[str, ...] = ("20-F", "40-F", "6-K")
+    #: A security with no filing of either family yet is not a domestic filer. True
+    #: would admit it on the vendor's current category alone, a look-ahead.
+    unknown_filer_is_domestic: bool = False
     currency: str = "USD"
     min_median_price: float = 1.0
     price_window: int = 20

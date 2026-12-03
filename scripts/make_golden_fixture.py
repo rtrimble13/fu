@@ -6,8 +6,9 @@ eye: 48 securities over 380 sessions, of which the exposure engine outputs the l
 60. It plants the cases the tests need: a split, a halt, a bankruptcy on NASDAQ, a
 merger recorded two days after the last trade, a restated quarter, an estimated
 knowledge date, a SIC change, a carried-back code, an unclassified security, an
-unmapped SIC code, a non-USD reporter, a secondary share class, an ETF, an ADR and
-negative equity.
+unmapped SIC code, a non-USD reporter, a secondary share class, an ETF, an ADR,
+negative equity, and SEC filer histories (a filer turning foreign, one turning
+domestic, an amendment, a late first filing, a same-day disagreement).
 
     python scripts/make_golden_fixture.py            # inputs only
     python scripts/make_golden_fixture.py --expected # also the expected exposures
@@ -322,7 +323,13 @@ def main() -> None:
                 is_etf_current=j == 11,
                 is_fund_current=False,
                 trading_currency_current="USD",
-                vendor_category_current="ADR Common Stock" if j == 12 else "Domestic Common Stock",
+                vendor_category_current=(
+                    "ADR Common Stock"
+                    if j == 12
+                    else "Canadian Common Stock"
+                    if j == 24
+                    else "Domestic Common Stock"
+                ),
             )
         )
     urows[5].update(
@@ -405,6 +412,52 @@ def main() -> None:
         ),
     )
     write("classification", classification)
+
+    # ---- filings (EDGAR form types, one landed per quarter, as fafnir's M0b) -------
+    # Every classified security files a 10-K in each first quarter and a 10-Q in the
+    # others. Planted: 12 (the ADR) files 20-F and 6-K; 13 (no SEC filer match) none;
+    # 17 turns foreign (a 20-F) inside the output window; 26 was foreign until a 10-K
+    # inside it; 27's latest report, before the window, is an amendment (10-K/A) after
+    # a 6-K; 23 files nothing until a 10-Q inside the window; 24 is a domestic filer
+    # the vendor calls Canadian today; 28 files a 10-Q and a 6-K on one day, which
+    # changes nothing.
+    # No random numbers: the other files are untouched.
+    def quarterly(j: int, first: date, last: date) -> list[tuple[date, str]]:
+        out, year = [], first.year
+        while date(year, 1, 1) <= last:
+            for month, form in ((2, "10-K"), (5, "10-Q"), (8, "10-Q"), (11, "10-Q")):
+                d = date(year, month, 10 + j % 10)
+                if first <= d <= last:
+                    out.append((d, form))
+            year += 1
+        return out
+
+    start, end = date(2017, 1, 1), days[-1]
+    frows: list[tuple[int, date, str]] = []
+    for j in range(N_SEC):
+        if j in (12, 13, 23, 26, 27):
+            continue
+        frows += [(j, d, f) for d, f in quarterly(j, start, end)]
+    frows += [(12, d, "6-K" if f == "10-Q" else "20-F") for d, f in quarterly(12, start, end)]
+    frows = [r for r in frows if not (r[0] == 17 and r[1] >= date(2020, 5, 1))]
+    frows += [(17, date(2020, 5, 14), "20-F")]
+    frows += [(26, d, "6-K" if f == "10-Q" else "20-F") for d, f in quarterly(26, start, end)]
+    frows = [r for r in frows if not (r[0] == 26 and r[1] >= date(2020, 4, 1))]
+    frows += [(26, date(2020, 4, 15), "10-K")]
+    frows += [(27, d, f) for d, f in quarterly(27, start, date(2019, 12, 31))]
+    frows += [(27, date(2020, 1, 15), "6-K"), (27, date(2020, 2, 18), "10-K/A")]
+    frows += [(23, date(2020, 4, 14), "10-Q")]
+    frows += [(28, date(2020, 5, 18), "6-K")]  # the same day as its 10-Q
+    frows.sort(key=lambda r: (r[0], r[1], r[2]))
+    filings = pa.table(
+        {
+            "security_id": pa.array([int(ids[j]) for j, _, _ in frows], pa.int64()),
+            "cik": pa.array([f"{9000000 + j:010d}" for j, _, _ in frows], pa.string()),
+            "filing_date": pa.array([d for _, d, _ in frows], pa.date32()),
+            "form_type": pa.array([f for _, _, f in frows], pa.string()),
+        }
+    )
+    write("filings", filings)
 
     # ---- the synthetic industry maps (not French's) --------------------------------
     (OUT / "siccodes_synthetic.txt").write_text(

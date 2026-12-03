@@ -107,6 +107,7 @@ def test_the_artifact_matches_its_manifest_and_the_contract(run: RunResult) -> N
         "panel_statements",
         "panel_universe",
         "panel_classification",
+        "panel_filings",
         "panel_rates",
     } <= reads
     ex = _exposures(run)

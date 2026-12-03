@@ -31,8 +31,11 @@ import pyarrow.parquet as pq
 
 from fu.errors import InputError
 
-#: The oldest fafnir release whose duk has the bulk panel reads (migration 0053).
-MIN_FAFNIR = (3, 18, 0)
+#: The oldest fafnir release whose duk has every read fu makes. The bulk panel reads
+#: arrived in 3.18.0 (migration 0053); ``panel_filings`` (fu ADR 0003, amendment
+#: 2026-12-03 M4b) is planned for the fafnir minor after M6's 3.19.0. Confirm this
+#: number when that release ships.
+MIN_FAFNIR = (3, 20, 0)
 
 #: Columns fu requires of each read, with their Arrow types (fafnir ADR 0025, M3).
 CONTRACT: dict[str, dict[str, pa.DataType]] = {
@@ -91,6 +94,12 @@ CONTRACT: dict[str, dict[str, pa.DataType]] = {
         "valid_from": pa.date32(),
         "knowledge_source": pa.string(),
     },
+    "filings": {
+        "security_id": pa.int64(),
+        "cik": pa.string(),
+        "filing_date": pa.date32(),
+        "form_type": pa.string(),
+    },
     "rates": {
         "date": pa.date32(),
         "rf_return": pa.float64(),
@@ -134,6 +143,8 @@ class Source(Protocol):
 
     def classification(self) -> Read: ...
 
+    def filings(self, start: date, end: date) -> Read: ...
+
     def rates(self, start: date, end: date) -> Read: ...
 
 
@@ -166,7 +177,7 @@ class DukSource:
         version = tuple(int(p) for p in str(fafnir.__version__).split(".")[:3])
         if version < MIN_FAFNIR:  # pragma: no cover - depends on the host
             raise InputError(
-                f"fafnir {fafnir.__version__} has no bulk panel reads; "
+                f"fafnir {fafnir.__version__} lacks reads fu makes; "
                 f"{'.'.join(map(str, MIN_FAFNIR))} or later is required"
             )
         self._panels = panels
@@ -198,6 +209,10 @@ class DukSource:
     def classification(self) -> Read:  # pragma: no cover
         return self._read("classification", self._panels.panel_classification(dsn=self._dsn))
 
+    def filings(self, start: date, end: date) -> Read:  # pragma: no cover
+        panel = self._panels.panel_filings(dsn=self._dsn, start_date=start, end_date=end)
+        return self._read("filings", panel)
+
     def rates(self, start: date, end: date) -> Read:  # pragma: no cover
         panel = self._panels.panel_rates(dsn=self._dsn, start_date=start, end_date=end)
         return self._read("rates", panel)
@@ -207,8 +222,8 @@ class FixtureSource:
     """The same reads from Parquet files, for tests and offline research.
 
     The directory holds ``prices.parquet``, ``statements.parquet``,
-    ``splits.parquet``, ``universe.parquet``, ``classification.parquet`` and
-    ``rates.parquet`` in the reads' schemas, each optionally with a
+    ``splits.parquet``, ``universe.parquet``, ``classification.parquet``,
+    ``filings.parquet`` and ``rates.parquet`` in the reads' schemas, each optionally with a
     ``NAME.lineage.json`` (``duk panel`` writes both). Each read filters its file
     exactly as fafnir's read filters the warehouse.
     """
@@ -297,6 +312,18 @@ class FixtureSource:
 
     def classification(self) -> Read:
         return Read(self.table("classification"), self._lineage("classification", {}))
+
+    def filings(self, start: date, end: date) -> Read:
+        """Every filing dated on or before ``end``, before ``start`` too, of securities
+        with a bar in the range: fafnir's ``panel_filings`` contract."""
+        traded = pc.unique(self.prices(start, end).table["security_id"])
+        t = self.table("filings")
+        mask = pc.and_(
+            pc.is_in(t["security_id"], value_set=traded),
+            pc.less_equal(t["filing_date"], pa.scalar(end, pa.date32())),
+        )
+        args = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+        return Read(t.filter(mask), self._lineage("filings", args))
 
     def rates(self, start: date, end: date) -> Read:
         t = self.table("rates")
