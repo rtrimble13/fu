@@ -11,9 +11,6 @@ from pathlib import Path
 import pytest
 
 STUB_MODULES = [
-    "fu.estimation",
-    "fu.risk",
-    "fu.indices",
     "fu.analysis",
     "fu.diagnostics.regression",
     "fu.diagnostics.factor",

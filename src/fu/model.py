@@ -81,6 +81,9 @@ class ModelConfig:
     """Everything in the exposure engine that changes a number."""
 
     name: str = "us_equity_v1"
+    #: The version label. Not part of the hash: two labels on one configuration are
+    #: refused by fafnir as the same model version (ADR 0009).
+    version: str = "1"
     model_family: str = "barra_xs"
     start_date: str = "1999-01-04"
     estu: EstuRule = field(default_factory=EstuRule)
@@ -119,6 +122,26 @@ class ModelConfig:
         Style("profitability", (("gross_profit_to_assets", 0.5), ("return_on_equity", 0.5))),
         Style("investment", (("asset_growth", 0.5), ("share_issuance", 0.5))),
     )
+    # -- Estimation (ADR 0002) -------------------------------------------------
+    #: The data-error screen: a one-session total return at or below -100% or above
+    #: this is implausible on its face. It is left out of the regression, flagged, and
+    #: given no specific return. Nothing else is trimmed in v1.
+    return_screen_max: float = 5.0
+    #: A day's regression needs at least this many observations beyond its parameters;
+    #: with fewer it is not run, and the day's factor returns are absent (reported).
+    min_regression_dof: int = 5
+    # -- Risk (ADR 0007) ---------------------------------------------------------
+    #: EWMA half-life, in sessions, of the factor covariance.
+    factor_cov_half_life: int = 126
+    #: Complete sessions (every factor estimated) added before a covariance is produced.
+    factor_cov_min_sessions: int = 252
+    #: EWMA half-life, in sessions, of each security's specific variance.
+    specific_half_life: int = 84
+    #: Specific returns a security needs before its own EWMA is its forecast; with
+    #: fewer, the structural fallback is used and flagged.
+    specific_min_obs: int = 63
+    #: Base level of every factor-mimicking index on the model's first date.
+    index_base_level: float = 100.0
     #: The SIC -> Fama-French 49 table and the 49 -> model-industry map, as versioned
     #: files with their sha256 (ADR 0004). Empty until a map is published; a run
     #: without them is refused, never run on a default.
@@ -143,7 +166,7 @@ class ModelConfig:
     def as_config(self) -> dict[str, Any]:
         """The configuration as plain data, for the model document and its hash."""
         data = asdict(self)
-        for key in ("name", "model_family", "start_date", "styles"):
+        for key in ("name", "version", "model_family", "start_date", "styles"):
             data.pop(key)
         return data
 
