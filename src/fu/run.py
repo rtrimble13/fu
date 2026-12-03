@@ -413,6 +413,7 @@ def compute_run(
     model = model_entry(config, factors)
     model_key = model_path_token(config.name, config.version)
     style_codes = tuple(s.code for s in config.styles)
+    recoverable = {s for s in style_codes if s not in config.transformed_stored and s != "size"}
     industry_index = {name: i for i, name in enumerate(industry_map.industries)}
     industry_codes = [f.code for f in factors if f.role == "industry"]
     model_start = date.fromisoformat(config.start_date)
@@ -683,6 +684,12 @@ def compute_run(
                     _diag(small, day, "exposure", "no_covered_security", 1.0)
                 for style in chunk.absent.get(str(session), []):
                     _diag(small, day, "exposure", "style_absent", 1.0, style)
+                # Step 7's shift and scale for the styles whose transformed exposure is
+                # not stored: transformed = final * scale + shift on rows not imputed.
+                for style, (shift, scale) in chunk.restandardized.get(str(session), {}).items():
+                    if style in recoverable and np.isfinite(scale):
+                        _diag(small, day, "exposure", "restandardize_shift", shift, style)
+                        _diag(small, day, "exposure", "restandardize_scale", scale, style)
                 prev, prev_day = cur, day
 
             if n:
@@ -691,6 +698,7 @@ def compute_run(
                 table = _exposure_table(
                     rows,
                     style_codes,
+                    config.transformed_stored,
                     dict(zip(industry_map.industries, industry_codes, strict=True)),
                     total_return,
                     return_imputed,
@@ -702,7 +710,7 @@ def compute_run(
                 exposure_rows += table.num_rows
                 writer.add_rows("exposure", table)
             if exits:
-                table = _exit_table(exits, style_codes)
+                table = _exit_table(exits, style_codes, config.transformed_stored)
                 exposure_rows += table.num_rows
                 writer.add_rows("exposure", table)
             estu_state = chunk.state
@@ -799,6 +807,7 @@ def _descriptor_table(rows: pd.DataFrame, config: ModelConfig) -> pa.Table:
 def _exposure_table(
     rows: pd.DataFrame,
     style_codes: tuple[str, ...],
+    transformed_styles: tuple[str, ...],
     industry_code_of: dict[str, str],
     total_return: np.ndarray,
     return_imputed: np.ndarray,
@@ -816,7 +825,7 @@ def _exposure_table(
     }
     for s in style_codes:
         cols[s] = pa.array(rows[f"x_{s}"].to_numpy(np.float32), pa.float32())
-    for s in style_codes:
+    for s in transformed_styles:
         cols[f"{s}__transformed"] = pa.array(rows[f"t_{s}"].to_numpy(np.float32), pa.float32())
     cols["industry_code"] = pa.array(
         [industry_code_of.get(v) if v is not None else None for v in rows["industry"]],
@@ -832,13 +841,15 @@ def _exposure_table(
     cols["specific_risk"] = f64(spec_risk)
     cols["specific_risk_structural"] = pa.array(structural, pa.bool_())
     cols["covered"] = pa.array(np.ones(len(rows), bool))
-    return pa.table(cols, schema=_exposure_schema(style_codes))
+    return pa.table(cols, schema=_exposure_schema(style_codes, transformed_styles))
 
 
-def _exposure_schema(style_codes: tuple[str, ...]) -> pa.Schema:
+def _exposure_schema(
+    style_codes: tuple[str, ...], transformed_styles: tuple[str, ...]
+) -> pa.Schema:
     out = [pa.field("security_id", pa.int64()), pa.field("date", pa.date32())]
     out += [pa.field(s, pa.float32()) for s in style_codes]
-    out += [pa.field(f"{s}__transformed", pa.float32()) for s in style_codes]
+    out += [pa.field(f"{s}__transformed", pa.float32()) for s in transformed_styles]
     out += [
         pa.field("industry_code", pa.string()),
         pa.field("industry_carried_back", pa.bool_()),
@@ -855,7 +866,11 @@ def _exposure_schema(style_codes: tuple[str, ...]) -> pa.Schema:
     return pa.schema(out)
 
 
-def _exit_table(exits: list[dict[str, np.ndarray]], style_codes: tuple[str, ...]) -> pa.Table:
+def _exit_table(
+    exits: list[dict[str, np.ndarray]],
+    style_codes: tuple[str, ...],
+    transformed_styles: tuple[str, ...],
+) -> pa.Table:
     """Rows for securities that left the coverage universe on a day they had a return.
 
     They carry the day's return, regression weight and specific return; exposures,
@@ -864,7 +879,7 @@ def _exit_table(exits: list[dict[str, np.ndarray]], style_codes: tuple[str, ...]
     """
     col = {k: np.concatenate([e[k] for e in exits]) for k in exits[0]}
     n = len(col["security_id"])
-    schema = _exposure_schema(style_codes)
+    schema = _exposure_schema(style_codes, transformed_styles)
 
     def f64(values: np.ndarray) -> pa.Array:
         return pa.array(values, pa.float64(), mask=~np.isfinite(values))

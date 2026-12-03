@@ -163,11 +163,34 @@ class ModelConfig:
                 seen.setdefault(code, None)
         return tuple(seen)
 
+    @property
+    def transformed_stored(self) -> tuple[str, ...]:
+        """Styles whose exposure files carry a ``<style>__transformed`` column.
+
+        Those the model orthogonalizes: their final exposure is another variable. For
+        every other style the transformed exposure is recoverable from the final one
+        (ADR 0006, amendment 2026-12-03, item 4): equal for ``size``, which is neither
+        orthogonalized nor imputed; otherwise ``final * scale + shift`` on rows not
+        imputed, with the date's step-7 shift and scale in ``diagnostic.parquet``.
+        """
+        return tuple(s.code for s in self.styles if s.orthogonalize_against)
+
     def as_config(self) -> dict[str, Any]:
-        """The configuration as plain data, for the model document and its hash."""
+        """The configuration as plain data, for the model document and its hash.
+
+        It includes, under ``artifact``, the rule a reader of the exposure files needs:
+        which styles carry a transformed column (:attr:`transformed_stored`).
+        """
         data = asdict(self)
         for key in ("name", "version", "model_family", "start_date", "styles"):
             data.pop(key)
+        data["artifact"] = {
+            "transformed_stored_for": list(self.transformed_stored),
+            "transformed_recovered_from": [
+                "diagnostic:exposure/restandardize_shift",
+                "diagnostic:exposure/restandardize_scale",
+            ],
+        }
         return data
 
 

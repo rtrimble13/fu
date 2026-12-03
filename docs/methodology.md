@@ -83,7 +83,17 @@ For each date, using that date's cross-section only:
    cap-weighted mean 0 and standard deviation 1 on the ESTU exactly.
 
 The regression uses the final exposures. Securities outside the ESTU are scored with the
-ESTU's statistics. Nonlinear Size is the cube of the standardized Size exposure. A style
+ESTU's statistics.
+
+**What is stored.** Every style's final exposure is stored. Its transformed exposure is
+stored as a second column only where it is a different variable, the orthogonalized
+styles (Residual Volatility, Nonlinear Size). For Size the two are the same. For every
+other style the transformed exposure is recovered exactly from the final one: on rows
+not imputed, `transformed = final * scale + shift`, with the date's step-7 shift and
+scale stored in the run's diagnostics; imputed rows have no transformed value. The rule
+is part of the model configuration
+([ADR 0006, amendment](adr/0006-data-through-duk-results-as-run-artifacts.md#amendment-2026-12-03-what-building-the-run-fixed),
+item 4). Nonlinear Size is the cube of the standardized Size exposure. A style
 with fewer than 30 observed ESTU values on a date is absent that date: missing, reported,
 never filled with a default.
 

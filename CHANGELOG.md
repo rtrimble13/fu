@@ -25,10 +25,14 @@ computes a model end to end and publishes it in fafnir's artifact contract.
   a repeated run publishes nothing new.
 - Commands: `fu compute`, `fu backfill` (resumable), `fu run reproduce` (exit 6 on a
   mismatch) and `fu registry export`.
-- The model configuration gains the estimation and risk parameters and a version label.
+- The model configuration gains the estimation and risk parameters, a version label,
+  and the exposure files' storage rule: a transformed column only for the orthogonalized
+  styles, the others recovered from the final value and the date's re-standardization
+  constants in `diagnostic.parquet`.
 - Tests: synthetic recovery, the estimation invariants, the risk model against hand
   EWMAs, the artifact contract, chunked and daily runs equal to one run, point-in-time
-  leakage end to end, reproduction. `scripts/time_run.py` times a synthetic year.
+  leakage end to end, reproduction, and recovery of every transformed exposure by the
+  storage rule. `scripts/time_run.py` times a synthetic year and sizes its artifact.
 
 ## [0.2.0] - 2026-12-03
 

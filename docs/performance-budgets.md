@@ -67,7 +67,8 @@ float64. A descriptor stage holding 30 such fields is under 400 MB.
 | Date | Milestone | Run | Result |
 |---|---|---|---|
 | 2026-12-03 | M4 | One synthetic year, 5,300 securities, 1.38 million exposure rows, chunk reads from Parquet, 4 cores (`scripts/time_exposures.py`) | 76 s; peak 1.34 GB |
-| 2026-12-03 | M5 | The same year, a whole run: exposures, 261 regressions, risk model, indices, the artifact written and published (`scripts/time_run.py`) | 86 s; peak 1.52 GB; artifact 344 MB, state 0.8 MB |
+| 2026-12-03 | M5 | The same year, a whole run: exposures, 261 regressions, risk model, indices, the artifact written and published (`scripts/time_run.py`) | 86 s; peak 1.52 GB; artifact 344 MB (a transformed column for all 14 styles), state 0.8 MB |
+| 2026-12-03 | M5 | The same, with a transformed column only for the orthogonalized styles (ADR 0006, amendment, item 4) | 82 to 88 s; peak 1.43 GB; artifact 257 MB: exposures 154 MB (111.5 bytes per row), descriptors 102 MB (73.8 bytes per row), small files 0.25 MB |
 
 Reading from the warehouse is not in that figure; fafnir's `scripts/time_panel_reads.py`
 measures it on the host. Two changes found by measuring: fundamentals are derived only
@@ -96,11 +97,13 @@ Each measurement is recorded in the pull request that closes the milestone.
    ([ADR 0001](adr/0001-standalone-python-package.md)).
 4. Memory: shorten the chunk before anything else.
 
-The M5 artifact is larger than the sizing report expected per security-date: every
-style's final and transformed exposures are stored (the final value differs from the
-transformed one for every style once imputation re-standardizes), and synthetic
-descriptors compress worse than real ones, which step at filing dates. A full-history
-run on the host measures the real figure; if it is too large, storing the transformed
-exposure only for orthogonalized styles is the first saving, and is a contract change
-with fafnir.
-
+The M5 artifact first stored every style's transformed exposure beside its final one,
+344 MB for the synthetic year. The approved storage rule (fafnir ADR 0024 §2: the second
+value only where it differs) now stores it for the orthogonalized styles alone and
+recovers the rest exactly from the final value and the date's re-standardization
+constants: 257 MB. Exposure files are at 111.5 bytes per security-date against the
+sizing pilot's 104; descriptors at 73.8 against 56, because synthetic descriptors are
+noise and compress worse than real ones, which step at filing dates. Over 28 years that
+is about 4.3 GB of exposures per model version and 2.9 GB of descriptors shared by
+versions, inside the sizing report's 10 to 15 GB for production plus one prior version.
+A full-history run on the host measures the real figure.

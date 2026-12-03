@@ -194,14 +194,47 @@ accept and are listed for it.
    code that ran.
 4. **The exposure file's columns** (for fafnir ADR 0024 §2 and the M6 loader):
    `security_id`, `date`; one column per style holding the *final* exposure, the one the
-   regression used (orthogonalized, imputed and re-standardized), and
-   `<style>__transformed` holding the transformed exposure of step 4; `industry_code`
-   (the industry's factor code), `industry_carried_back`, `in_estu`, `imputed` (bitmask in
-   style order), `total_return`, `return_imputed`, `regression_weight`,
-   `specific_return`, `specific_risk`, `specific_risk_structural`, `covered` (false on an
-   exit row, ADR 0002 amendment), `run_id`. The descriptor file adds
-   `estimated_fundamentals` beside `knowledge_date`. Exposures and descriptors are
-   float32; returns, weights and risk are float64.
+   regression used (orthogonalized, imputed and re-standardized); `<style>__transformed`
+   for the styles the model orthogonalizes only (below); `industry_code` (the industry's
+   factor code), `industry_carried_back`, `in_estu`, `imputed` (bitmask in style order),
+   `total_return`, `return_imputed`, `regression_weight`, `specific_return`,
+   `specific_risk`, `specific_risk_structural`, `covered` (false on an exit row, ADR 0002
+   amendment), `run_id`. The descriptor file adds `estimated_fundamentals` beside
+   `knowledge_date`. Exposures and descriptors are float32; returns, weights and risk
+   are float64.
+
+   **Which styles carry a transformed column, and what its absence means.** This
+   applies the approved decision that the second exposure value is stored only where it
+   differs (fafnir ADR 0024 §2), to the pipeline as built (ADR 0005, amendment):
+   transformed exposure at step 4, final at step 7.
+
+   - A style the model **orthogonalizes** carries `<style>__transformed`: its final
+     exposure is a different variable. In v1, Residual Volatility and Nonlinear Size.
+   - **Size** carries none: it is neither orthogonalized nor imputed, so its transformed
+     exposure is its final exposure, exactly.
+   - **Every other style** carries none, and its transformed exposure is recovered
+     exactly (at the float32 precision exposures are stored in): on a row whose bit in
+     `imputed` is clear, `transformed = final * scale + shift`; on a row whose bit is
+     set, there is no transformed value (it was imputed). `shift` and `scale` are the
+     date's step-7 re-standardization, written to `diagnostic.parquet` as rows with
+     `scope` `exposure`, `name` `restandardize_shift` and `restandardize_scale`, and
+     `factor_code` the style, one pair per style and date. Without imputation in the
+     ESTU they are 0 and 1 to rounding; with it, they are what imputing moved.
+
+   The rule is per model and recorded in its configuration, so in the registry file and
+   the model hash: `config.artifact.transformed_stored_for` lists the styles that carry
+   the column (`ModelConfig.transformed_stored`: those with `orthogonalize_against`), and
+   `config.artifact.transformed_recovered_from` names the diagnostic rows. **fafnir's
+   loader must assume** that an exposure file's transformed columns are exactly those
+   listed, refuse a file that differs, keep the `restandardize_*` diagnostic rows
+   whenever it keeps the exposure files, and, where it serves a transformed exposure
+   for a style without the column (M7), apply the rule above. The rule is not "absent
+   means equal to the final value": that holds for Size only, and a reader assuming it
+   for the others would be off by the date's re-standardization.
+
+   Measured on one synthetic year of 5,300 securities: 344 MB with a transformed
+   column for all 14 styles; 257 MB under this rule (exposures 111.5 bytes per
+   security-date, descriptors 73.8).
 5. **The lineage block of a `fu_state` input** has `fafnir_version` `none`, one source
    with `relation` `fu_state`, and `sha256` and `produced_by_run_id` on that source.
 6. **The month's last session.** The ESTU is reviewed on each month's last session, and

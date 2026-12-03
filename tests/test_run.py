@@ -231,6 +231,45 @@ def test_own_specific_risk_is_the_ewma_of_the_stored_specific_returns(run: RunRe
     assert own.iloc[-1]["specific_risk"] == pytest.approx(np.sqrt(s / w), rel=1e-12)
 
 
+def test_an_absent_transformed_column_is_recovered_by_the_stated_rule(run: RunResult) -> None:
+    """ADR 0006 amendment, item 4: what a reader assumes where no column is stored.
+
+    Orthogonalized styles carry ``<style>__transformed``. Size's transformed exposure is
+    its final one. Every other style's is ``final * scale + shift`` on rows whose imputed
+    bit is clear (null where it is set), with the date's step-7 constants from
+    ``diagnostic.parquet``. Checked against the engine's own transformed values.
+    """
+    from golden_support import golden_rows
+
+    engine = golden_rows(config=CONFIG).set_index(["date", "security_id"])
+    ex = _exposures(run)
+    ex = ex[ex["covered"]].copy()
+    ex["day"] = ex["date"]
+    ex["date"] = pd.to_datetime(ex["date"])
+    ex = ex.set_index(["date", "security_id"])
+    stored = {c.removesuffix("__transformed") for c in ex.columns if c.endswith("__transformed")}
+    assert stored == set(CONFIG.transformed_stored) == {"nonlinear_size", "residual_volatility"}
+    diag = _table(run, "diagnostic")
+    const = diag[diag["scope"] == "exposure"].pivot_table(
+        index=["date", "factor_code"], columns="name", values="value"
+    )
+    bits = {s: i for i, s in enumerate(V1_STYLES)}
+    for style in V1_STYLES:
+        want = engine.loc[ex.index, f"t_{style}"].to_numpy()
+        final = ex[style].to_numpy(float)
+        if style in stored:
+            got = ex[f"{style}__transformed"].to_numpy(float)
+        elif style == "size":
+            got = final
+        else:
+            keys = list(zip(ex["day"], [style] * len(ex), strict=True))
+            c = const.loc[keys]
+            got = final * c["restandardize_scale"].to_numpy() + c["restandardize_shift"].to_numpy()
+            imputed = (ex["imputed"].to_numpy() >> bits[style]) & 1
+            got = np.where(imputed == 1, np.nan, got)
+        np.testing.assert_allclose(got, want, rtol=0, atol=2e-6, equal_nan=True, err_msg=style)
+
+
 # -- chunking, determinism, state (sections 2 and 6) ------------------------------------
 def test_a_monthly_backfill_equals_one_run(run: RunResult, tmp_path: Path) -> None:
     report = backfill(

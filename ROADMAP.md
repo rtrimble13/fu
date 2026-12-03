@@ -162,17 +162,19 @@ Status (2026-12-03): **built** (0.3.0). As built:
 - Exit criteria met on fixtures: the synthetic recovery test (3,300 standardized errors,
   mean square 0.985, largest 3.7; without noise, largest error 7e-14); the industry
   constraint, pure-factor exposures and index consistency; a run reproduced from its
-  manifest matches; one synthetic year of 5,300 securities end to end in 86 s at
-  1.52 GB peak (budget 15 minutes and 2 GB), warehouse reads excluded.
+  manifest matches; one synthetic year of 5,300 securities end to end in 82 to 88 s at
+  1.43 GB peak (budget 15 minutes and 2 GB), warehouse reads excluded.
 - Decisions recorded as amendments: ADR 0002 (screen, absent factors, exit rows, what a
   row holds), ADR 0006 (run state, derived run id, exposure columns, the month's last
   session), ADR 0007 (complete-session covariance, fallback details), ADR 0010 (the
   commands).
 - For fafnir's loader (M6): the exposure file's columns and the `fu_state` input
   (ADR 0006 amendment, items 4 and 5).
-- Open, needing the host: the real reads' timing, and a full-history run's artifact size
-  (344 MB for a synthetic year with every exposure column, above the sizing report's
-  per-version estimate; see the performance budgets).
+- Storage: a transformed column only for the orthogonalized styles; the others' are
+  recovered exactly from the final value and the date's re-standardization constants
+  (ADR 0006 amendment, item 4). 257 MB for the synthetic year, down from 344 MB.
+- Open, needing the host: the real reads' timing, and a full-history run's real
+  artifact size.
 
 ### M8 — Diagnostics and analysis library
 

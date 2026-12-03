@@ -86,6 +86,18 @@ def main() -> int:
         )
         elapsed = time.perf_counter() - t0
         size = sum(p.stat().st_size for p in result.artifact.rglob("*") if p.is_file())
+
+        def part(pattern: str) -> int:
+            return sum(p.stat().st_size for p in result.artifact.glob(pattern))
+
+        rows = result.manifest["summary"]["security_dates"]
+        breakdown = {
+            "descriptor_mb": round(part("descriptor/*/*.parquet") / 1e6, 1),
+            "exposure_mb": round(part("exposure/*/*/*.parquet") / 1e6, 1),
+            "small_files_mb": round(part("*.parquet") / 1e6, 2),
+            "descriptor_bytes_per_row": round(part("descriptor/*/*.parquet") / rows, 1),
+            "exposure_bytes_per_row": round(part("exposure/*/*/*.parquet") / rows, 1),
+        }
         state = sum(p.stat().st_size for p in (directory / "state").rglob("*") if p.is_file())
     peak_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     print(
@@ -98,6 +110,7 @@ def main() -> int:
                 "run_seconds": round(elapsed, 1),
                 "peak_rss_gb": round(peak_kb / 1024 / 1024, 2),
                 "artifact_mb": round(size / 1e6, 1),
+                **breakdown,
                 "state_mb": round(state / 1e6, 2),
             }
         )
