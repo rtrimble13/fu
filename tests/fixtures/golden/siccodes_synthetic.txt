@@ -1,0 +1,6 @@
+ 1 Alpha  Synthetic industry one
+          1000-1999 synthetic
+ 2 Beta   Synthetic industry two
+          2000-2999 synthetic
+ 3 Gamma  Synthetic industry three
+          3000-3999 synthetic

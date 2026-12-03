@@ -1,0 +1,151 @@
+"""The model configuration the exposure engine reads (ADRs 0003, 0004, 0005).
+
+Every number that changes an exposure lives here, as data, so that it is recorded in
+the model configuration and covered by its hash (ADR 0009). ``US_EQUITY_V1`` holds
+the v1 defaults; a test or a research run builds its own with
+``dataclasses.replace``. Nothing reads a threshold from anywhere else.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+#: The 14 v1 styles, in the order the model's factor list gives them.
+V1_STYLES: tuple[str, ...] = (
+    "size",
+    "nonlinear_size",
+    "beta",
+    "residual_volatility",
+    "momentum",
+    "short_term_reversal",
+    "value",
+    "earnings_yield",
+    "growth",
+    "leverage",
+    "liquidity",
+    "dividend_yield",
+    "profitability",
+    "investment",
+)
+
+
+@dataclass(frozen=True)
+class EstuRule:
+    """ADR 0003's estimation-universe rule."""
+
+    exchanges: tuple[str, ...] = ("NYSE", "NASDAQ", "AMEX")
+    #: Sharadar categories counted as US-domiciled common stock. Read from the
+    #: security's *current* vendor row: fafnir holds no history of it.
+    categories: tuple[str, ...] = (
+        "Domestic Common Stock",
+        "Domestic Common Stock Primary Class",
+        "Domestic Common Stock Secondary Class",
+    )
+    currency: str = "USD"
+    min_median_price: float = 1.0
+    price_window: int = 20
+    min_history_sessions: int = 60
+    trading_window: int = 63
+    min_traded_share: float = 0.90
+    cap_entry_share: float = 0.98
+    cap_exit_share: float = 0.99
+
+
+@dataclass(frozen=True)
+class DelistingRule:
+    """ADR 0003's delisting-return imputation, by the vendor's terminal event."""
+
+    #: Reasons counted as bankruptcy, liquidation, or a performance or regulatory
+    #: delisting.
+    distressed_reasons: tuple[str, ...] = ("bankruptcyliquidation", "regulatorydelisting")
+    #: Reasons counted as a merger or acquisition (nothing lost after the last trade).
+    merger_reasons: tuple[str, ...] = ("acquisitionby", "mergerto")
+    distressed_nyse_amex: float = -0.30
+    distressed_nasdaq: float = -0.55
+    merger: float = 0.0
+    unknown: float = -0.30
+
+
+@dataclass(frozen=True)
+class Style:
+    """One style: its descriptors and their weights (ADR 0005)."""
+
+    code: str
+    descriptors: tuple[tuple[str, float], ...]
+    orthogonalize_against: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ModelConfig:
+    """Everything in the exposure engine that changes a number."""
+
+    name: str = "us_equity_v1"
+    model_family: str = "barra_xs"
+    start_date: str = "1999-01-04"
+    estu: EstuRule = field(default_factory=EstuRule)
+    delisting: DelistingRule = field(default_factory=DelistingRule)
+    #: Winsorize at median +/- k x 1.4826 x MAD over the ESTU.
+    winsor_mads: float = 5.0
+    #: A coverage security's market cap is carried from its last bar for at most
+    #: this many sessions; after that it leaves the coverage universe.
+    max_stale_sessions: int = 21
+    #: Fundamental values older than this (fiscal date to the as-of date) are not used.
+    max_statement_age_days: int = 450
+    #: The same for the fiscal-year values behind Growth: a year's report arrives up to
+    #: about 90 days after year end and is current for a further year.
+    max_annual_age_days: int = 550
+    #: A style with fewer observed ESTU values than this on a date is absent that date:
+    #: too few to standardize or to impute from.
+    min_style_observations: int = 30
+    #: The style list and each style's descriptor weights (ADR 0005).
+    styles: tuple[Style, ...] = (
+        Style("size", (("log_cap", 1.0),)),
+        Style("nonlinear_size", (("size_cubed", 1.0),), ("size",)),
+        Style("beta", (("beta", 1.0),)),
+        Style(
+            "residual_volatility",
+            (("dastd", 0.75), ("cmra", 0.15), ("hsigma", 0.10)),
+            ("beta", "size"),
+        ),
+        Style("momentum", (("momentum", 1.0),)),
+        Style("short_term_reversal", (("short_term_reversal", 1.0),)),
+        Style("value", (("book_to_price", 1.0),)),
+        Style("earnings_yield", (("earnings_to_price", 0.75), ("cash_flow_to_price", 0.25))),
+        Style("growth", (("sales_growth", 0.5), ("earnings_growth", 0.5))),
+        Style("leverage", (("market_leverage", 0.5), ("debt_to_assets", 0.5))),
+        Style("liquidity", (("stom", 0.35), ("stoq", 0.35), ("stoa", 0.30))),
+        Style("dividend_yield", (("dividend_to_price", 1.0),)),
+        Style("profitability", (("gross_profit_to_assets", 0.5), ("return_on_equity", 0.5))),
+        Style("investment", (("asset_growth", 0.5), ("share_issuance", 0.5))),
+    )
+    #: The SIC -> Fama-French 49 table and the 49 -> model-industry map, as versioned
+    #: files with their sha256 (ADR 0004). Empty until a map is published; a run
+    #: without them is refused, never run on a default.
+    sic_map_sha256: str = ""
+    industry_map_sha256: str = ""
+
+    def style(self, code: str) -> Style:
+        for s in self.styles:
+            if s.code == code:
+                return s
+        raise KeyError(code)
+
+    @property
+    def descriptor_codes(self) -> tuple[str, ...]:
+        """Every descriptor a style uses, in style order, without repeats."""
+        seen: dict[str, None] = {}
+        for s in self.styles:
+            for code, _ in s.descriptors:
+                seen.setdefault(code, None)
+        return tuple(seen)
+
+    def as_config(self) -> dict[str, Any]:
+        """The configuration as plain data, for the model document and its hash."""
+        data = asdict(self)
+        for key in ("name", "model_family", "start_date", "styles"):
+            data.pop(key)
+        return data
+
+
+US_EQUITY_V1 = ModelConfig()

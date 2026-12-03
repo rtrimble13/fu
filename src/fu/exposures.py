@@ -1,39 +1,387 @@
-"""From descriptors to exposures: winsorize, standardize, combine, orthogonalize, impute (ADR 0005).
+"""From descriptors to exposures, and the chunked engine that produces them (ADR 0005).
 
-Not built yet: milestone M4. Every function here raises ``NotImplementedError``.
+Each step uses one date's cross-section only:
+
+1. **Winsorize** each descriptor at ``median +/- k x 1.4826 x MAD`` over the ESTU.
+2. **Standardize** to a cap-weighted mean of 0 and an equal-weighted standard deviation
+   (``ddof = 0``) of 1 over the ESTU. Securities outside the ESTU use its statistics.
+3. **Combine** a style's descriptors with the recorded weights, rescaling the weights of
+   those present.
+4. **Re-standardize**: the *transformed* exposure.
+5. **Orthogonalize** where the model says so, on the named styles' final exposures
+   (cap-weighted regression with an intercept, on the ESTU), and re-standardize.
+6. **Impute** a missing exposure from a regression on Size and industry within the ESTU
+   (weights the square root of cap), and flag it.
+7. **Re-standardize** once more, so the final exposures, imputed values included, hold
+   the moments exactly (ADR 0005, amendment 2026-12-03).
+
+A style with fewer than ``min_style_observations`` observed ESTU values on a date is
+*absent* that date: every exposure is NaN and the date is reported. It is never filled
+with a default.
+
+:func:`build_exposures` runs the whole engine one calendar month at a time, each chunk
+with the lookback its descriptors need, carrying the ESTU state between chunks, so
+memory depends on the chunk, not the history (performance budgets).
 """
 
 from __future__ import annotations
 
-from fu._planned import planned
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from fu import descriptors as desc
+from fu.data import V1_ITEMS, Source
+from fu.errors import InputError
+from fu.frames import build_price_frame
+from fu.fundamentals import fundamental_panel
+from fu.industries import IndustryMap, SicMap, industry_panel
+from fu.model import ModelConfig
+from fu.universe import (
+    EstuState,
+    align_universe,
+    carried_cap,
+    coverage_mask,
+    estimation_universe,
+    estu_valid_from,
+    first_review_row,
+    impute_delisting_returns,
+)
+
+_MAD_SCALE = 1.4826
 
 
-def winsorize() -> None:
-    """Planned: robust winsorization at the median plus or minus k MADs (M4)."""
-    planned("M4", "Robust winsorization at the median plus or minus k MADs")
+# ---------------------------------------------------------------------------
+# The cross-sectional steps
+# ---------------------------------------------------------------------------
+def winsorize(x: np.ndarray, estu: np.ndarray, k: float) -> tuple[np.ndarray, int]:
+    """Clip at ``median +/- k x 1.4826 x MAD`` of the ESTU's values; the count clipped.
+
+    With a MAD of 0 (half the ESTU on one value) nothing is clipped: the bounds would
+    collapse onto the median.
+    """
+    ref = x[estu & np.isfinite(x)]
+    if ref.size == 0:
+        return x.copy(), 0
+    med = float(np.median(ref))
+    mad = float(np.median(np.abs(ref - med))) * _MAD_SCALE
+    if mad == 0.0:
+        return x.copy(), 0
+    lo, hi = med - k * mad, med + k * mad
+    with np.errstate(invalid="ignore"):
+        hits = int(np.sum((x < lo) | (x > hi)))
+    return np.clip(x, lo, hi), hits
 
 
-def standardize() -> None:
-    """Planned: standardization on the ESTU (cap-weighted mean 0, sd 1) (M4)."""
-    planned(
-        "M4",
-        "Standardization on the ESTU (cap-weighted mean 0, sd 1)",
+def standardize(x: np.ndarray, cap: np.ndarray, estu: np.ndarray) -> np.ndarray:
+    """Cap-weighted mean 0 and equal-weighted sd 1 over the ESTU's observed values."""
+    ref = estu & np.isfinite(x)
+    if ref.sum() < 2:
+        return np.full_like(x, np.nan)
+    mean = float(np.dot(cap[ref], x[ref]) / cap[ref].sum())
+    sd = float(np.std(x[ref]))
+    if sd == 0.0:
+        return np.full_like(x, np.nan)
+    return (x - mean) / sd
+
+
+def combine(parts: list[tuple[np.ndarray, float]]) -> np.ndarray:
+    """Weighted sum of standardized descriptors, rescaling the weights of those present."""
+    values = np.stack([p for p, _ in parts])
+    weights = np.asarray([w for _, w in parts])[:, None] * np.isfinite(values)
+    total = weights.sum(axis=0)
+    with np.errstate(invalid="ignore"):
+        out = np.nansum(values * weights, axis=0) / total
+    return np.where(total > 0, out, np.nan)
+
+
+def orthogonalize(
+    y: np.ndarray, on: list[np.ndarray], cap: np.ndarray, estu: np.ndarray
+) -> np.ndarray:
+    """Residual of ``y`` on an intercept and ``on``, fitted cap-weighted on the ESTU."""
+    x = np.column_stack([np.ones_like(y), *on])
+    fit = estu & np.isfinite(y) & np.all(np.isfinite(x), axis=1)
+    if fit.sum() <= x.shape[1]:
+        return np.full_like(y, np.nan)
+    w = np.sqrt(cap[fit])[:, None]
+    coef, *_ = np.linalg.lstsq(x[fit] * w, y[fit] * w[:, 0], rcond=None)
+    return np.asarray(y - x @ coef)
+
+
+def impute(
+    y: np.ndarray,
+    size: np.ndarray,
+    industry: np.ndarray,
+    cap: np.ndarray,
+    estu: np.ndarray,
+    coverage: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fill coverage rows missing ``y`` from a regression on Size and industry (ESTU).
+
+    Weighted least squares, weights the square root of cap. The design is Size plus one
+    dummy per industry present among the fitted rows (no intercept). A security whose
+    industry is not among them takes the ESTU cap-weighted average of the industry
+    terms. Returns the filled values and the imputed flags.
+    """
+    missing = coverage & ~np.isfinite(y) & np.isfinite(size)
+    if not missing.any():
+        return y, np.zeros_like(missing)
+    fit = estu & np.isfinite(y) & np.isfinite(size) & (industry >= 0)
+    inds = np.unique(industry[fit])
+    if fit.sum() <= len(inds) + 1:
+        return y, np.zeros_like(missing)
+    col = {int(i): k for k, i in enumerate(inds.tolist())}
+    x = np.zeros((len(y), 1 + len(inds)))
+    x[:, 0] = np.nan_to_num(size)
+    for row in np.flatnonzero(industry >= 0):
+        k = col.get(int(industry[row]))
+        if k is not None:
+            x[row, 1 + k] = 1.0
+    w = np.sqrt(np.sqrt(cap[fit]))[:, None]
+    coef, *_ = np.linalg.lstsq(x[fit] * w, y[fit] * w[:, 0], rcond=None)
+    industry_terms = coef[1:]
+    shares = np.array([cap[fit & (industry == i)].sum() for i in inds])
+    average = float(np.dot(shares, industry_terms) / shares.sum())
+    pred = size * coef[0]
+    known = np.array([int(i) in col for i in industry])
+    term = np.array(
+        [
+            industry_terms[col[int(i)]] if k else average
+            for i, k in zip(industry, known, strict=True)
+        ]
     )
+    out = y.copy()
+    out[missing] = pred[missing] + term[missing]
+    return out, missing
 
 
-def orthogonalize() -> None:
-    """Planned: orthogonalization of one style against others (M4)."""
-    planned("M4", "Orthogonalization of one style against others")
+@dataclass
+class CrossSection:
+    """One date's exposures for every coverage security."""
+
+    transformed: dict[str, np.ndarray]
+    final: dict[str, np.ndarray]
+    imputed: dict[str, np.ndarray]
+    absent: list[str]
+    winsor_hits: dict[str, int]
 
 
-def impute_missing() -> None:
-    """Planned: imputation of missing exposures by regression on size and industry (M4)."""
-    planned(
-        "M4",
-        "Imputation of missing exposures by regression on size and industry",
+def exposures_on(
+    raw: dict[str, np.ndarray],
+    cap: np.ndarray,
+    estu: np.ndarray,
+    coverage: np.ndarray,
+    industry: np.ndarray,
+    config: ModelConfig,
+) -> CrossSection:
+    """Every style's exposures on one date, through steps 1 to 7."""
+    if config.styles[0].code != "size":
+        raise InputError("the model's first style must be size: the others are imputed on it")
+    estu = estu & coverage
+    out = CrossSection({}, {}, {}, [], {})
+    for style in config.styles:
+        parts = []
+        for code, weight in style.descriptors:
+            if code in desc.DERIVED:
+                base = out.final[desc.DERIVED[code]]
+                values = base**3
+            else:
+                values = raw[code]
+            values = np.where(coverage, values, np.nan)
+            clipped, hits = winsorize(values, estu, config.winsor_mads)
+            out.winsor_hits[code] = hits
+            parts.append((standardize(clipped, cap, estu), weight))
+        transformed = standardize(combine(parts), cap, estu)
+        observed = int(np.sum(estu & np.isfinite(transformed)))
+        if observed < config.min_style_observations:
+            nan = np.full(len(cap), np.nan)
+            out.transformed[style.code] = nan
+            out.final[style.code] = nan
+            out.imputed[style.code] = np.zeros(len(cap), bool)
+            out.absent.append(style.code)
+            continue
+        final = transformed
+        if style.orthogonalize_against:
+            on = [out.final[s] for s in style.orthogonalize_against]
+            final = standardize(orthogonalize(final, on, cap, estu), cap, estu)
+        imputed = np.zeros(len(cap), bool)
+        if style.code != "size":
+            final, imputed = impute(final, out.final["size"], industry, cap, estu, coverage)
+            final = standardize(final, cap, estu)
+        out.transformed[style.code] = np.where(coverage, transformed, np.nan)
+        out.final[style.code] = np.where(coverage, final, np.nan)
+        out.imputed[style.code] = imputed & coverage
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The chunked engine
+# ---------------------------------------------------------------------------
+#: Calendar days read before a chunk: covers the longest descriptor window (252
+#: sessions), the one before it (the market return's previous cap) and a margin.
+LOOKBACK_DAYS = 460
+
+
+@dataclass
+class ExposureChunk:
+    """One chunk's output: a row per coverage security and session."""
+
+    rows: pd.DataFrame
+    lineage: list[dict[str, Any]]
+    state: EstuState
+    absent: dict[str, list[str]] = field(default_factory=dict)  # date -> styles absent
+    winsor_hits: dict[str, dict[str, int]] = field(default_factory=dict)
+
+
+def _months(start: date, end: date) -> Iterator[tuple[date, date]]:
+    cur = date(start.year, start.month, 1)
+    while cur <= end:
+        nxt = date(cur.year + (cur.month == 12), cur.month % 12 + 1, 1)
+        yield max(cur, start), min(nxt - timedelta(days=1), end)
+        cur = nxt
+
+
+def build_exposures(
+    source: Source,
+    config: ModelConfig,
+    sic_map: SicMap,
+    industry_map: IndustryMap,
+    start: date,
+    end: date,
+    state: EstuState | None = None,
+) -> Iterator[ExposureChunk]:
+    """Exposures for every session in [start, end], one calendar month per chunk."""
+    state = state or EstuState()
+    codes = config.descriptor_codes
+    for chunk_start, chunk_end in _months(start, end):
+        chunk = _build_chunk(
+            source, config, sic_map, industry_map, chunk_start, chunk_end, state, codes
+        )
+        state = chunk.state
+        yield chunk
+
+
+def _build_chunk(
+    source: Source,
+    config: ModelConfig,
+    sic_map: SicMap,
+    industry_map: IndustryMap,
+    chunk_start: date,
+    chunk_end: date,
+    state: EstuState,
+    codes: tuple[str, ...],
+) -> ExposureChunk:
+    read_from = chunk_start - timedelta(days=LOOKBACK_DAYS)
+    rates = source.rates(read_from, chunk_end)
+    prices = source.prices(read_from, chunk_end)
+    frame = build_price_frame(prices.table, rates.table)
+    universe_read = source.universe(read_from, chunk_end)
+    universe = align_universe(universe_read.table, frame.ids)
+    statements = source.statements(V1_ITEMS, read_from, chunk_end)
+    classification = source.classification()
+    lineage = [r.lineage for r in (rates, prices, universe_read, statements, classification)]
+
+    impute_delisting_returns(frame, universe, config.delisting)
+    complete = np.datetime64(chunk_end, "D")
+    lo = int(np.searchsorted(frame.sessions, np.datetime64(chunk_start, "D")))
+    # Fundamentals are derived only where something reads them: the output rows and the
+    # ESTU reviews still to be made. Earlier rows need only whether a statement is known.
+    needed_from = min(lo, first_review_row(frame, state, config.estu, complete))
+    fundamentals = fundamental_panel(
+        statements.table, statements.extras["splits"], frame.sessions, frame.ids, needed_from
     )
+    industries = industry_panel(
+        classification.table, sic_map, industry_map, frame.sessions, frame.ids
+    )
+    cap = carried_cap(frame, config.max_stale_sessions)
+    coverage = coverage_mask(frame, universe, fundamentals, cap)
+    first_valid = estu_valid_from(frame, state, config.estu, complete)
+    estu, new_state = estimation_universe(
+        frame, universe, fundamentals, industries, coverage, cap, config.estu, state, complete
+    )
+    if first_valid > lo:
+        raise InputError(
+            f"no ESTU review covers {chunk_start}: the frame holds no full trading window "
+            "before it and no ESTU state was given"
+        )
+    out_rows = np.arange(lo, len(frame.sessions))
+    ctx = desc.Context(
+        frame=frame,
+        fundamentals=fundamentals,
+        coverage=coverage,
+        cap=cap,
+        out_rows=out_rows,
+        max_statement_age_days=config.max_statement_age_days,
+        max_annual_age_days=config.max_annual_age_days,
+    )
+    raw = desc.compute(codes, ctx)
+    records: list[pd.DataFrame] = []
+    absent: dict[str, list[str]] = {}
+    hits: dict[str, dict[str, int]] = {}
+    style_codes = [s.code for s in config.styles]
+    for k, row in enumerate(out_rows):
+        cov = coverage[row]
+        if not cov.any():
+            continue
+        cs = exposures_on(
+            {c: v[k] for c, v in raw.items()},
+            cap[row],
+            estu[row],
+            cov,
+            industries.code[row],
+            config,
+        )
+        day = str(frame.sessions[row])
+        if cs.absent:
+            absent[day] = cs.absent
+        hits[day] = cs.winsor_hits
+        keep = np.flatnonzero(cov)
+        mask = np.zeros(len(keep), np.int32)
+        for bit, s in enumerate(style_codes):
+            mask |= cs.imputed[s][keep].astype(np.int32) << bit
+        data: dict[str, Any] = {
+            "security_id": frame.ids[keep],
+            "date": np.full(len(keep), frame.sessions[row]),
+            "industry": [
+                industries.industries[c] if c >= 0 else None for c in industries.code[row][keep]
+            ],
+            "industry_carried_back": industries.carried_back[row][keep],
+            "in_estu": estu[row][keep],
+            "cap": cap[row][keep],
+            "imputed_mask": mask,
+            "estimated_fundamentals": fundamentals.estimated[row][keep],
+            "knowledge_date": fundamentals.knowledge_date[row][keep],
+        }
+        for c, v in raw.items():
+            data[f"d_{c}"] = v[k][keep]
+        for s in style_codes:
+            data[f"t_{s}"] = cs.transformed[s][keep]
+            data[f"x_{s}"] = cs.final[s][keep]
+        records.append(pd.DataFrame(data))
+    rows = pd.concat(records, ignore_index=True) if records else pd.DataFrame()
+    return ExposureChunk(rows, lineage, new_state, absent, hits)
 
 
-def build_exposures(as_of: str) -> None:
-    """Planned: the exposure pipeline (M4)."""
-    planned("M4", "The exposure pipeline")
+def first_fully_observed(
+    rows: pd.DataFrame, styles: tuple[str, ...], share: float = 0.9
+) -> dict[str, str | None]:
+    """Per style, the first date on which ``share`` of ESTU cap is observed, not imputed.
+
+    ADR 0005's definition. ``rows`` is the engine's output over the history measured;
+    a style never reaching the share maps to None.
+    """
+    out: dict[str, str | None] = {}
+    estu = rows[rows["in_estu"]]
+    for bit, style in enumerate(styles):
+        bits = np.right_shift(estu["imputed_mask"].to_numpy(), bit) & 1
+        observed = estu[f"x_{style}"].notna() & (bits == 0)
+        cap_obs = (estu["cap"] * observed).groupby(estu["date"]).sum()
+        cap_all = estu["cap"].groupby(estu["date"]).sum()
+        ok = (cap_obs / cap_all) >= share
+        hit = ok[ok]
+        out[style] = str(pd.Timestamp(hit.index[0]).date()) if len(hit) else None
+    return out
