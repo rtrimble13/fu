@@ -28,6 +28,7 @@ import pyarrow.parquet as pq
 
 from fu.artifacts import load_manifest
 from fu.data import Source
+from fu.diagnostics.factor import DEFAULT_DIAGNOSTICS, DiagnosticsConfig
 from fu.errors import InputError, ReproductionMismatch
 from fu.industries import IndustryMap, SicMap
 from fu.model import ModelConfig
@@ -100,6 +101,13 @@ def reproduce(
     model = original["model"]
     config = replace(config, name=model["name"], version=model["version"])
     original_state = next((b for b in original["inputs"] if b["read"] == "fu_state"), None)
+    # The thresholds the original was judged by are part of its identity: re-use them.
+    recorded = next((b for b in original["inputs"] if b["read"] == "fu_diagnostics"), None)
+    diagnostics = (
+        DiagnosticsConfig.from_dict(recorded["sources"][0]["configuration"])
+        if recorded is not None
+        else DEFAULT_DIAGNOSTICS
+    )
     with tempfile.TemporaryDirectory(prefix="fu-reproduce-") as scratch:
         result = compute_run(
             source,
@@ -113,6 +121,7 @@ def reproduce(
             state_dir,
             allow_dirty=allow_dirty,
             write_state=False,
+            diagnostics=diagnostics,
         )
         again = result.manifest
         problems: list[str] = []

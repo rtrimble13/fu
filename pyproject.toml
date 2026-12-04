@@ -59,7 +59,9 @@ testpaths = ["tests"]
 addopts = "-q"
 
 [[tool.mypy.overrides]]
-# pyarrow and pandas ship no type information; duk and fafnir are installed beside fu
-# on the host only (ADR 0006, amendment 2026-12-03).
-module = ["pyarrow", "pyarrow.*", "pandas", "pandas.*", "duk", "duk.*", "fafnir"]
+# pyarrow, pandas and scipy ship no type information; duk and fafnir are installed
+# beside fu on the host only (ADR 0006, amendment 2026-12-03).
+module = [
+    "pyarrow", "pyarrow.*", "pandas", "pandas.*", "scipy", "scipy.*", "duk", "duk.*", "fafnir",
+]
 ignore_missing_imports = true

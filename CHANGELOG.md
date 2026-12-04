@@ -7,6 +7,31 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
+Diagnostics and the analysis library (roadmap milestone M8).
+
+- `fu.diagnostics.regression`, the generic layer (nothing imported from fu): variance
+  inflation, the condition number, Koenker's Breusch-Pagan, Ljung-Box, autocorrelation,
+  leverage and Cook's distance, weighted or not.
+- `fu.diagnostics.factor`: ADR 0008's catalogue, computed in every run and written to
+  `diagnostic.parquet` as summaries per date and per run (exposures, the regression,
+  factor returns, index consistency, and ADR 0007's bias statistics for the factors and
+  two test portfolios). Thresholds are a versioned diagnostics configuration: outside
+  the model's hash, recorded in the manifest as a `fu_diagnostics` input and part of the
+  run id. Every diagnostic row now has a `breached` value (rows written before had none).
+- `fu diagnose <artifact> [--report PATH] [--diagnostics FILE]`: breaches as JSON, a
+  Markdown report, exit 5 on a breach. `fu compute`, `fu backfill` take `--diagnostics`;
+  `fu run reproduce` re-uses the configuration the original recorded.
+- `fu.analysis`: performance attribution (factor, specific and unattributed parts,
+  linked by Carino's method, exact), risk decomposition (by factor and by security,
+  adding to the total variance) and candidate-factor evaluation (residualized against
+  the model; IC and rank IC by horizon, quantile spread, return net of the model,
+  incremental R-squared, VIF, turnover). `fu factor evaluate` runs the last against an
+  artifact. `fu.artifacts.reader` reads an artifact back for them.
+- The run's computed values are unchanged; its diagnostic rows and run ids are new, so
+  this is a minor release.
+
 ## [0.4.0] - 2026-12-03
 
 The ESTU's domestic test is point in time (roadmap milestone M4b; the owner's option 2

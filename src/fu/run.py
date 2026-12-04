@@ -52,6 +52,8 @@ from fu.artifacts.manifest import model_path_token
 from fu.artifacts.registry import canonical_json, config_hash, registry_schema
 from fu.artifacts.writer import ArtifactWriter
 from fu.data import Source
+from fu.diagnostics.factor import DEFAULT_DIAGNOSTICS, DiagnosticsConfig, RunDiagnostics
+from fu.diagnostics.factor import lineage_block as diagnostics_lineage
 from fu.errors import FuError, InputError
 from fu.estimation import CrossSection, FactorSpec, estimate_day, model_factors
 from fu.exposures import build_exposures
@@ -412,8 +414,14 @@ def compute_run(
     *,
     allow_dirty: bool = False,
     write_state: bool = True,
+    diagnostics: DiagnosticsConfig = DEFAULT_DIAGNOSTICS,
 ) -> RunResult:
-    """Compute ``[date_from, date_to]`` for one model version and publish the artifact."""
+    """Compute ``[date_from, date_to]`` for one model version and publish the artifact.
+
+    ``diagnostics`` sets the thresholds the run's diagnostic rows are judged by
+    (:mod:`fu.diagnostics.factor`); it is recorded in the manifest and is part of the
+    run's identity, not the model's.
+    """
     if run_type not in ("daily", "backfill", "research"):
         raise InputError(f"run type {run_type!r}: expected daily, backfill or research")
     started = datetime.now(UTC)
@@ -483,6 +491,28 @@ def compute_run(
             "args": {"as_of": prev_day.isoformat()},
         }
 
+    diag = RunDiagnostics(
+        diagnostics,
+        codes,
+        style_codes,
+        tuple(industry_codes),
+        {s.code: tuple(c for c, _ in s.descriptors) for s in config.styles},
+    )
+    # The forecasts at the previous close, which today's returns are judged against.
+    prev_cov = None
+    prev_vol = np.zeros(0)
+    if prev is not None:
+        diag.seed(prev.ids, prev.exposures, prev.in_estu, prev.cap)
+        prev_cov = factor_risk.covariance(config.factor_cov_min_sessions)
+        prev_vol, _ = specific_risk(
+            specific,
+            prev.ids,
+            prev.exposures,
+            prev.industry,
+            prev.in_estu,
+            prev.cap,
+            config.specific_min_obs,
+        )
     small = _Small()
     writer = ArtifactWriter(out_dir, f"run-{uuid.uuid4()}", model_key)
     per_day_rows: list[int] = []
@@ -559,9 +589,22 @@ def compute_run(
                         one[ok] = (span == 1) | imp
                         imputed_prev[ok] = imp
 
-                    res = estimate_day(prev, r, one, factors, config)
+                    res = estimate_day(prev, r, one, factors, config, keep_design=True)
                     first_return_seen = True
+                    plausible = (r > -1.0) & (r <= config.return_screen_max)
+                    diag.factor_bias(res.factor_return, prev_cov)
+                    diag.portfolio_bias(
+                        prev.exposures,
+                        prev.industry,
+                        prev.in_estu,
+                        prev.cap,
+                        prev_vol,
+                        r,
+                        one & ~imputed_prev & plausible,
+                        prev_cov,
+                    )
                     if res.estimated:
+                        diag.regression(day, res.t_stat, res.design)
                         small.add(
                             "regression_stat",
                             date=day,
@@ -630,6 +673,7 @@ def compute_run(
                         )
                         _diag(small, day, "return", "exit_rows", float(gone.sum()))
 
+                cov = None
                 if first_return_seen and prev is not None:
                     cov = factor_risk.covariance(config.factor_cov_min_sessions)
                     if cov is None:
@@ -685,6 +729,18 @@ def compute_run(
                         )
                     per_day_rows.append(hi - lo)
                     per_day_estu.append(int(cur.in_estu.sum()))
+                    diag.cross_section(
+                        day,
+                        cur.ids,
+                        cur.exposures,
+                        cur.industry,
+                        cur.in_estu,
+                        cur.cap,
+                        block["imputed_mask"].to_numpy(),
+                        block["industry_carried_back"].to_numpy(dtype=bool),
+                        block["estimated_fundamentals"].to_numpy(dtype=bool),
+                        chunk.winsor_hits.get(str(session), {}),
+                    )
                 else:
                     cur = CrossSection(
                         np.zeros(0, np.int64),
@@ -703,6 +759,8 @@ def compute_run(
                         _diag(small, day, "exposure", "restandardize_shift", shift, style)
                         _diag(small, day, "exposure", "restandardize_scale", scale, style)
                 prev, prev_day = cur, day
+                prev_cov = cov
+                prev_vol = spec_risk[lo:hi].copy() if hi > lo else np.zeros(0)
 
             if n:
                 imputed_values += _popcount(rows["imputed_mask"].to_numpy())
@@ -739,9 +797,17 @@ def compute_run(
             "fu_git_sha": git_sha,
             "inputs": [_fingerprint(b) for b in lineage],
             "state": None if state_input is None else state_input["sources"][0]["sha256"],
+            "diagnostics": diagnostics.sha256(),
         }
         run_id = _derive_run_id(fingerprint)
-        inputs = ([state_input] if state_input else []) + lineage
+        diag_input = diagnostics_lineage(
+            diagnostics, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        inputs = ([state_input] if state_input else []) + [diag_input] + lineage
+        for row in diag.rows(
+            small.data["factor_return"], small.data["regression_stat"], small.data["index_level"]
+        ):
+            small.add("diagnostic", **row)
         manifest = {
             "run_id": run_id,
             "run_type": run_type,
@@ -963,6 +1029,7 @@ def backfill(
     *,
     chunk: str = "year",
     allow_dirty: bool = False,
+    diagnostics: DiagnosticsConfig = DEFAULT_DIAGNOSTICS,
 ) -> list[dict[str, Any]]:
     """Compute a long range as one ``backfill`` run per chunk, resumably.
 
@@ -1004,6 +1071,7 @@ def backfill(
             out_dir,
             state_dir,
             allow_dirty=allow_dirty,
+            diagnostics=diagnostics,
         )
         report.append(
             {

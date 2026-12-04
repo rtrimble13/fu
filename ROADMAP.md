@@ -5,9 +5,9 @@ fafnir market-data warehouse. The project's milestones are numbered once, in the
 roadmap, and this file uses those numbers:
 [`doc/plans/operation-fafnir-master-roadmap.md` in rtrimble13/fafnir](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-master-roadmap.md).
 
-Status on 2026-12-03: **M1 built and released (0.1.0); M4 built and released (0.2.0)
-and M5 (0.3.0), with exit checks waiting for the warehouse; M4b built (0.4.0), waiting
-for fafnir's `panel_filings`.** The decisions are in
+Status on 2026-12-04: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
+and released, with exit checks waiting for the warehouse; M4b built and released (0.4.0),
+waiting for fafnir's `panel_filings` (3.20.0); M8 built (0.5.0).** The decisions are in
 [`docs/adr/`](docs/adr/README.md).
 
 Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
@@ -22,9 +22,9 @@ scaffolding; R15 skills.
 |---|---|---|---|
 | M1 | Scaffold | — | built, released 0.1.0 |
 | M4 | Exposure engine | M1; fafnir M3 | built, released 0.2.0; host checks open |
-| M4b | Point-in-time domestic test in the ESTU | M4; fafnir `panel_filings` | built (0.4.0); fafnir read pending |
+| M4b | Point-in-time domestic test in the ESTU | M4; fafnir `panel_filings` | built, released 0.4.0; fafnir read pending (3.20.0) |
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
-| M8 | Diagnostics and analysis library | M5; fafnir M6 | not started |
+| M8 | Diagnostics and analysis library | M5; fafnir M6 | built (0.5.0) |
 | M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | not started |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | not started |
 | M12 | Documentation and handover (fu's part) | all | not started |
@@ -219,6 +219,22 @@ evaluation) and `fu factor evaluate`.
 Exit criteria: the generic layer imports nothing from fu (tested); attribution and risk
 decomposition reconcile to totals within tolerance on the fixture; a threshold breach
 produces exit code 5 and a JSON list of breaches.
+
+**Status (2026-12-04): built, fu 0.5.0.** All three exit criteria are met by tests:
+import isolation (`tests/test_stubs.py`); attribution reconciles daily within 1e-8 (the
+float32 exposures) with exact linking (below 1e-14), and risk decomposition by factor
+and by security to the total variance within 1e-15 (`tests/test_analysis.py`); a
+planted breach exits 5 with its JSON list (`tests/test_diagnostics_factor.py`).
+Decisions are in ADR 0008's amendment (diagnostics configuration outside the model
+hash, inside the run id; Koenker Breusch-Pagan; Ljung-Box; Carino linking) and ADR
+0007's (bias statistics over the run, judged from 60 observations). Cost: one
+synthetic year of 5,300 securities takes 88 to 89 s at 1.51 to 1.53 GB with the
+diagnostics, against M5's 82 to 88 s and 1.43 GB.
+
+Open, for M9 and M11: the default thresholds are first settings, to be reviewed on the
+pilot's full-universe year; a rolling bias window over stored history belongs to the
+model-health review (M11); first fully observed dates are an input to attribution's
+limitations that fafnir's registry will supply.
 
 ### M9 — Backfill (fu's part)
 

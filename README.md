@@ -66,23 +66,48 @@ fu --version
 Check a run manifest against the artifact contract that fafnir's loader reads:
 
 ```bash
-fu manifest validate tests/fixtures/manifest_valid.json
+fu manifest validate tests/fixtures/factor-manifest.example.json
 ```
 
 Every command takes `--format json` before the command name and then prints one JSON
 object:
 
 ```bash
-fu --format json manifest validate tests/fixtures/manifest_valid.json
+fu --format json manifest validate tests/fixtures/factor-manifest.example.json
+```
+
+Compute a run (here from the golden fixture; on the host, `--dsn` reads the warehouse
+through duk), then report its diagnostics:
+
+```bash
+fu --format json compute --fixture tests/fixtures/golden \
+    --sic-map tests/fixtures/golden/siccodes_synthetic.txt \
+    --industry-map tests/fixtures/golden/industry_map_synthetic.csv \
+    --config my-model.json --from 2020-03-25 --to 2020-06-16 --run-type research \
+    --out /tmp/fu-out --state-dir /tmp/fu-state --allow-dirty
+fu --format json diagnose /tmp/fu-out/<run_id> --report diagnostics.md
+```
+
+`my-model.json` sets the model's start to the fixture's first date
+(`{"start_date": "2020-03-25"}`) so the run needs no stored state. `fu diagnose` exits 5
+when a threshold is breached; on the 50-name fixture some are, as they should be.
+
+Evaluate a candidate factor (a Parquet or CSV file of `date`, `security_id`, `value`)
+against a run:
+
+```bash
+fu --format json factor evaluate --candidate candidate.csv --artifact /tmp/fu-out/<run_id>
 ```
 
 Exit status: `0` ok; `1` unexpected error, or a command that is not built yet; `2`
 usage; `3` input unavailable or invalid; `4` output invariant failed; `5` diagnostic
 threshold breached; `6` reproduction mismatch.
 
-The remaining commands (`fu compute`, `fu backfill`, `fu diagnose`, `fu factor ...`,
-`fu model new`, `fu index rebuild`, `fu run reproduce`) are defined by
-[ADR 0010](docs/adr/0010-agent-operability.md) and arrive with their milestones.
+Built: `fu compute`, `fu backfill`, `fu run reproduce`, `fu registry export`,
+`fu diagnose`, `fu factor evaluate`. Still to come, with their milestones
+([ADR 0010](docs/adr/0010-agent-operability.md)): `fu factor add|retire`,
+`fu model new`, `fu index rebuild`. The library functions the skills call are in
+`fu.analysis` (attribution, risk decomposition, candidate evaluation).
 
 ## Releases
 

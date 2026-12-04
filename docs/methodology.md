@@ -160,7 +160,39 @@ This is a deliberately simple model. It is fit for decomposing and comparing ris
 expected to understate the risk of optimized portfolios until the deferred adjustments
 are added.
 
-## 10. Versions and lineage
+## 10. Diagnostics and analysis
+
+Every run writes summary diagnostics, per date and per run, in fafnir's
+`factor.diagnostic` shape: exposure moments and coverage, imputation and winsorization
+rates, collinearity (variance inflation), persistence and turnover; residual
+heteroskedasticity (Koenker's Breusch-Pagan), influence (Cook's distance), the industry
+constraint and the pure-factor portfolios' exposures; each factor's t-statistics,
+volatility, autocorrelation and cumulative return; index consistency; and bias
+statistics for the factors and two test portfolios. Thresholds are a versioned
+diagnostics configuration, outside the model's hash and inside the run's identity;
+`fu diagnose` lists breaches and exits 5
+([ADR 0008, amendment](adr/0008-diagnostics-and-analysis-library.md#amendment-2026-12-03-what-building-the-diagnostics-and-the-analysis-library-fixed)).
+
+`fu.analysis` is the one implementation of:
+
+- **Performance attribution.** Weights at the close of `d` earn the returns over the
+  next session. Each day the held names are attributed (factor exposures times factor
+  returns, plus specific returns), unattributed (a return with no specific return) or
+  missing (no return); the parts add to the portfolio's return each day, within 1e-8
+  (the exposures are stored as float32). Days are linked by Carino's method:
+  `k_t = ln(1 + R_t) / R_t`, `K = ln(1 + R) / R`, contributions scaled by `k_t / K`;
+  for an active return, `(ln(1 + R_p) - ln(1 + R_b)) / (R_p - R_b)` in both places. The
+  linked parts add to the compounded (or active) return exactly. Carino re-weights days
+  by their return, slightly more for large-return days; it was chosen over Menchero for
+  its closed form and its independence of the order of days.
+- **Risk decomposition** at one close: factor variance `x' F x`, specific variance
+  `sum a_i^2 s_i^2`, contributions by factor (`x_k (F x)_k`) and by security
+  (`a_i (X F x)_i + a_i^2 s_i^2`), each summing to the total, annualized by 252.
+- **Candidate evaluation** (the research path): the candidate residualized against the
+  model's industries and styles, then IC and rank IC by horizon, quantile spread, its
+  return net of the model, incremental R-squared, variance inflation and turnover.
+
+## 11. Versions and lineage
 
 A model version is the hash of its full configuration and is never changed once
 published. Every stored value carries a run id; the run's manifest records the code
@@ -168,7 +200,7 @@ version, the configuration hash and what was read from the warehouse
 ([ADR 0006](adr/0006-data-through-duk-results-as-run-artifacts.md),
 [ADR 0009](adr/0009-model-versioning-factor-lifecycle-retention.md)).
 
-## 11. Known data limitations
+## 12. Known data limitations
 
 These come from the source data and are stated wherever results are reported.
 
