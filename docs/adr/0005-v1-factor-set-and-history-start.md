@@ -186,3 +186,41 @@ guide carries the same list. R-IDs: R1, R2, R9.
 
 All of these are in `fu.model.ModelConfig` or in a descriptor's definition, so changing
 one is a new model version (ADR 0009) or a new descriptor definition version.
+
+## Amendment 2026-12-04: the audit before the backfill
+
+From an independent audit of fu 0.5.0's estimation code before the backfill (ROADMAP, the M9 gate).
+
+1. **Every fundamental field is aged by its own value.** The rule above (flows and stocks
+   older than 450 days, annual values older than 550, are not used) was applied to one
+   age per kind, measured from the newest fiscal date of *any* item of that kind. A stale
+   item therefore passed whenever another was current: total debt last reported for
+   fiscal 2014 was used in June 2020 because total assets were current, and the same for
+   a flow that stopped being reported (dividends, gross profit, operating cash flow).
+   Each derived field now carries the fiscal date of the value it holds (its newest
+   constituent for a derived field), and a descriptor masks it by that age alone
+   (`FundamentalPanel.ages`). Leverage, dividend yield and profitability are the
+   descriptors affected.
+2. **A style whose imputation cannot be fitted is absent that date.** Step 6 imputes on
+   size and industry within the ESTU; when values were missing and too few rows could fit
+   that regression, it returned the style unchanged, leaving holes the regression then
+   skipped without the style being marked absent. It is now marked absent for the date,
+   like a style below the observation floor.
+3. **Imputation needs ten observations per parameter (decided by the owner,
+   2026-12-04).** The audit's minor finding 1: the imputation regression was fitted
+   from as few rows as it has parameters plus one, so a date with 30 observed values
+   over 25 industries was filled from an almost exact fit. Thin fits produce noisy fills
+   that are collinear with Size and industry, and since the filled values enter the
+   regression as exposures, their error leaks into the Size and industry factors'
+   returns. Now, on a date with values to impute, the style is imputed only when the
+   observed ESTU values fitting the regression number at least
+   `min_obs_per_imputation_parameter` (10, in the model configuration and so in the
+   model hash) times its parameters. The parameters are the Size slope plus one level
+   per industry **present among the fitted rows**; an industry with no observed value is
+   not a parameter, since its names take the cap-weighted average of the industry terms.
+   So 25 observed values over 3 industries (floor 40) leave the style absent, and 45
+   impute it. Below the floor the style is absent that date exactly as below
+   `min_style_observations` (30), which stays as the absolute floor: NaN everywhere,
+   listed in `absent`, a `style_absent` diagnostic, never flagged imputed. A date with
+   nothing to impute is not held to this floor. The golden fixture sits exactly at it
+   (30 to 34 observed values over 2 industries, floor 30), so its numbers are unchanged.

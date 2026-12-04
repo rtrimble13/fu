@@ -82,7 +82,9 @@ def test_impute_fills_only_missing_coverage_rows_and_flags_them(
     missing = np.zeros(len(cap), bool)
     missing[[5, 9, len(cap) - 1]] = True
     observed = np.where(missing, np.nan, y)
-    filled, flags = impute(observed, size, industry, cap, estu, coverage)
+    result = impute(observed, size, industry, cap, estu, coverage, 10)
+    assert result is not None  # well above ten observations per parameter
+    filled, flags = result
     assert flags.tolist() == (missing & coverage).tolist()
     assert np.isnan(filled[-1])  # not in coverage: never imputed
     np.testing.assert_allclose(filled[[5, 9]], y[[5, 9]], atol=0.05)

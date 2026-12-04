@@ -7,6 +7,51 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
+Fixes from the independent audit of the estimation code before the backfill (the M9
+gate), and three methodology decisions the owner made on it. Computed values change: the
+model hash changes (`DelistingRule.carry_sessions`,
+`min_obs_per_imputation_parameter`), the diagnostics configuration's
+hash changes (`bias_max_missing_weight`), and the run state's version is 2, so a state
+directory written by 0.6.0 must be rebuilt.
+
+- Fix (C1): an imputed delisting return that lands after its security has left the
+  coverage universe now meets the security's last covered row, carried in the run
+  state for up to 252 sessions, and enters the regression, the specific returns and an
+  exit row. Before, it was dropped without trace: the golden fixture's merger return for
+  security 1007, and a -55% bankruptcy return whenever the terminal event was recorded
+  after the delisting date or the delisting was dated more than about 22 sessions after
+  the last trade. An unplaced return is now counted (`delisting_returns_unplaced`).
+- Fix (C2): each fundamental field is aged by its own fiscal date. A stale item (total
+  debt last reported in 2014, a dividend no longer paid) was used whenever another item
+  of its kind was current. Leverage, dividend yield and profitability are affected.
+- Fix (M1): the industry constraint eliminates the largest industry by cap share, not
+  the last present one, and the condition number reported is the unit-diagonal scaled
+  one. Relabelling industries no longer changes factor returns (1.8e-9 before) or the
+  condition number (2.4e9 against 9.3e4 before).
+- Fix: a style whose imputation cannot be fitted on a date is marked absent that date,
+  never left half-filled.
+- Decided by the owner (minor 1): imputation needs at least
+  `min_obs_per_imputation_parameter` (10) observed ESTU values per parameter, the Size
+  slope plus one level per industry present among them; below that the style is absent
+  that date. A new model parameter, so the model hash changes. The golden fixture sits
+  exactly at the floor and does not move.
+- Fix (minor 5): attribution's reconciliation is enforced. Each day is held to the
+  bound the float32 exposures' rounding implies and the linked total to 1e-8 beyond it;
+  a break raises `fu.analysis.ReconciliationError`. The reconciliation block reports
+  `daily_rounding_bound`.
+- `constraint_residual` derives the industries' shares from the regression weights; an
+  independent KKT solve now tests the estimator (minor 4). ADR 0003's exit-day wording
+  matches the code (minor 6).
+- Decided by the owner (minor 3): own-history specific risk requires the decayed weight
+  of 63 recent sessions, not 63 returns at any age.
+- Decided by the owner (minor 2): the bias test portfolios are the previous close's ESTU
+  with the previous close's weights, imputed delisting returns included; a member with
+  no usable return adds nothing, and a session where such weight exceeds 5% is skipped
+  and counted. New diagnostics: `bias_z_<portfolio>` per session,
+  `bias_missing_weight_max_<portfolio>` and `bias_sessions_skipped_<portfolio>`.
+
 ## [0.6.0] - 2026-12-04
 
 fafnir's manifest contract version 2, and portfolio exposures in the analysis library.

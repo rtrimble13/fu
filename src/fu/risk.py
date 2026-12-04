@@ -152,6 +152,27 @@ class SpecificRiskState:
         count[hit] = self.counts[p]
         return var, count
 
+    def weight(self, ids: np.ndarray) -> FloatArray:
+        """The decayed weight of each of ``ids``' observations (0 where unseen)."""
+        out = np.zeros(len(ids))
+        if self.ids.size == 0:
+            return out
+        pos = np.searchsorted(self.ids, ids)
+        hit = (pos < len(self.ids)) & (self.ids[np.minimum(pos, len(self.ids) - 1)] == ids)
+        out[hit] = self.weights[pos[hit]]
+        return out
+
+
+def recent_weight(min_obs: int, lam: float) -> float:
+    """The decayed weight of ``min_obs`` consecutive observations ending today.
+
+    ``(1 - lam**min_obs) / (1 - lam)``: a security has its own history when its
+    observations' decayed weight reaches this, so returns long ago do not count as a
+    recent history (ADR 0007, amendment 2026-12-04, the owner's decision on the audit's
+    minor finding 3).
+    """
+    return float((1.0 - lam**min_obs) / (1.0 - lam))
+
 
 def specific_risk(
     state: SpecificRiskState,
@@ -161,10 +182,17 @@ def specific_risk(
     in_estu: np.ndarray,
     cap: FloatArray,
     min_obs: int,
+    lam: float,
 ) -> tuple[FloatArray, np.ndarray]:
-    """Daily specific volatility for ``ids`` and whether it is the structural fallback."""
-    var, count = state.lookup(ids)
-    own = (count >= min_obs) & np.isfinite(var) & (var > 0)
+    """Daily specific volatility for ``ids`` and whether it is the structural fallback.
+
+    A security's own EWMA is used when the decayed weight of its specific returns
+    reaches that of ``min_obs`` consecutive sessions ending today
+    (:func:`recent_weight`); otherwise the structural fallback scores it, flagged.
+    """
+    var, _ = state.lookup(ids)
+    enough = state.weight(ids) >= recent_weight(min_obs, lam) * (1.0 - 1e-12)
+    own = enough & np.isfinite(var) & (var > 0)
     vol = np.where(own, np.sqrt(np.where(own, var, 0.0)), np.nan)
     structural = np.zeros(len(ids), bool)
     need = ~own

@@ -36,10 +36,12 @@ change of a name's exposure from the previous session), ``vif_mean``,
 Return, per date, model-wide: ``share_abs_t_gt_2``, ``bp_p_value`` (Koenker's
 Breusch-Pagan on the regression's residuals), ``max_cooks_distance``,
 ``share_high_cooks`` (Cook's distance above ``4 / n``), ``constraint_residual`` (the
-cap-share-weighted sum of the industry returns, which the constraint makes 0) and
+cap-share-weighted sum of the industry returns, which the constraint makes 0, with the
+shares derived from the regression weights rather than taken from the estimator) and
 ``pure_factor_max_error`` (the largest entry of ``Omega X R - R``: each pure-factor
 portfolio's exposure to the constrained factors, against 1 to its own and 0 to the
-others). Return, per run, per factor: ``t_abs_gt_2_share``, ``volatility_annualized``,
+others; a consistency check of the estimator's algebra, which an independent solve in
+the tests guards). Return, per run, per factor: ``t_abs_gt_2_share``, ``volatility_annualized``,
 ``return_autocorrelation``, ``ljung_box_p_value``, ``cumulative_return``; and per
 factor and calendar year, ``cumulative_return_year`` dated the year's last session in
 the run. Return, per run, model-wide: ``sessions_estimated``, ``r2_mean``,
@@ -52,9 +54,14 @@ deviation of ``f_k(t) / sigma_k(t-1)`` over the run, ``sigma_k`` the covariance
 forecast's volatility at the previous close. Risk, per run, model-wide: the same for
 two test portfolios held at the previous close, ``bias_statistic_cap_weighted_estu`` and
 ``bias_statistic_equal_weighted_estu`` (and ``..._observations``), each forecast with
-the factor covariance and the specific risk. A correctly specified forecast gives a
-statistic near 1; the threshold is ``bias_z * sqrt(2 / T)`` around 1, applied once
-``T >= bias_min_observations``.
+the factor covariance and the specific risk; per date, each portfolio's standardized
+return ``bias_z_<portfolio>``; per run, ``bias_missing_weight_max_<portfolio>`` and
+``bias_sessions_skipped_<portfolio>``. The portfolios' members are chosen at the
+previous close (ESTU names with a cap, industry, exposures and specific risk), never by
+whether they have a return at ``t``; an imputed delisting return counts, and a member
+with no usable return keeps its weight and adds nothing (ADR 0007, amendment). A
+correctly specified forecast gives a statistic near 1; the threshold is
+``bias_z * sqrt(2 / T)`` around 1, applied once ``T >= bias_min_observations``.
 """
 
 from __future__ import annotations
@@ -140,6 +147,9 @@ class DiagnosticsConfig:
     thin_industry_members: int = 20
     #: Sessions in a year, for annualized volatility.
     annualization: int = 252
+    #: A test-portfolio session whose members without a usable return weigh more than
+    #: this is left out of the portfolio bias statistic (and counted).
+    bias_max_missing_weight: float = 0.05
 
     def rule(self, scope: str, name: str) -> Rule | None:
         for r in self.rules:
@@ -313,6 +323,8 @@ class _Mean:
 @dataclass
 class _Bias:
     zs: list[float] = field(default_factory=list)
+    missing_weight_max: float = 0.0  # the largest member weight with no usable return
+    sessions_skipped: int = 0  # sessions left out: too much weight with no return
 
     def add(self, z: float) -> None:
         if math.isfinite(z):
@@ -508,7 +520,15 @@ class RunDiagnostics:
             self._add(day, "return", "share_high_cooks", float(np.mean(cooks > 4.0 / n)))
         m = design.n_industries
         industry_f = design.factor_return[1 : 1 + m]
-        self._add(day, "return", "constraint_residual", float(np.dot(design.shares, industry_f)))
+        # The constraint checked with shares derived here, not the estimator's: the
+        # regression weight is the square root of cap, so the industries' cap shares are
+        # their dummies' weighted sums of the squared weights. A weight that is not the
+        # square root of cap, or shares from other rows, shows as a residual.
+        w2 = np.asarray(design.weight, float) ** 2
+        shares = design.x[:, 1 : 1 + m].T @ w2 / w2.sum()
+        self._add(day, "return", "constraint_residual", float(np.dot(shares, industry_f)))
+        # A consistency check of the estimator's own algebra (it holds for any weights);
+        # the independent guard is the KKT test in tests/test_audit_fixes.py.
         error = design.omega @ a - design.restrict
         self._add(day, "return", "pure_factor_max_error", float(np.max(np.abs(error))))
 
@@ -523,6 +543,7 @@ class RunDiagnostics:
 
     def portfolio_bias(
         self,
+        day: date,
         exposures: FloatArray,
         industry: np.ndarray,
         in_estu: np.ndarray,
@@ -532,7 +553,16 @@ class RunDiagnostics:
         usable_return: np.ndarray,
         covariance: FloatArray | None,
     ) -> None:
-        """The two test portfolios, held at the previous close (module docstring)."""
+        """The two test portfolios, held at the previous close (module docstring).
+
+        Members are chosen from what was known at the previous close only: the ESTU
+        names with a cap, an industry, exposures and a specific risk forecast; never by
+        whether they had a return at ``t`` (ADR 0007, amendment 2026-12-04, the owner's
+        decision on the audit's minor finding 2). An imputed delisting return counts. A
+        member with no usable return keeps its weight and adds nothing to the realized
+        return; that weight is recorded, and a session where it exceeds
+        ``bias_max_missing_weight`` is left out of the statistic and counted.
+        """
         if covariance is None:
             return
         names = (
@@ -542,8 +572,6 @@ class RunDiagnostics:
             & (industry >= 0)
             & np.all(np.isfinite(exposures), axis=1)
             & np.isfinite(specific_vol)
-            & np.isfinite(returns)
-            & usable_return
         )
         if names.sum() < 2:
             return
@@ -561,8 +589,18 @@ class RunDiagnostics:
             h = raw / raw.sum()
             xp = x.T @ h
             var = float(xp @ covariance @ xp + np.sum(h**2 * specific_vol[names] ** 2))
+            have = usable_return[names] & np.isfinite(returns[names])
+            missing = float(h[~have].sum())
+            bias = self._portfolio_bias[label]
+            bias.missing_weight_max = max(bias.missing_weight_max, missing)
+            if missing > self.config.bias_max_missing_weight:
+                bias.sessions_skipped += 1
+                continue
+            realized = float(np.dot(h[have], returns[names][have]))
             if var > 0:
-                self._portfolio_bias[label].add(float(np.dot(h, returns[names])) / math.sqrt(var))
+                z = realized / math.sqrt(var)
+                bias.add(z)
+                self._add(day, "risk", f"bias_z_{label}", z)
 
     # -- the end of the run ---------------------------------------------------------
     def rows(
@@ -596,6 +634,14 @@ class RunDiagnostics:
                 self._add(None, "risk", name, bias.statistic())
                 self._add(None, "risk", f"{name}_observations", float(n))
                 observations[(name, None)] = n
+            if n or bias.sessions_skipped:
+                self._add(None, "risk", f"bias_missing_weight_max_{label}", bias.missing_weight_max)
+                self._add(
+                    None,
+                    "risk",
+                    f"bias_sessions_skipped_{label}",
+                    float(bias.sessions_skipped),
+                )
 
         for row in self._rows:
             judge(row, self.config, observations.get((row.name, row.factor_code)))

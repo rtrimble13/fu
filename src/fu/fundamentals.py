@@ -13,6 +13,11 @@ From the values in force this module derives, per security and date:
   contiguous (each 60 to 120 days after the one before) and all present; otherwise the
   latest fiscal year, if its fiscal date is later. A missing quarter is never filled.
 - **Latest stocks**: the most recent balance-sheet value, quarter or year.
+
+Every field carries its own age: the days from the fiscal date of the value it holds
+(for a derived field, its newest constituent) to the session. A descriptor masks a field
+by that age alone, so a stale item is never passed as current because another item of
+its kind was reported recently.
 - **Year-ago stocks**: the value at the fiscal date 330 to 400 days before the latest,
   for growth in assets, average equity and share issuance.
 - **Growth**: the slope of the last five fiscal years (at least three, consecutive) of
@@ -73,9 +78,10 @@ class FundamentalPanel:
     """Fundamental fields as known on each session, aligned with a price frame."""
 
     fields: dict[str, np.ndarray]
-    flow_age: np.ndarray  # days from the flows' latest fiscal date to the session
-    stock_age: np.ndarray
-    annual_age: np.ndarray
+    #: Per field: days from the fiscal date of the value that field holds to the session
+    #: (float32, NaN where the field is missing). Each field is aged by its own value,
+    #: never by another item of its kind (the audit before M9, finding C2).
+    ages: dict[str, np.ndarray]
     knowledge_date: np.ndarray  # datetime64[D]: latest known_from used; NaT if nothing known
     has_statement: np.ndarray  # bool: some statement version is known by the session
     estimated: np.ndarray  # bool: some value used rests on an estimated knowledge date
@@ -217,7 +223,7 @@ def _derive(
 ) -> tuple[dict[str, float], dict[str, int], _Used]:
     used = _Used()
     vals: dict[str, float] = dict.fromkeys(FIELDS, float("nan"))
-    fiscal = {"flow": -(10**9), "stock": -(10**9), "annual": -(10**9)}
+    fiscal: dict[str, int] = {}  # per field: the fiscal date of the value it holds
 
     def force(item: str, period: str) -> dict[int, _Row]:
         return _in_force(items.get(item, {}).get(period, []), day)
@@ -235,7 +241,7 @@ def _derive(
             value, fd = got
             # dividends_paid is a cash outflow: negative when dividends were paid.
             vals[name] = -value if item == "dividends_paid" else value
-            fiscal["flow"] = max(fiscal["flow"], fd)
+            fiscal[name] = fd
     if np.isfinite(vals["ttm_dividends"]) and vals["ttm_dividends"] < 0:
         vals["ttm_dividends"] = float("nan")
 
@@ -251,18 +257,20 @@ def _derive(
         r = latest[item]
         if r is not None:
             vals[name] = r.value
-            fiscal["stock"] = max(fiscal["stock"], r.fiscal)
+            fiscal[name] = r.fiscal
 
     assets = latest["total_assets"]
     if assets is not None:
         prior = _year_ago(stock["total_assets"], assets, used)
         if prior is not None and prior.value > 0:
             vals["asset_growth"] = assets.value / prior.value - 1.0
+            fiscal["asset_growth"] = assets.fiscal
     equity = latest["total_equity_parent"]
     if equity is not None:
         prior = _year_ago(stock["total_equity_parent"], equity, used)
         if prior is not None:
             vals["equity_avg"] = 0.5 * (equity.value + prior.value)
+            fiscal["equity_avg"] = equity.fiscal
     shares = latest["shares_outstanding"]
     if shares is not None and shares.value > 0:
         prior = _year_ago(stock["shares_outstanding"], shares, used)
@@ -271,6 +279,7 @@ def _derive(
             now = shares.value * _split_product(splits, day) / _split_product(splits, shares.known)
             then = prior.value * _split_product(splits, day) / _split_product(splits, prior.known)
             vals["share_issuance"] = now / then - 1.0
+            fiscal["share_issuance"] = shares.fiscal
 
     annual = {i: force(i, "annual") for i in ANNUAL_ITEMS}
     years = sorted(
@@ -300,7 +309,7 @@ def _derive(
             eps.append(ni.value / restated)
         vals["sales_growth"] = _trend(sales)
         vals["earnings_growth"] = _trend(eps)
-        fiscal["annual"] = run[-1]
+        fiscal["sales_growth"] = fiscal["earnings_growth"] = run[-1]
     return vals, fiscal, used
 
 
@@ -319,15 +328,13 @@ def fundamental_panel(
     t, n = len(sessions), len(ids)
     day_of = sessions.astype("datetime64[D]").astype(np.int64)
     fields = {f: np.full((t, n), np.nan) for f in FIELDS}
-    ages = {k: np.full((t, n), np.nan) for k in ("flow", "stock", "annual")}
+    ages = {f: np.full((t, n), np.nan, dtype=np.float32) for f in FIELDS}
     known = np.full((t, n), np.datetime64("NaT", "D"), dtype="datetime64[D]")
     estimated = np.zeros((t, n), bool)
     usd = np.ones((t, n), bool)
     has = np.zeros((t, n), bool)
     if statements.num_rows == 0 or t == 0:
-        return FundamentalPanel(
-            fields, ages["flow"], ages["stock"], ages["annual"], known, has, estimated, usd
-        )
+        return FundamentalPanel(fields, ages, known, has, estimated, usd)
 
     # Columns as arrays, rows grouped by security; a security's rows become objects
     # only while it is being derived, so memory follows one security, not the read.
@@ -412,13 +419,11 @@ def fundamental_panel(
             rows = slice(lo, hi)
             for f in FIELDS:
                 fields[f][rows, j] = vals[f]
-            for kind in ("flow", "stock", "annual"):
-                if fiscal[kind] > -(10**9):
-                    ages[kind][rows, j] = day_of[rows] - fiscal[kind]
+            for f, fd in fiscal.items():
+                if np.isfinite(vals[f]):
+                    ages[f][rows, j] = day_of[rows] - fd
             if used.known > -(10**9):
                 known[rows, j] = np.datetime64(int(used.known), "D")
             estimated[rows, j] = used.estimated
             usd[rows, j] = used.usd
-    return FundamentalPanel(
-        fields, ages["flow"], ages["stock"], ages["annual"], known, has, estimated, usd
-    )
+    return FundamentalPanel(fields, ages, known, has, estimated, usd)
