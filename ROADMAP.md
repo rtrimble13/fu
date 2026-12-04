@@ -8,7 +8,8 @@ roadmap, and this file uses those numbers:
 Status on 2026-12-04: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
 and released, with exit checks waiting for the warehouse; M4b built and released (0.4.0);
 M8 built and released (0.5.0); manifest contract version 2 and portfolio exposures
-(0.6.0); the estimation audit's fixes (0.7.0).** The decisions are in
+(0.6.0); the estimation audit's fixes (0.7.0); M10's fu part, the factor lifecycle
+commands, skills and runbooks (0.8.0).** The decisions are in
 [`docs/adr/`](docs/adr/README.md).
 
 Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
@@ -28,7 +29,7 @@ scaffolding; R15 skills.
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
 | Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | all findings closed in 0.7.0 |
 | M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | not started |
-| M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | not started |
+| M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | built, 0.8.0; the end-to-end run on a real factor is open |
 | M12 | Documentation and handover (fu's part) | all | not started |
 
 The fafnir milestones fu waits on: **M0a** Treasury rates, **M0b** point-in-time
@@ -75,7 +76,7 @@ As built:
   the version gate failing a shipped change without a bump.
 - **Not yet proven:** that merging publishes a release. The release workflow first runs
   on the merge of this milestone's pull request; check that `v0.1.0` appears.
-- Deferred: `docs/runbooks/` (M10) and the usage guides (M12), listed in
+- Deferred: `docs/runbooks/` (written in M10) and the usage guides (M12), listed in
   `docs/README.md`.
 
 ### M4 — Exposure engine
@@ -290,6 +291,34 @@ the systemd unit and the daily operations skill.
 Exit criteria: the daily run completes under the scheduler inside the time and memory
 budgets; an agent has run the add-factor and retire-factor skills end to end on at least
 one real factor.
+
+**Status (2026-12-04): fu's part built, fu 0.8.0.** Decisions are in the amendments to
+ADR 0009 (fafnir holds the states and fu writes the registry files that move them;
+model files; research descriptor modules; retiring out of production; the hard purge is
+fafnir's; `fu index rebuild` is a consistency check) and ADR 0010 (the commands as
+built, `fu model publish`, `--model-file`).
+
+- `fu factor add`: a research factor from library descriptors or a descriptor module
+  (inputs checked against `fu.data`'s reads, lookback against the engine's); its raw
+  descriptors and its exposure over a range; a factors-only registry file. Tested: the
+  export carries the factor at `research`, the production hash and every v1 style's
+  exposure are unchanged, the factor does not look ahead, one value worked by hand.
+- `fu model new` and `fu model publish`: a draft model file and its registry file from
+  a built-in version or a model file; tested: a new hash, the predecessor byte for byte
+  unchanged, a published version never edited, an edited file or other maps refused, a
+  version with research modules not publishable.
+- `fu factor retire`: tested to refuse a factor of the production model without a
+  replacement, to allow only `deprecated` with one, and never to purge.
+- `fu index rebuild`: reproduces every index level of the golden runs exactly and
+  finds a level moved by 1e-12.
+- The skills `.claude/skills/add-factor/` and `.claude/skills/retire-factor/`, with
+  references; runbooks in `docs/runbooks/`.
+
+Open, on the host: the daily unit under the scheduler is fafnir's (its M10 part); an
+agent running both skills end to end on a real factor needs the warehouse, fafnir's
+registry sync and loader, and the owner's decisions at each gate. Whether fafnir's
+loader accepts a draft version's descriptor file with a research descriptor column is
+checked on that first run.
 
 ### M12 — Documentation and handover (fu's part)
 

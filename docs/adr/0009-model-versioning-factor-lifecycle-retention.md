@@ -105,3 +105,68 @@ Three facts shape how that can work.
 - **Keep only the production version.** Smallest footprint, but every comparison with the
   previous version would need a re-run.
 - **Hard deletion on retirement.** Destroys lineage for values that reports may cite.
+
+## Amendment 2026-12-04: the lifecycle commands as built (M10)
+
+R-IDs: R9, R10, R11, R15.
+
+Building the commands settled what is fu's and what is fafnir's, and four questions the
+decision above left open.
+
+1. **fafnir holds the states; fu writes the files that move them.** A factor's state
+   is `factor.factor_def.status` in fafnir; a model's is `factor.model_def.status`.
+   fu's commands write registry files (`registry_version` 1, fafnir's schema, vendored)
+   that `fafnir factor registry sync` applies, run by the operator. A file that names
+   only factors (`fu factor add`, `fu factor retire`) changes no model version: fafnir
+   adds or updates the factors it names and leaves everything else. `draft` and
+   `published` are written by fu; `production` and `superseded` only by
+   `fafnir factor promote`.
+2. **A model version outside the code is a model file.** `fu model new --from
+   NAME@VERSION|FILE` writes a JSON file holding the full configuration, its status
+   (`draft`), its `config_hash`, the predecessor's name, version and hash, and the rows
+   and statuses of the factors it adds; and the registry file for it. Every computing
+   command takes `--model-file`; `--config` is refused beside it. The file is checked on
+   every use: a configuration that no longer hashes to the recorded value (an edit by
+   hand, other industry maps) is refused (decision 2). The predecessor is only read. A
+   version with the source's name and version, an output file holding a published
+   version, and a configuration identical to the source's are refused.
+   `fu model publish FILE --yes` marks a draft published, the owner's decision; the file
+   is never rewritten after.
+3. **A research factor is a descriptor module outside the package.** `fu factor add
+   --from-module` imports a Python file registering descriptors, checks every declared
+   input against what `fu.data` reads and the lookback against the engine's 252
+   sessions, and records the file's sha256 in the factor's definition. A model that
+   uses one lists `(file name, sha256)` in its configuration (`descriptor_modules`), so
+   in its hash; a changed module is refused before it runs. The list is left out of the
+   configuration when empty, so no existing model's hash changed. **A version that uses
+   a research module cannot be published**: a published version runs nightly from the
+   released fu, so the descriptor moves into `fu.descriptors`, in a release, first.
+   `fu factor add` computes the factor's raw descriptors and its exposure over a range
+   by appending it as a style to the base model; adding a style changes no other
+   style's exposure (each is standardized, imputed and orthogonalized on its own
+   definition), so the candidate is exactly what it would be in a new version, and a
+   test holds both that and the production hash. The first fully observed date it
+   measures over a range is reported, not recorded: the registry's is measured over the
+   full history (ADR 0005).
+4. **Retiring a factor of the production model** (decision 7's refusal, made precise):
+   `fu factor retire` refuses it unless a replacement version made from production
+   without it is given, and then only to `deprecated`; it is `retired` once the
+   replacement is production. Retirement stays soft.
+5. **The hard purge is fafnir's, not fu's** (replaces decision 7's command). fu never
+   writes to the warehouse (CLAUDE.md, invariant 3) and holds no stored values to
+   delete. fafnir keeps every factor's registry row; what can be removed is a model
+   version's security-level files, by `fafnir factor purge --model M --version V`, which
+   has a dry run, requires `--yes`, and is run by the operator once the owner has
+   confirmed the version is no longer retained (decision 10). `fu factor retire --purge` refuses (exit 2) and says so.
+6. **`fu index rebuild` is a consistency check, not a builder.** Index levels come only
+   from runs: a run chains them in passing (ADR 0002), and a restated history is a new
+   run that chains them again. A second writer of the same numbers outside a run would
+   be an artifact the loader cannot trace to a run (invariant 4), so the command builds
+   none. It rechains each factor's stored returns across the runs given, from the first
+   stored level, and reports every level or index return that differs (exit 4); it
+   writes nothing. On the golden fixture it reproduces every level exactly.
+
+Promotion still happens only by publishing a new version (decision 5), and the steps
+on the host (sync, backfill load, promote, purge) stay with fafnir's `fafnir-factors`
+skill. fu's skills, `add-factor` and `retire-factor`, hand those steps over rather than
+repeat them (ADR 0010, amendment).

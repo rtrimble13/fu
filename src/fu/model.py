@@ -191,6 +191,12 @@ class ModelConfig:
     #: without them is refused, never run on a default.
     sic_map_sha256: str = ""
     industry_map_sha256: str = ""
+    #: Research descriptor modules outside ``fu.descriptors`` that this model's styles
+    #: need, as ``(file name, sha256)`` pairs (``fu model new --add``; ADR 0009,
+    #: amendment). In the hash, so a changed module is a changed model; left out of the
+    #: configuration entirely when empty, so a model that uses none (every library
+    #: model) keeps its hash.
+    descriptor_modules: tuple[tuple[str, str], ...] = ()
 
     def style(self, code: str) -> Style:
         for s in self.styles:
@@ -253,6 +259,10 @@ class ModelConfig:
         data = asdict(self)
         for key in ("name", "version", "model_family", "start_date", "styles"):
             data.pop(key)
+        if not self.descriptor_modules:
+            data.pop("descriptor_modules")
+        else:
+            data["descriptor_modules"] = [list(m) for m in self.descriptor_modules]
         data["artifact"] = {
             "transformed_stored_for": list(self.transformed_stored),
             "transformed_rule": self.transformed_rule,
