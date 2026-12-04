@@ -21,6 +21,7 @@ from fu.analysis import (
     carino_coefficients,
     evaluate_candidate,
     performance_attribution,
+    portfolio_exposures,
     risk_decomposition,
 )
 from fu.artifacts.reader import RunArtifact
@@ -294,3 +295,98 @@ def test_factor_evaluate_command(
 def test_bind_maps_is_available_for_callers() -> None:
     # The analysis tests build the factor list the run used; guard the helper they rely on.
     assert callable(bind_maps)
+
+
+# -- portfolio and active exposures ---------------------------------------------------
+def _toy_exposures() -> pd.DataFrame:
+    """Three covered names and one uncovered (a row with covered false) on one date."""
+    d = pd.Timestamp("2020-06-01")
+    return pd.DataFrame(
+        {
+            "security_id": [1, 2, 3, 4],
+            "date": [d] * 4,
+            "size": [1.0, -0.5, 0.25, np.nan],
+            "beta": [0.2, 1.0, -1.0, np.nan],
+            "industry_code": ["IND_A", "IND_B", "IND_A", None],
+            "covered": [True, True, True, False],
+            # bit 1 (beta) imputed for name 2
+            "imputed": [0, 2, 0, 0],
+        }
+    )
+
+
+def _weights(pairs: dict[int, float]) -> pd.DataFrame:
+    d = pd.Timestamp("2020-06-01")
+    return pd.DataFrame(
+        {"date": [d] * len(pairs), "security_id": list(pairs), "weight": list(pairs.values())}
+    )
+
+
+def test_portfolio_exposures_by_hand() -> None:
+    hold = _weights({1: 0.5, 2: 0.3, 3: 0.1, 4: 0.1})
+    out = portfolio_exposures(hold, _toy_exposures(), ("size", "beta"), ("IND_A", "IND_B"))
+    f = out.factors.set_index("factor_code")
+    # not renormalised: name 4 (uncovered, weight 0.1) adds nothing
+    assert f.loc["market", "portfolio"] == pytest.approx(0.9, abs=1e-15)
+    assert f.loc["IND_A", "portfolio"] == pytest.approx(0.6, abs=1e-15)
+    assert f.loc["IND_B", "portfolio"] == pytest.approx(0.3, abs=1e-15)
+    assert f.loc["size", "portfolio"] == pytest.approx(0.5 - 0.15 + 0.025, abs=1e-15)
+    assert f.loc["beta", "portfolio"] == pytest.approx(0.1 + 0.3 - 0.1, abs=1e-15)
+    assert f.loc["size", "portfolio_covered_basis"] == pytest.approx(0.375 / 0.9)
+    assert f.loc["beta", "portfolio_imputed_weight"] == pytest.approx(0.3)
+    assert f.loc["size", "portfolio_imputed_weight"] == 0.0
+    cov = out.coverage.set_index("side").loc["portfolio"]
+    assert cov["total_weight"] == pytest.approx(1.0)
+    assert cov["covered_weight"] == pytest.approx(0.9)
+    assert cov["covered_share"] == pytest.approx(0.9)
+    assert cov["imputed_weight"] == pytest.approx(0.3)
+    assert f["benchmark"].isna().all() and f["active"].isna().all()
+
+
+def test_an_uncovered_holding_is_reported_never_dropped_silently() -> None:
+    hold = _weights({1: 0.5, 4: 0.5})
+    out = portfolio_exposures(hold, _toy_exposures(), ("size", "beta"), ("IND_A", "IND_B"))
+    assert out.uncovered[["security_id", "weight", "side"]].values.tolist() == [
+        [4, 0.5, "portfolio"]
+    ]
+    assert out.coverage.iloc[0]["covered_share"] == pytest.approx(0.5)
+    assert any("no exposure" in note for note in out.limitations)
+
+
+def test_active_is_portfolio_minus_benchmark_exactly() -> None:
+    hold = _weights({1: 0.5, 2: 0.3, 3: 0.2})
+    bench = _weights({1: 0.2, 2: 0.2, 3: 0.3, 4: 0.3})
+    out = portfolio_exposures(
+        hold, _toy_exposures(), ("size", "beta"), ("IND_A", "IND_B"), benchmark=bench
+    )
+    f = out.factors
+    assert np.array_equal(
+        f["active"].to_numpy(float), f["portfolio"].to_numpy(float) - f["benchmark"].to_numpy(float)
+    )
+    assert set(out.uncovered["side"]) == {"benchmark"}
+
+
+def test_a_benchmark_against_itself_has_zero_active_exposure() -> None:
+    hold = _weights({1: 0.5, 2: 0.3, 3: 0.1, 4: 0.1})
+    out = portfolio_exposures(
+        hold, _toy_exposures(), ("size", "beta"), ("IND_A", "IND_B"), benchmark=hold
+    )
+    assert (out.factors["active"].to_numpy(float) == 0.0).all()
+
+
+def test_portfolio_exposures_on_a_run_reconcile_with_the_file(
+    artifact: RunArtifact, industry_codes: tuple[str, ...]
+) -> None:
+    """On the golden run: cap weights over the ESTU have zero style exposure (that is
+    the standardization), and the market exposure equals the covered weight, 1."""
+    ex = artifact.exposures()
+    day = sorted(ex["date"].unique())[-1]
+    estu = ex[(ex["date"] == day) & ex["in_estu"].fillna(False).astype(bool)]
+    w = estu["market_cap"] / estu["market_cap"].sum()
+    hold = pd.DataFrame({"date": day, "security_id": estu["security_id"], "weight": w})
+    out = portfolio_exposures(hold, ex, STYLES, industry_codes, dates=[day])
+    f = out.factors.set_index("factor_code")
+    for style in STYLES:
+        assert abs(f.loc[style, "portfolio"]) < 1e-6, style
+    assert f.loc["market", "portfolio"] == pytest.approx(1.0)
+    assert out.uncovered.empty
