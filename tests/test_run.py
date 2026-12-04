@@ -107,6 +107,7 @@ def test_the_artifact_matches_its_manifest_and_the_contract(run: RunResult) -> N
         "panel_statements",
         "panel_universe",
         "panel_classification",
+        "panel_filings",
         "panel_rates",
     } <= reads
     ex = _exposures(run)
@@ -327,7 +328,8 @@ def test_daily_runs_across_a_month_end_equal_one_run(run: RunResult, tmp_path: P
     and so does every factor return after it.
     """
     first = _run(tmp_path, end=date(2020, 5, 22))
-    days = [date(2020, 5, d) for d in (25, 26, 27, 28, 29)] + [date(2020, 6, d) for d in (1, 2, 3)]
+    # 2020-05-25 is Memorial Day: not a session.
+    days = [date(2020, 5, d) for d in (26, 27, 28, 29)] + [date(2020, 6, d) for d in (1, 2, 3)]
     run_ids = [first.run_id]
     for day in days:
         run_ids.append(_run(tmp_path, start=day, end=day).run_id)
@@ -369,6 +371,64 @@ def test_the_same_run_writes_the_same_bytes_and_publishes_once(
 def test_a_run_needs_the_state_the_run_before_it_left(tmp_path: Path) -> None:
     with pytest.raises(InputError, match="no stored state"):
         _run(tmp_path, start=date(2020, 4, 1))
+
+
+def test_the_declared_transformed_rule_names_every_style_and_matches_the_files(
+    run: RunResult,
+) -> None:
+    rule = CONFIG.transformed_rule
+    assert set(rule) == {s.code for s in CONFIG.styles}, "every style is declared"
+    assert CONFIG.as_config()["artifact"]["transformed_rule"] == rule
+    ex = _exposures(run)
+    carried = {c.removesuffix("__transformed") for c in ex.columns if c.endswith("__transformed")}
+    assert carried == {c for c, r in rule.items() if r == "stored"}
+    diag = _table(run, "diagnostic")
+    restd = diag[(diag["scope"] == "exposure") & (diag["name"] == "restandardize_shift")]
+    with_constants = set(restd["factor_code"])
+    # A style with constants is one the pipeline re-standardized after imputing: the
+    # declared "recovered" styles plus the stored (orthogonalized) ones, never "equal".
+    assert {c for c, r in rule.items() if r == "recovered"} <= with_constants
+    assert not {c for c, r in rule.items() if r == "equal"} & with_constants
+
+
+def test_every_diagnostic_row_says_whether_it_breached(run: RunResult) -> None:
+    # fafnir's factor.diagnostic.breached is NOT NULL: a row with no threshold is not
+    # breached, and says so as false rather than null.
+    diag = _table(run, "diagnostic")
+    assert len(diag) > 0
+    assert diag["breached"].notna().all()
+    unthresholded = diag[diag["threshold"].isna()]
+    assert (~unthresholded["breached"].astype(bool)).all()
+
+
+def test_a_run_refused_on_its_state_publishes_nothing(tmp_path: Path) -> None:
+    # Before the fix, a run whose end-date state differed from the one stored published
+    # its artifact and only then failed on the state. The state is now staged and
+    # checked before anything is published.
+    first = _run(tmp_path)
+    assert first.state_path is not None
+    doc_path = first.state_path / "state.json"
+    doc = json.loads(doc_path.read_text(encoding="utf-8"))
+    doc["produced_by"] = "a-different-run"
+    doc_path.write_text(json.dumps(doc, sort_keys=True) + "\n", encoding="utf-8")
+    fresh_out = tmp_path / "out-second"
+    with pytest.raises(InputError, match="different state is already stored"):
+        compute_run(
+            golden_source(),
+            CONFIG,
+            load_sic_map(SIC),
+            load_industry_map(IND),
+            OUTPUT_START,
+            OUTPUT_END,
+            "research",
+            fresh_out,
+            tmp_path / "state",
+            allow_dirty=True,
+        )
+    left = sorted(p.name for p in fresh_out.rglob("*")) if fresh_out.exists() else []
+    assert left == [], f"a refused run left files behind: {left}"
+    staged = sorted(p.name for p in first.state_path.parent.iterdir() if p.name.startswith("."))
+    assert staged == [], f"a refused run left a staged state behind: {staged}"
 
 
 # -- point-in-time leakage, end to end (section 3) -------------------------------------

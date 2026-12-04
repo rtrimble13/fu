@@ -253,3 +253,29 @@ accept and are listed for it.
 8. **The registry file.** `fu registry export` writes the file `fafnir factor registry
    sync` reads, validated against the vendored registry schema: every factor of the
    model and the model with its hash, which is the hash every run's manifest names.
+
+### Later the same day: what fafnir's loader found (M6)
+
+Loading fu's artifacts into fafnir found four defects on fu's side, fixed in 0.4.0:
+
+1. **`breached` is false where no threshold applies.** fu wrote it null on rows with no
+   threshold; `factor.diagnostic.breached` is NOT NULL. A row with `threshold` null now
+   has `breached` false.
+2. **Every style's transformed-value rule is named.** Item 4's rule was declared only for
+   the stored styles (`config.artifact.transformed_stored_for`), so Size's equality was
+   implicit and a reader could not tell a missing declaration from "equal".
+   `config.artifact.transformed_rule` now maps every style to `stored` (the file carries
+   `<style>__transformed`), `equal` (Size, the imputation anchor: transformed is final)
+   or `recovered` (`final * scale + shift` on non-imputed rows, from the
+   `restandardize_*` diagnostic rows). The rule is derived from the predicates the
+   pipeline branches on, so it cannot drift from what it does. `transformed_stored_for`
+   stays, for fafnir's loader as built; fafnir's contract version 2 will require
+   `transformed_rule`. The model hash changes.
+3. **The golden fixture's sessions are NYSE sessions**, so its artifacts load.
+4. **A run never publishes and then fails on its state.** The state is staged and
+   checked against any stored state before the artifact is published.
+
+Pending with fafnir's contract version 2: a `market_cap` column (float64, the cap the
+regression weight is built from) in the exposure file, so fafnir can check the
+cap-weighted mean of the standardized exposures. fu adds it when fafnir's schema has it.
+

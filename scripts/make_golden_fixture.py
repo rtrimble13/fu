@@ -2,12 +2,15 @@
 """Generate the frozen golden fixture (test strategy, section 4) from fixed seeds.
 
 Synthetic data only, in the schemas of fafnir's bulk reads, small enough to review by
-eye: 48 securities over 380 sessions, of which the exposure engine outputs the last
-60. It plants the cases the tests need: a split, a halt, a bankruptcy on NASDAQ, a
-merger recorded two days after the last trade, a restated quarter, an estimated
-knowledge date, a SIC change, a carried-back code, an unclassified security, an
-unmapped SIC code, a non-USD reporter, a secondary share class, an ETF, an ADR and
-negative equity.
+eye: 48 securities over the NYSE sessions from 2019-01-02 to 2020-06-16 (367), of
+which the exposure engine outputs those from 2020-03-25 (58), drawn on a grid of 380
+weekdays whose closed days are then removed. It plants the cases the
+tests need: a split, a halt, a bankruptcy on NASDAQ, a merger recorded two days after
+the last trade, a restated quarter, an estimated knowledge date, a SIC change, a
+carried-back code, an unclassified security, an unmapped SIC code, a non-USD
+reporter, a secondary share class, an ETF, an ADR, negative equity, and SEC filer
+histories (a filer turning foreign, one turning
+domestic, an amendment, a late first filing, a same-day disagreement).
 
     python scripts/make_golden_fixture.py            # inputs only
     python scripts/make_golden_fixture.py --expected # also the expected exposures
@@ -29,20 +32,35 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import nyse_sessions  # noqa: E402, I001
+
 OUT = ROOT / "tests" / "fixtures" / "golden"
 N_SEC = 48
-N_SESSIONS = 380
-OUTPUT_SESSIONS = 60
 FIRST = date(2019, 1, 2)
+GRID_DAYS = 380
+#: The data are drawn on a grid of 380 weekdays (2019-01-02 to 2020-06-16), and the
+#: fixture keeps only the grid's NYSE sessions (367), as fafnir's calendar generator
+#: makes them (scripts/nyse_sessions.py), so its dates are those the warehouse's rates
+#: read returns. Every weekday used to be a session, Good Friday and Memorial Day
+#: included, and fafnir's loader refused those dates. Drawing on the same grid keeps
+#: every random draw, price level and planted case where it was; a closed day's price
+#: move folds into the next session's return.
 
 
-def sessions() -> list[date]:
+def grid() -> list[date]:
     out, d = [], FIRST
-    while len(out) < N_SESSIONS:
+    while len(out) < GRID_DAYS:
         if d.weekday() < 5:
             out.append(d)
         d += timedelta(days=1)
     return out
+
+
+def sessions() -> list[date]:
+    """The NYSE sessions on the grid."""
+    g = grid()
+    return list(nyse_sessions.sessions(g[0], g[-1]))
 
 
 def write(name: str, table: pa.Table) -> None:
@@ -64,8 +82,11 @@ def main() -> None:
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(20261203)
-    days = sessions()
+    days = grid()
     t = len(days)
+    open_days = set(sessions())
+    is_session = np.array([d in open_days for d in days])
+    session_ordinal = np.cumsum(is_session) - 1  # a grid row's session number
     ids = np.arange(1001, 1001 + N_SEC)
 
     # ---- returns: a market factor, three industries, noise ------------------------
@@ -85,7 +106,8 @@ def main() -> None:
     shares0 = np.round(cap0 / price0)
     has_bar = np.ones((t, N_SEC), bool)
 
-    # a halt: security 3 has no bars on sessions 330-332
+    # a halt: security 3 has no bars on grid days 330-332 (2020-04-08 to 04-10, the
+    # 10th Good Friday): two sessions
     has_bar[330:333, 3] = False
     # bankruptcy on NASDAQ: security 5 last trades on session 345
     has_bar[346:, 5] = False
@@ -111,12 +133,17 @@ def main() -> None:
         for i, d in enumerate(days):
             if not has_bar[i, j]:
                 continue
-            span = None if prev is None else i - prev
+            if not is_session[i]:
+                # a closed day: no bar, but the draw stays so later volumes are unchanged
+                rng.uniform(0.002, 0.012)
+                continue
+            gap = None if prev is None else i - prev
+            span = None if prev is None else int(session_ordinal[i] - session_ordinal[prev])
             if prev is None:
                 total = None
-            elif span == 1:
+            elif gap == 1:
                 total = float(ret[i, j])
-            else:  # the return over the halt: compound the days missed
+            else:  # over a halt or a closed day: compound the grid days since the last bar
                 total = float(np.prod(1.0 + ret[prev + 1 : i + 1, j]) - 1.0)
             cap = float(close[i, j] * shares[i, j])
             rows.append(
@@ -158,12 +185,13 @@ def main() -> None:
     write("prices", prices)
 
     # ---- rates ---------------------------------------------------------------------
+    open_rows = np.flatnonzero(is_session)
     rates = pa.table(
         {
-            "date": pa.array(days, pa.date32()),
-            "rf_return": pa.array([0.0001] * t, pa.float64()),
-            "rate_carried": pa.array([i == 200 for i in range(t)], pa.bool_()),
-            "vintage_source": pa.array(["estimated"] * t, pa.string()),
+            "date": pa.array([days[i] for i in open_rows], pa.date32()),
+            "rf_return": pa.array([0.0001] * len(open_rows), pa.float64()),
+            "rate_carried": pa.array([int(i) == 200 for i in open_rows], pa.bool_()),
+            "vintage_source": pa.array(["estimated"] * len(open_rows), pa.string()),
         }
     )
     write("rates", rates)
@@ -307,7 +335,7 @@ def main() -> None:
     # ---- universe ------------------------------------------------------------------
     urows = []
     for j, sid in enumerate(ids):
-        bars = np.flatnonzero(has_bar[:, j])
+        bars = np.flatnonzero(has_bar[:, j] & is_session)
         urows.append(
             dict(
                 security_id=int(sid),
@@ -322,7 +350,13 @@ def main() -> None:
                 is_etf_current=j == 11,
                 is_fund_current=False,
                 trading_currency_current="USD",
-                vendor_category_current="ADR Common Stock" if j == 12 else "Domestic Common Stock",
+                vendor_category_current=(
+                    "ADR Common Stock"
+                    if j == 12
+                    else "Canadian Common Stock"
+                    if j == 24
+                    else "Domestic Common Stock"
+                ),
             )
         )
     urows[5].update(
@@ -405,6 +439,52 @@ def main() -> None:
         ),
     )
     write("classification", classification)
+
+    # ---- filings (EDGAR form types, one landed per quarter, as fafnir's M0b) -------
+    # Every classified security files a 10-K in each first quarter and a 10-Q in the
+    # others. Planted: 12 (the ADR) files 20-F and 6-K; 13 (no SEC filer match) none;
+    # 17 turns foreign (a 20-F) inside the output window; 26 was foreign until a 10-K
+    # inside it; 27's latest report, before the window, is an amendment (10-K/A) after
+    # a 6-K; 23 files nothing until a 10-Q inside the window; 24 is a domestic filer
+    # the vendor calls Canadian today; 28 files a 10-Q and a 6-K on one day, which
+    # changes nothing.
+    # No random numbers: the other files are untouched.
+    def quarterly(j: int, first: date, last: date) -> list[tuple[date, str]]:
+        out, year = [], first.year
+        while date(year, 1, 1) <= last:
+            for month, form in ((2, "10-K"), (5, "10-Q"), (8, "10-Q"), (11, "10-Q")):
+                d = date(year, month, 10 + j % 10)
+                if first <= d <= last:
+                    out.append((d, form))
+            year += 1
+        return out
+
+    start, end = date(2017, 1, 1), days[-1]
+    frows: list[tuple[int, date, str]] = []
+    for j in range(N_SEC):
+        if j in (12, 13, 23, 26, 27):
+            continue
+        frows += [(j, d, f) for d, f in quarterly(j, start, end)]
+    frows += [(12, d, "6-K" if f == "10-Q" else "20-F") for d, f in quarterly(12, start, end)]
+    frows = [r for r in frows if not (r[0] == 17 and r[1] >= date(2020, 5, 1))]
+    frows += [(17, date(2020, 5, 14), "20-F")]
+    frows += [(26, d, "6-K" if f == "10-Q" else "20-F") for d, f in quarterly(26, start, end)]
+    frows = [r for r in frows if not (r[0] == 26 and r[1] >= date(2020, 4, 1))]
+    frows += [(26, date(2020, 4, 15), "10-K")]
+    frows += [(27, d, f) for d, f in quarterly(27, start, date(2019, 12, 31))]
+    frows += [(27, date(2020, 1, 15), "6-K"), (27, date(2020, 2, 18), "10-K/A")]
+    frows += [(23, date(2020, 4, 14), "10-Q")]
+    frows += [(28, date(2020, 5, 18), "6-K")]  # the same day as its 10-Q
+    frows.sort(key=lambda r: (r[0], r[1], r[2]))
+    filings = pa.table(
+        {
+            "security_id": pa.array([int(ids[j]) for j, _, _ in frows], pa.int64()),
+            "cik": pa.array([f"{9000000 + j:010d}" for j, _, _ in frows], pa.string()),
+            "filing_date": pa.array([d for _, d, _ in frows], pa.date32()),
+            "form_type": pa.array([f for _, _, f in frows], pa.string()),
+        }
+    )
+    write("filings", filings)
 
     # ---- the synthetic industry maps (not French's) --------------------------------
     (OUT / "siccodes_synthetic.txt").write_text(

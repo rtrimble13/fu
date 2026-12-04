@@ -178,7 +178,7 @@ def registry_document(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> d
     for f in factors:
         if f.role == "style":
             style = config.style(f.code)
-            reads = ["panel_prices", "rates", "panel_universe"]
+            reads = ["panel_prices", "rates", "panel_universe", "panel_filings"]
             if any(c in _FUNDAMENTAL for c, _ in style.descriptors):
                 reads.append("panel_statements")
             description = "Style: " + ", ".join(f"{c} x {w}" for c, w in style.descriptors)
@@ -376,7 +376,18 @@ class _Small:
 def _diag(
     small: _Small, day: date, scope: str, name: str, value: float, code: str | None = None
 ) -> None:
-    small.add("diagnostic", date=day, scope=scope, name=name, factor_code=code, value=float(value))
+    # No threshold applies to these rows, so none is breached: false, never null.
+    # fafnir's factor.diagnostic.breached is NOT NULL (fafnir ADR 0026, amendment).
+    small.add(
+        "diagnostic",
+        date=day,
+        scope=scope,
+        name=name,
+        factor_code=code,
+        value=float(value),
+        threshold=None,
+        breached=False,
+    )
 
 
 def _popcount(mask: np.ndarray) -> int:
@@ -479,6 +490,7 @@ def compute_run(
     imputed_values = 0
     exposure_rows = 0
     first_return_seen = not starts_model
+    staged: state_store.StagedState | None = None
     try:
         for chunk in build_exposures(
             source, config, sic_map, industry_map, date_from, engine_end, estu_state
@@ -762,30 +774,40 @@ def compute_run(
             },
         }
         writer.run_id = run_id
-        artifact, published, new = writer.finish(
-            small.tables(), manifest, first_session.isoformat(), prev_day.isoformat()
-        )
+        # Stage the state before publishing: a state that differs from one already
+        # stored for the date is refused here, while nothing has been published. A run
+        # never publishes its artifact and then fails on its state.
+        if write_state:
+            staged = state_store.stage(
+                state_dir,
+                state_store.RunState(
+                    model_key=model_key,
+                    config_hash=model["config_hash"],
+                    as_of=prev_day,
+                    estu=estu_state,
+                    cross_section=prev,
+                    style_codes=style_codes,
+                    factor_risk=factor_risk,
+                    specific=specific,
+                    index=index,
+                    produced_by=run_id,
+                ),
+            )
+        try:
+            artifact, published, new = writer.finish(
+                small.tables(), manifest, first_session.isoformat(), prev_day.isoformat()
+            )
+        except BaseException:
+            if staged is not None:
+                state_store.discard(staged)
+            raise
     except BaseException:
         writer.abandon()
         raise
     state_path: Path | None = None
     state_sha: str | None = None
-    if write_state:
-        state_path, state_sha = state_store.save(
-            state_dir,
-            state_store.RunState(
-                model_key=model_key,
-                config_hash=model["config_hash"],
-                as_of=prev_day,
-                estu=estu_state,
-                cross_section=prev,
-                style_codes=style_codes,
-                factor_risk=factor_risk,
-                specific=specific,
-                index=index,
-                produced_by=run_id,
-            ),
-        )
+    if staged is not None:
+        state_path, state_sha = state_store.commit(staged)
     return RunResult(run_id, artifact, published, state_path, state_sha, len(run_sessions), new)
 
 

@@ -50,7 +50,7 @@ data:
 ### 3. Point-in-time leakage
 
 Build inputs, compute outputs up to day `t`. Then alter every input dated after `t`
-(prices, statements with later knowledge dates, classification changes, delistings) and
+(prices, statements with later knowledge dates, classification changes, SEC filings, delistings) and
 recompute. Outputs for `t` and earlier must be identical. A second form perturbs a
 statement's values while keeping its knowledge date after `t`, which catches a join on
 period-end date instead of knowledge date.

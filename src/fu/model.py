@@ -30,18 +30,50 @@ V1_STYLES: tuple[str, ...] = (
 )
 
 
+#: The style the others are imputed on (step 6). It is itself never imputed or
+#: re-standardized, so its transformed and final exposures are equal.
+IMPUTATION_ANCHOR = "size"
+
+
 @dataclass(frozen=True)
 class EstuRule:
     """ADR 0003's estimation-universe rule."""
 
     exchanges: tuple[str, ...] = ("NYSE", "NASDAQ", "AMEX")
-    #: Sharadar categories counted as US-domiciled common stock. Read from the
-    #: security's *current* vendor row: fafnir holds no history of it.
-    categories: tuple[str, ...] = (
+    #: Sharadar categories counted as common stock, whatever domicile their prefix
+    #: names. Read from the security's *current* vendor row (fafnir holds no history
+    #: of it), so only the instrument type is taken from it: domicile is the filer
+    #: rule's, point in time (ADR 0003, amendment 2026-12-03 M4b). An ADR is a
+    #: depositary receipt, another instrument, and stays out. To be checked against
+    #: the warehouse's vocabulary on the host.
+    common_stock_categories: tuple[str, ...] = (
         "Domestic Common Stock",
         "Domestic Common Stock Primary Class",
         "Domestic Common Stock Secondary Class",
+        "Canadian Common Stock",
+        "Canadian Common Stock Primary Class",
+        "Canadian Common Stock Secondary Class",
+        "Foreign Common Stock",
+        "Foreign Common Stock Primary Class",
+        "Foreign Common Stock Secondary Class",
     )
+    #: EDGAR form types a domestic filer files (its periodic reports). An amendment
+    #: (``/A``) counts as its form.
+    domestic_forms: tuple[str, ...] = (
+        "10-K",
+        "10-K405",
+        "10-KSB",
+        "10-KSB40",
+        "10-KT",
+        "10-Q",
+        "10-QSB",
+        "10-QT",
+    )
+    #: EDGAR form types a foreign private issuer files instead.
+    foreign_forms: tuple[str, ...] = ("20-F", "40-F", "6-K")
+    #: A security with no filing of either family yet is not a domestic filer. True
+    #: would admit it on the vendor's current category alone, a look-ahead.
+    unknown_filer_is_domestic: bool = False
     currency: str = "USD"
     min_median_price: float = 1.0
     price_window: int = 20
@@ -164,6 +196,31 @@ class ModelConfig:
         return tuple(seen)
 
     @property
+    def transformed_rule(self) -> dict[str, str]:
+        """For every style, how its transformed exposure is had from the exposure files.
+
+        - ``stored``: the style is orthogonalized, so its final exposure is another
+          variable and the file carries ``<style>__transformed``.
+        - ``equal``: the imputation anchor (:data:`IMPUTATION_ANCHOR`, Size) is neither
+          orthogonalized, imputed nor re-standardized, so transformed equals final.
+        - ``recovered``: ``final * scale + shift`` on rows whose ``imputed`` bit is
+          clear, with the date's step-7 constants in ``diagnostic.parquet``.
+
+        These are the same predicates :func:`fu.exposures.cross_section` branches on,
+        so the declaration cannot drift from what the pipeline does. Every style is
+        named: a reader never infers a rule from an absent column.
+        """
+        rule: dict[str, str] = {}
+        for s in self.styles:
+            if s.orthogonalize_against:
+                rule[s.code] = "stored"
+            elif s.code == IMPUTATION_ANCHOR:
+                rule[s.code] = "equal"
+            else:
+                rule[s.code] = "recovered"
+        return rule
+
+    @property
     def transformed_stored(self) -> tuple[str, ...]:
         """Styles whose exposure files carry a ``<style>__transformed`` column.
 
@@ -186,6 +243,7 @@ class ModelConfig:
             data.pop(key)
         data["artifact"] = {
             "transformed_stored_for": list(self.transformed_stored),
+            "transformed_rule": self.transformed_rule,
             "transformed_recovered_from": [
                 "diagnostic:exposure/restandardize_shift",
                 "diagnostic:exposure/restandardize_scale",

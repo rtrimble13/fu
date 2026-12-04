@@ -14,9 +14,16 @@ frame holds a full trading window before it.
 terminal event, on the first session after its last trade on which the delisting (and
 its reason) is known. Flagged.
 
-Type, venue, trading currency and the vendor's category are read from the security's
-*current* attributes: fafnir holds no history of them. That is a stated limitation
-(methodology, section 11).
+**Domestic filer**, point in time: a security's SEC filer status on a date is the family
+of its latest filing of either family on or before that date (a 10-K or 10-Q form:
+domestic; a 20-F, 40-F or 6-K: a foreign private issuer). No such filing yet: unknown,
+and not domestic. :func:`filer_status_panel` builds it from fafnir's ``panel_filings``
+(ADR 0003, amendment 2026-12-03 M4b).
+
+Venue, fund or ETF status, trading currency and the vendor's instrument category are
+still read from the security's *current* attributes: fafnir holds no history of them.
+That is a stated limitation (methodology, section 11); the filer rule replaced the
+category's domicile part.
 """
 
 from __future__ import annotations
@@ -148,6 +155,64 @@ def coverage_mask(
     return np.asarray(base[None, :] & ok & alive)
 
 
+#: Filer status codes in :func:`filer_status_panel`.
+FILER_UNKNOWN, FILER_FOREIGN, FILER_DOMESTIC = -1, 0, 1
+
+
+def _form_family(form: str | None, rule: EstuRule) -> int | None:
+    """The family of an EDGAR form type; an amendment (``/A``) counts as its form."""
+    if form is None:
+        return None
+    base = form.strip().upper().removesuffix("/A")
+    if base in rule.domestic_forms:
+        return FILER_DOMESTIC
+    if base in rule.foreign_forms:
+        return FILER_FOREIGN
+    return None  # any other form says nothing about filer status
+
+
+def filer_status_panel(
+    filings: pa.Table, sessions: np.ndarray, ids: np.ndarray, rule: EstuRule
+) -> np.ndarray:
+    """Each security's SEC filer status on each session (int8, ``FILER_*``).
+
+    The status on session ``d`` is the family of the latest filing of either family with
+    ``filing_date <= d``: the same knowledge cut as a statement's ``known_from`` or a
+    SIC interval's start, so a filing dated after ``d`` never changes ``d``. Forms of
+    neither family are ignored. A day whose filings disagree (a domestic and a foreign
+    report on one date) changes nothing: the status before it stands.
+    """
+    t, n = len(sessions), len(ids)
+    out = np.full((t, n), FILER_UNKNOWN, dtype=np.int8)
+    if filings.num_rows == 0:
+        return out
+    column_of = {int(s): j for j, s in enumerate(ids.tolist())}
+    by_security: dict[int, dict[np.datetime64, set[int]]] = {}
+    sids = filings["security_id"].to_pylist()
+    days = np.asarray(filings["filing_date"].to_pylist(), dtype="datetime64[D]")
+    for sid, day, form in zip(sids, days, filings["form_type"].to_pylist(), strict=True):
+        family = _form_family(form, rule)
+        if family is None or int(sid) not in column_of:
+            continue
+        by_security.setdefault(int(sid), {}).setdefault(day, set()).add(family)
+    for sid, per_day in by_security.items():
+        dates, states = [], []
+        for day in sorted(per_day):
+            families = per_day[day]
+            if len(families) > 1:
+                continue  # both families filed that day: ambiguous, nothing changes
+            dates.append(day)
+            states.append(next(iter(families)))
+        if not dates:
+            continue
+        at = np.searchsorted(np.asarray(dates, dtype="datetime64[D]"), sessions, side="right")
+        known = at > 0
+        column = np.full(t, FILER_UNKNOWN, dtype=np.int8)
+        column[known] = np.asarray(states, dtype=np.int8)[at[known] - 1]
+        out[:, column_of[sid]] = column
+    return out
+
+
 @dataclass
 class EstuState:
     """ESTU membership after the latest review, carried between chunks."""
@@ -185,6 +250,7 @@ def estimation_universe(
     rule: EstuRule,
     state: EstuState,
     complete_through: np.datetime64,
+    filer: np.ndarray,
 ) -> tuple[np.ndarray, EstuState]:
     """ESTU membership on every session from the first one a review covers.
 
@@ -203,8 +269,11 @@ def estimation_universe(
 
     static = (
         np.isin(universe.exchange.astype(str), rule.exchanges)
-        & np.isin(universe.category.astype(str), rule.categories)
+        & np.isin(universe.category.astype(str), rule.common_stock_categories)
         & universe.trading_usd
+    )
+    domestic = (filer == FILER_DOMESTIC) | (
+        (filer == FILER_UNKNOWN) & rule.unknown_filer_is_domestic
     )
     id_list = frame.ids.tolist()
     members = np.array([s in state.members for s in id_list], dtype=bool)
@@ -223,6 +292,7 @@ def estimation_universe(
         eligible = (
             coverage[m]
             & static
+            & domestic[m]
             & (usd_bar[m] == 1.0)
             & fundamentals.usd[m]
             & (np.nan_to_num(median_price, nan=0.0) >= rule.min_median_price)

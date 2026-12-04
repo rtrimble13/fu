@@ -40,7 +40,7 @@ from fu.errors import InputError
 from fu.frames import build_price_frame
 from fu.fundamentals import fundamental_panel
 from fu.industries import IndustryMap, SicMap, industry_panel
-from fu.model import ModelConfig
+from fu.model import IMPUTATION_ANCHOR, ModelConfig
 from fu.universe import (
     EstuState,
     align_universe,
@@ -48,6 +48,7 @@ from fu.universe import (
     coverage_mask,
     estimation_universe,
     estu_valid_from,
+    filer_status_panel,
     first_review_row,
     impute_delisting_returns,
 )
@@ -191,7 +192,7 @@ def exposures_on(
     config: ModelConfig,
 ) -> CrossSection:
     """Every style's exposures on one date, through steps 1 to 7."""
-    if config.styles[0].code != "size":
+    if config.styles[0].code != IMPUTATION_ANCHOR:
         raise InputError("the model's first style must be size: the others are imputed on it")
     estu = estu & coverage
     out = CrossSection({}, {}, {}, [], {}, {})
@@ -221,8 +222,9 @@ def exposures_on(
             on = [out.final[s] for s in style.orthogonalize_against]
             final = standardize(orthogonalize(final, on, cap, estu), cap, estu)
         imputed = np.zeros(len(cap), bool)
-        if style.code != "size":
-            final, imputed = impute(final, out.final["size"], industry, cap, estu, coverage)
+        if style.code != IMPUTATION_ANCHOR:
+            anchor = out.final[IMPUTATION_ANCHOR]
+            final, imputed = impute(final, anchor, industry, cap, estu, coverage)
             final, shift, scale = standardize_with(final, cap, estu)
             out.restandardized[style.code] = (shift, scale)
         out.transformed[style.code] = np.where(coverage, transformed, np.nan)
@@ -312,7 +314,10 @@ def _build_chunk(
     del universe_read
     statements = source.statements(V1_ITEMS, read_from, chunk_end)
     classification = source.classification()
-    lineage += [statements.lineage, classification.lineage]
+    filings = source.filings(read_from, chunk_end)
+    lineage += [statements.lineage, classification.lineage, filings.lineage]
+    filer = filer_status_panel(filings.table, frame.sessions, frame.ids, config.estu)
+    del filings
 
     impute_delisting_returns(frame, universe, config.delisting)
     complete = np.datetime64(chunk_end, "D")
@@ -331,7 +336,16 @@ def _build_chunk(
     coverage = coverage_mask(frame, universe, fundamentals, cap)
     first_valid = estu_valid_from(frame, state, config.estu, complete)
     estu, new_state = estimation_universe(
-        frame, universe, fundamentals, industries, coverage, cap, config.estu, state, complete
+        frame,
+        universe,
+        fundamentals,
+        industries,
+        coverage,
+        cap,
+        config.estu,
+        state,
+        complete,
+        filer,
     )
     if first_valid > lo:
         raise InputError(

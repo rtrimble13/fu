@@ -161,3 +161,93 @@ Written when the engine was built (milestone M4). R-IDs: R1, R2, R6.
    63-session window in its lookback; every later chunk and run carries the state
    forward. A daily run continues from the stored state, so the ESTU is a function of
    the model's start, not of where a run happened to begin.
+
+## Amendment 2026-12-03 (M4b): domicile from SEC filer status, point in time
+
+R-IDs: R1, R6, R12. Decided by the owner (option 2 of the estimation-universe
+look-ahead brief).
+
+**Context.** Item 3 of the amendment above left the ESTU reading a security's exchange,
+vendor category, fund or ETF flags and trading currency as of today. The category
+carried the domicile test, and domicile changes with corporate events (a
+re-incorporation abroad, a foreign issuer becoming a domestic filer), so a company was
+judged by its current state across its whole history.
+
+**Decision.**
+
+1. **Domicile is the security's SEC filer status on the date.** On a review date a
+   security is a *domestic filer* when the latest of its filings of either family with
+   `filing_date` on or before the review session is of the domestic family:
+   `10-K`, `10-K405`, `10-KSB`, `10-KSB40`, `10-KT`, `10-Q`, `10-QSB`, `10-QT`. The
+   foreign family is `20-F`, `40-F`, `6-K`. An amendment (`/A`) counts as its form.
+   Any other form says nothing and does not interrupt a status. A day whose filings
+   include both families changes nothing: the status before it stands. With no filing
+   of either family yet the status is unknown, and an unknown security is not a
+   domestic filer (`EstuRule.unknown_filer_is_domestic = False`; true would admit it on
+   the current category alone, a look-ahead). The knowledge cut is the review
+   session's own, the cut a statement's `known_from` and a SIC interval's start use.
+   "Domestic filer" replaces "US-domiciled": it is the SEC's test (a company that has
+   lost foreign-private-issuer status files 10-K and 10-Q), and it is dated.
+2. **The vendor category keeps only the instrument type**, still read as of today:
+   common stock of any domicile prefix, `Domestic`, `Canadian` or `Foreign`, each as
+   `Common Stock`, `Common Stock Primary Class` or `Common Stock Secondary Class`
+   (`EstuRule.common_stock_categories`). An ADR is a depositary receipt, another
+   instrument, and stays out. The list is to be checked against the warehouse's
+   vocabulary on the host, as before.
+3. **What stays current-state in v1:** the exchange, the fund and ETF flags, the
+   trading currency and the instrument category. fafnir snapshots these four nightly
+   from now on (its half of M4b), so their history accrues.
+4. **The M9 pilot measures the effect before the full backfill**
+   (`scripts/measure_estu_attributes.py`): the ESTU security-dates on which the filer
+   rule and the category rule it replaced disagree, the securities behind them, and
+   each factor's daily return under both; and, once the snapshot exists, the
+   securities whose snapshot attributes differ from today's and their ESTU
+   security-dates. The result is reviewed, and a material difference stops the
+   backfill for a decision.
+
+**The read fafnir provides: `panel_filings`.** fafnir implements this contract in
+`duk.datasource.panels`, beside the M3 reads:
+
+```
+panel_filings(*, dsn, start_date, end_date, security_ids=None) -> Panel  # (pyarrow.Table, lineage)
+
+Rows: one per EDGAR filing header landed in landing.edgar_filing_header (M0b) whose
+      CIK is linked to a security, for every security with a price bar in
+      [start_date, end_date] (or, when security_ids is given, for those securities),
+      with filing_date <= end_date. Every such filing, including those before
+      start_date: the as-of rule needs the status in force when the range begins.
+      A CIK linked to several securities gives one row per security.
+Columns (in this order, these Arrow types):
+  security_id   int64    fafnir's security_id
+  cik           string   10 digits, zero-padded
+  filing_date   date32   the date EDGAR's index gives the filing
+  form_type     string   as EDGAR's index writes it: "10-K", "10-K405", "10-Q",
+                         "20-F", "40-F", "6-K", "10-K/A", "SC 13G", ...
+Order: security_id, filing_date, form_type.
+Lineage: the M3 lineage block (read "panel_filings"; relations naming the landing
+         table and the CIK link; sources with the highest ingestion_run_id among
+         the rows returned; read_at; fafnir_version; args), valid against the
+         manifest schema's lineage_block.
+Served over the HTTP API under the M3 row limit; over it, refused with the same
+message.
+```
+
+fu filters the form types itself; fafnir returns every landed form. fafnir's loader
+lands one header per CIK and quarter, preferring a 10-K or 10-Q, else the first filing
+of any form, so a status change is dated to the quarter's landed filing, not
+necessarily the day the company's status changed: a stated limitation.
+`fu.data.MIN_FAFNIR` is 3.20.0, the fafnir minor planned after M6's 3.19.0, to be
+confirmed when the read ships.
+
+**Consequences.** The model configuration changes (new `EstuRule` fields), so the
+model hash changes; no model version had been published. A security with no landed
+filing of either family is outside the ESTU, which costs nothing the industry rule did
+not already exclude (no SEC filer match means no point-in-time industry either). The
+leakage test adds filings dated after the cut. The golden fixture gains
+`filings.parquet` with planted filer histories, and its expected exposures were
+regenerated.
+
+**Alternatives considered.** Accepting the look-ahead with no change (option 1), and
+reconstructing every attribute's history before the backfill (option 3: exchange from
+vendor events, category from a source that does not exist), both declined by the owner.
+
