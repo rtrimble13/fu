@@ -55,6 +55,10 @@ recompute. Outputs for `t` and earlier must be identical. A second form perturbs
 statement's values while keeping its knowledge date after `t`, which catches a join on
 period-end date instead of knowledge date.
 
+Every descriptor is held to it: v1's through the golden rows, any other descriptor in
+`fu.descriptors` automatically (`tests/test_lifecycle.py` appends each as a style), and a
+research descriptor by the test its add-factor change writes, on the same perturbation.
+
 ### 4. Golden end-to-end
 
 One frozen fixture, about 50 securities by 60 days, committed to the repository with its
@@ -83,7 +87,11 @@ runs against a small recorded extract, not the live warehouse.
 
 ### 8. Interface
 
-One test per CLI command for its JSON shape and exit codes. One test that
+One test per CLI command for its JSON shape and exit codes. The lifecycle commands
+(`tests/test_lifecycle.py`) are tested for what could silently change a number: a
+research factor moving the production hash or another style's exposure, a predecessor
+model file rewritten, a published version edited, a factor retired out of production,
+an index level that no longer follows its factor returns. One test that
 `fu.diagnostics.regression` imports nothing else from fu. One test that only `fu.data`
 imports duk.
 

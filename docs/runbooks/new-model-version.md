@@ -1,0 +1,86 @@
+# Runbook: make a new model version
+
+A published model version never changes (ADR 0009, decision 3). Any change that alters
+outputs — adding or removing a factor, a parameter, a descriptor's definition, the
+industry map — is a new version, made from an existing one.
+
+## Make the draft
+
+```bash
+fu --format json model new --from us_equity_v1@1 --version 2 \
+   --add factors/medium_term_trend/factor.json \
+   --remove dividend_yield \
+   --set winsor_mads=4.5 --set estu.cap_entry_share=0.97 \
+   --sic-map maps/siccodes49.txt --industry-map maps/industry_map.csv \
+   --out models/us_equity_v1-2.json --dry-run
+```
+
+Then without `--dry-run`. `--from` is a built-in version (`us_equity_v1@1`) or a model
+file. `--add` takes a `factor.json` from `fu factor add`; `--remove` a style code;
+`--set` a scalar setting (`estu.*` and `delisting.*` for the nested rules). `--name`
+gives the version a new model name.
+
+It writes:
+
+| File | What it is |
+|---|---|
+| `models/us_equity_v1-2.json` | the model file: the full configuration, `status: draft`, its `config_hash`, the predecessor's name, version and hash, the added factors' rows and statuses |
+| `models/us_equity_v1-2.registry.json` | the registry file for fafnir: the model as `draft`, added factors as `candidate`, the others `active` |
+| any research module the version uses | copied beside the model file |
+
+The new version is bound to the maps given: they are in its hash, and running it with
+other maps is refused.
+
+It refuses (exit 3): the source's own name and version, an output file that holds a
+published version (or another version), a configuration identical to the source's,
+removing `size` (the imputation anchor) or a style another is orthogonalized against, a
+factor already present, a model file edited by hand (its configuration no longer hashes
+to the recorded value), a research module that changed. A setting that is not one, or a
+value of the wrong type, exits 2.
+
+Making the same draft again with a different change, to the same `--out`, is allowed
+while it is a draft.
+
+## Run the draft
+
+Every computing command takes `--model-file`:
+
+```bash
+fu --format json compute --model-file models/us_equity_v1-2.json --run-type research \
+   --from D1 --to D2 --dsn "$DSN" --sic-map ... --industry-map ... \
+   --state-dir scratch/state --out scratch/runs
+fu --format json diagnose scratch/runs/RUN_ID
+fu --format json index rebuild scratch/runs/RUN_ID
+```
+
+`--config` is refused with `--model-file`: a version's settings change only by a new
+version.
+
+## Publish (the owner's decision)
+
+```bash
+fu --format json model publish models/us_equity_v1-2.json --dry-run
+fu --format json model publish models/us_equity_v1-2.json --yes
+fu --format json registry export --model-file models/us_equity_v1-2.json \
+   --sic-map ... --industry-map ... --out models/us_equity_v1-2.registry.json
+```
+
+Without `--yes` it exits 2. A version using a research descriptor module is refused:
+its descriptors go into `fu.descriptors`, in a release, first. Once published, the file
+is never rewritten: `fu model new --out` onto it exits 3. fafnir freezes the version
+when the published registry file is synced; promotion to production is
+`fafnir factor promote`, the operator's
+([host hand-off](../../.claude/skills/add-factor/references/host-handoff.md)).
+
+## Index levels
+
+Index levels are chained by the runs themselves. `fu index rebuild` rechains them from
+the stored factor returns of the runs given and reports every level that differs (exit
+4); it writes nothing. Use it after a restatement, a restore, or a draft's backfill:
+
+```bash
+fu --format json index rebuild runs/RUN_1 runs/RUN_2 ...
+```
+
+The runs must be of one version and configuration and not overlap; a missing run in
+between shows as differing levels.

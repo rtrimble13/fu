@@ -96,3 +96,38 @@ listed under M9 and arrived with the run itself). `fu registry export` is added:
 writes the registry file fafnir reads. Arguments that parse but do not fit together
 (both or neither of `--fixture` and `--dsn`, a date that is not one) exit 2, like any
 other usage error.
+
+## Amendment 2026-12-04: the M10 commands, skills and runbooks
+
+R-IDs: R9, R10, R11, R15.
+
+1. **Built**: `fu factor add`, `fu factor retire`, `fu model new` and `fu index rebuild`,
+   and one command the table above lacked, `fu model publish`. Every computing command,
+   and `fu registry export`, takes `--model-file`. The planned-command machinery is
+   gone: no command fixed by this ADR is unbuilt.
+
+   | Command | As built |
+   |---|---|
+   | `fu factor add CODE --descriptor D[:W] ... [--from-module F] --out DIR [--from D --to D (--fixture DIR \| --dsn DSN) --sic-map F --industry-map F] [--dry-run]` | defines a research factor; writes its definition, a factors-only registry file and, over a range, its raw descriptors and exposure |
+   | `fu factor retire CODE --registry F --status deprecated\|retired --production-model M [--replacement-model F] [--out F] [--dry-run]` | the registry change; `--purge` refuses |
+   | `fu model new --from M --version V [--name N] [--add F ...] [--remove C ...] [--set P=V ...] --sic-map F --industry-map F --out F [--registry-out F] [--dry-run]` | a draft model file and its registry file |
+   | `fu model publish F (--dry-run \| --yes)` | marks a draft published; without either flag exits 2 |
+   | `fu index rebuild RUN ...` | rechains index levels from stored factor returns and compares; exit 4 on a difference |
+
+2. **The hard purge is not fu's** (the table's `--purge --yes` is withdrawn):
+   `fu factor retire --purge` exits 2 and names fafnir's operator command
+   (ADR 0009, amendment, point 5).
+3. **`--dry-run` on every command that writes**: `factor add` (computes, writes
+   nothing), `factor retire`, `model new` (checks and hashes), `model publish`.
+   `index rebuild` writes nothing.
+4. **A result never overwrites the envelope.** A command's own fields are named so they
+   cannot collide with `command`, `fu_version`, `status` or `error` (a factor's status
+   is `factor_status`, a model's `model_status`); `main` refuses a collision as an
+   output invariant (exit 4) rather than print it.
+5. **The skills** are `.claude/skills/add-factor/` and `.claude/skills/retire-factor/`,
+   each with references (a specification and ADR template, the host hand-off, the
+   states). Each states what the agent does without asking (code, tests, research runs,
+   drafts, dry runs) and what needs the owner (publishing a version, promotion, any
+   full-history load, a hard purge). Host steps go to fafnir's `fafnir-factors` skill.
+6. **The runbooks** are in `docs/runbooks/`: adding a factor, retiring a factor, making
+   a model version, reproducing a run.
