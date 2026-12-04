@@ -6,8 +6,9 @@ roadmap, and this file uses those numbers:
 [`doc/plans/operation-fafnir-master-roadmap.md` in rtrimble13/fafnir](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-master-roadmap.md).
 
 Status on 2026-12-04: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
-and released, with exit checks waiting for the warehouse; M4b built and released (0.4.0),
-waiting for fafnir's `panel_filings` (3.20.0); M8 built (0.5.0).** The decisions are in
+and released, with exit checks waiting for the warehouse; M4b built and released (0.4.0);
+M8 built and released (0.5.0); manifest contract version 2 and portfolio exposures
+(0.6.0).** The decisions are in
 [`docs/adr/`](docs/adr/README.md).
 
 Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
@@ -24,7 +25,7 @@ scaffolding; R15 skills.
 | M4 | Exposure engine | M1; fafnir M3 | built, released 0.2.0; host checks open |
 | M4b | Point-in-time domestic test in the ESTU | M4; fafnir `panel_filings` | built, released 0.4.0; fafnir read pending (3.20.0) |
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
-| M8 | Diagnostics and analysis library | M5; fafnir M6 | built (0.5.0) |
+| M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
 | M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | not started |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | not started |
 | M12 | Documentation and handover (fu's part) | all | not started |
@@ -161,10 +162,9 @@ Also in 0.4.0, from fafnir's M6 loader: `breached` false where no threshold appl
 only NYSE sessions; a run never publishes and then fails on its state (ADR 0006,
 amendment).
 
-**Pending follow-up (fafnir contract version 2):** add `market_cap` (float64, the cap
-the regression weight is built from) to the exposure file once fafnir's
-`factor-manifest.schema.json` has it, and copy the schema here. Not before: the vendored
-schema is fafnir's.
+**Done in 0.6.0 (fafnir contract version 2, fafnir 3.20.0):** the exposure file carries
+`market_cap`, the cap the row's exposures were standardized with, and fu writes
+`contract_version` 2; the vendored schemas and examples are fafnir's v2 files.
 
 ### M5 — Estimation engine, risk model, run artifacts
 
