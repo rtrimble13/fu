@@ -22,7 +22,7 @@ def manifest() -> dict[str, Any]:
 
 
 def test_fixture_manifest_is_valid() -> None:
-    assert load_manifest(FIXTURE)["contract_version"] == 1
+    assert load_manifest(FIXTURE)["contract_version"] == 2
 
 
 def test_model_is_named_without_fafnirs_model_id(manifest: dict[str, Any]) -> None:
@@ -49,7 +49,7 @@ def test_descriptor_only_run_is_valid(manifest: dict[str, Any]) -> None:
 
 def _break(m: dict[str, Any], how: str) -> None:
     if how == "wrong contract version":
-        m["contract_version"] = 2
+        m["contract_version"] = 3  # neither 1 nor 2
     elif how == "no outputs":
         m["outputs"] = []
     elif how == "lineage without read_at":
@@ -128,7 +128,7 @@ def test_contract_breaches_are_refused(manifest: dict[str, Any], how: str) -> No
 
 
 def test_every_breach_is_reported_not_only_the_first(manifest: dict[str, Any]) -> None:
-    manifest["contract_version"] = 2
+    manifest["contract_version"] = 3
     manifest["outputs"][0]["sha256"] = "abc"
     with pytest.raises(ManifestError) as caught:
         validate_manifest(manifest)

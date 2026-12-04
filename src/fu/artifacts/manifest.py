@@ -29,8 +29,9 @@ from jsonschema import Draft202012Validator
 
 from fu.errors import InputError
 
-#: The contract version this fu writes and reads (the manifest's ``contract_version``).
-CONTRACT_VERSION = 1
+#: The contract version this fu writes (the manifest's ``contract_version``). The vendored
+#: schema also accepts 1, the first layout, so older artifacts still validate.
+CONTRACT_VERSION = 2
 
 #: Datasets that only exist for a model: a descriptor-only run must not list them.
 _MODEL_DATASETS = frozenset(
