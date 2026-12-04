@@ -13,7 +13,7 @@ class ExitCode(IntEnum):
     """The process exit status of every ``fu`` command."""
 
     OK = 0
-    ERROR = 1  # unexpected error, or a command that is not built yet
+    ERROR = 1  # unexpected error
     USAGE = 2  # bad arguments
     INPUT = 3  # input data unavailable or failed validation
     OUTPUT_INVALID = 4  # an output invariant did not hold

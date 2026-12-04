@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import fu
-from fu.cli import PLANNED_COMMANDS, main
+from fu.cli import build_parser, main
 from fu.errors import ExitCode
 
 FIXTURE = Path(__file__).parent / "fixtures" / "factor-manifest.example.json"
@@ -68,11 +68,29 @@ def test_usage_error_exits_2() -> None:
     assert caught.value.code == ExitCode.USAGE
 
 
-@pytest.mark.parametrize("path,milestone", [(p, m) for p, m, _ in PLANNED_COMMANDS])
-def test_unbuilt_commands_say_so_and_never_succeed(
-    path: tuple[str, ...], milestone: str, capsys: pytest.CaptureFixture[str]
+#: Every command ADR 0010 fixes; all built since M10.
+COMMANDS = (
+    ("manifest", "validate"),
+    ("compute",),
+    ("backfill",),
+    ("run", "reproduce"),
+    ("registry", "export"),
+    ("diagnose",),
+    ("factor", "evaluate"),
+    ("factor", "add"),
+    ("factor", "retire"),
+    ("model", "new"),
+    ("model", "publish"),
+    ("index", "rebuild"),
+)
+
+
+@pytest.mark.parametrize("path", COMMANDS)
+def test_every_fixed_command_is_built_and_refuses_unknown_arguments(
+    path: tuple[str, ...], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(["--format", "json", *path, "--anything"]) == ExitCode.ERROR
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["error"]["code"] == "not_implemented"
-    assert milestone in payload["error"]["message"]
+    help_text = build_parser().format_help()
+    assert "not built" not in help_text
+    with pytest.raises(SystemExit) as caught:
+        main(["--format", "json", *path, "--no-such-option"])
+    assert caught.value.code == ExitCode.USAGE

@@ -26,7 +26,7 @@ feature. When in doubt, refuse and explain.
 | Point-in-time domestic test (SEC filer status) in the ESTU | M4b | **built** (0.4.0); fafnir 3.20.0 serves `panel_filings` |
 | Diagnostics and the analysis library | M8 | **built** (0.5.0); portfolio exposures (0.6.0) |
 | Manifest contract version 2 (`market_cap` in exposure files) | — | **built** (0.6.0) |
-| Factor lifecycle commands and skills | M10 | not built |
+| Factor lifecycle commands, the add-factor and retire-factor skills, runbooks | M10 (fu's part) | **built** (0.8.0); an end-to-end run on a real factor is open |
 
 Keep this table current. `ROADMAP.md` has the detail.
 
@@ -90,9 +90,23 @@ fu --format json compute --from D --to D --dsn DSN --sic-map F --industry-map F 
 fu --format json backfill --from D --to D --chunk year ...   # resumable chunks
 fu --format json run reproduce DIR/manifest.json ...          # exit 6 on a mismatch
 fu --format json registry export --sic-map F --industry-map F --out registry.json
+# The factor lifecycle (ADR 0009, amendment); every writing command takes --dry-run
+fu --format json factor add CODE --descriptor D[:W] [--from-module F] --out DIR \
+   [--from D --to D --fixture DIR|--dsn DSN --sic-map F --industry-map F]
+fu --format json factor evaluate --candidate DIR/candidate.parquet --artifact RUN
+fu --format json model new --from us_equity_v1@1 --version 2 [--add DIR/factor.json] \
+   [--remove CODE] [--set P=V] --sic-map F --industry-map F --out models/M-2.json
+fu --format json model publish models/M-2.json --yes    # the owner's decision only
+fu --format json factor retire CODE --registry F --status deprecated|retired \
+   --production-model M [--replacement-model F]         # never purges
+fu --format json index rebuild RUN [RUN ...]            # exit 4 if a level does not follow
 ```
 
-Exit codes: `0` ok · `1` unexpected error, or a command not built yet · `2` usage ·
+Computing commands and `registry export` take `--model-file` for a version `fu model new`
+made. Adding or retiring a factor: the skills in `.claude/skills/add-factor/` and
+`.claude/skills/retire-factor/`, and `docs/runbooks/`.
+
+Exit codes: `0` ok · `1` unexpected error · `2` usage ·
 `3` input unavailable or invalid · `4` output invariant failed · `5` diagnostic
 threshold breached · `6` reproduction mismatch.
 
@@ -123,6 +137,8 @@ src/fu/
   run.py           a run: engine, estimation, risk, indices, artifact; backfill
   state.py         the state a run leaves for the next (ESTU, cross-section, sums)
   reproduce.py     re-run a manifest and compare
+  library.py       the factor lifecycle: factor definitions, research descriptor
+                   modules, model files; factor add/retire, model new/publish, index check
   artifacts/       run artifacts: the writer, the manifest and the vendored schemas;
                    reader.py reads a published artifact back (diagnose, analysis commands)
   diagnostics/     regression.py (generic, no fu imports) and factor.py
@@ -134,6 +150,8 @@ scripts/           bootstrap, install, the version gate, the bump, the golden fi
                    the screening-panel cross-check, the timing run, the ESTU
                    attribute measurement (the M9 pilot gate)
 docs/adr/          decisions; docs/ holds methodology, test strategy, budgets
+docs/runbooks/     adding and retiring a factor, a new model version, reproducing a run
+.claude/skills/    add-factor and retire-factor; host steps go to fafnir's fafnir-factors
 ```
 
 Factor math lives in the library modules, never in `cli.py`. Analysis that a skill or
@@ -155,8 +173,9 @@ amendment).
   chunks; never hold a full exposure history in memory.
 - **Never commit real warehouse data, run artifacts or credentials.** Fixtures are
   synthetic.
-- **Ask before** a hard purge of a factor, anything that changes a published model
-  version, and any change to the manifest contract.
+- **Ask before** publishing a model version (`fu model publish --yes`), promoting one,
+  any full-history load, a hard purge (fafnir's, never fu's), anything that changes a
+  published model version, and any change to the manifest contract.
 - **Before declaring a task done:** `make check` is green, and a change to what ships
   carries its version and `CHANGELOG.md` section.
 

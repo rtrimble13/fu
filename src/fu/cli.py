@@ -6,15 +6,17 @@ exit status follows ``fu.errors.ExitCode``.
 
 Built: ``fu --version`` and ``fu manifest validate`` (M1); ``fu compute``,
 ``fu backfill``, ``fu run reproduce`` and ``fu registry export`` (M5); ``fu diagnose``
-and ``fu factor evaluate`` (M8). Every other
-command exists so the interface is fixed, and reports the milestone that delivers it
-with exit status 1; none of them pretends to work.
+and ``fu factor evaluate`` (M8); the factor lifecycle, ``fu factor add``,
+``fu factor retire``, ``fu model new``, ``fu model publish`` and ``fu index rebuild``
+(M10; ADR 0009, amendment). Every command that writes takes ``--dry-run``.
 
 The computing commands read the warehouse through duk over a database connection
 (``--dsn``), or a directory of Parquet files in the same schemas (``--fixture``), and
-need the industry maps (``--sic-map``, ``--industry-map``; ADR 0004). ``--config`` is a
-JSON object of :class:`fu.model.ModelConfig` scalar fields to override (a research
-model, a test); every value it sets is in the model's hash.
+need the industry maps (``--sic-map``, ``--industry-map``; ADR 0004). The model is
+``us_equity_v1`` version 1 unless ``--model-file`` names a version ``fu model new``
+made. ``--config`` is a JSON object of :class:`fu.model.ModelConfig` scalar fields to
+override (a research model, a test); every value it sets is in the model's hash, and it
+is refused with ``--model-file``: a version's settings are changed by a new version.
 """
 
 from __future__ import annotations
@@ -22,27 +24,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import fields, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 from fu import __version__
-from fu._planned import planned
 from fu.artifacts import load_manifest
 from fu.errors import ExitCode, FuError, InputError, UsageError
 
 Result = dict[str, Any]
-Handler = Callable[[argparse.Namespace], Result]
-
-#: Commands fixed by ADR 0010 and not built yet: (path, milestone, what it will do).
-PLANNED_COMMANDS: tuple[tuple[tuple[str, ...], str, str], ...] = (
-    (("factor", "add"), "M10", "Register a factor and backfill its raw descriptor"),
-    (("factor", "retire"), "M10", "Soft-retire a factor"),
-    (("model", "new"), "M10", "Create a new model version from a configuration"),
-    (("index", "rebuild"), "M10", "Rebuild index levels from stored factor returns"),
-)
 
 
 def _manifest_validate(args: argparse.Namespace) -> Result:
@@ -59,10 +51,29 @@ def _manifest_validate(args: argparse.Namespace) -> Result:
     }
 
 
+def _model_file(args: argparse.Namespace) -> Any:
+    """The model file ``--model-file`` names, or None."""
+    from fu.library import load_model_file
+
+    path = getattr(args, "model_file", None)
+    return None if not path else load_model_file(path)
+
+
 def _config(args: argparse.Namespace) -> Any:
     from fu.model import US_EQUITY_V1, ModelConfig
 
     config: ModelConfig = US_EQUITY_V1
+    held = _model_file(args)
+    if held is not None:
+        from fu.library import check_model_hash
+
+        if args.config:
+            raise UsageError(
+                "--config with --model-file: a model version's settings are not overridden; "
+                "make a new version (fu model new --set)"
+            )
+        check_model_hash(held, *_maps(args))
+        return held.config
     if args.config:
         try:
             doc = json.loads(Path(args.config).read_text(encoding="utf-8"))
@@ -177,7 +188,15 @@ def _registry_export(args: argparse.Namespace) -> Result:
     from fu.run import registry_json
 
     sic_map, industry_map = _maps(args)
-    text = registry_json(_config(args), sic_map, industry_map)
+    held = _model_file(args)
+    extra: dict[str, Any] = {}
+    if held is not None:
+        extra = {
+            "model_status": held.status,
+            "factor_status": held.registry_statuses(),
+            "factor_rows": held.factor_rows,
+        }
+    text = registry_json(_config(args), sic_map, industry_map, **extra)
     doc = json.loads(text)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
@@ -358,11 +377,135 @@ def _evaluation_markdown(name: str, result: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _planned_handler(milestone: str, what: str) -> Handler:
-    def handler(args: argparse.Namespace) -> Result:
-        planned(milestone, what)
+# ---------------------------------------------------------------------------
+# The factor lifecycle (M10; ADR 0009)
+# ---------------------------------------------------------------------------
+def _write_json(path: Path, doc: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-    return handler
+
+def _factor_add(args: argparse.Namespace) -> Result:
+    from fu.library import add_factor, check_model_hash, resolve_model
+
+    base = resolve_model(args.base_model)
+    compute: dict[str, Any] | None = None
+    if args.date_from or args.date_to:
+        if not (args.date_from and args.date_to):
+            raise UsageError("give both --from and --to to compute the factor's history")
+        if not (args.sic_map and args.industry_map):
+            raise UsageError("computing the history needs --sic-map and --industry-map")
+        sic_map, industry_map = _maps(args)
+        check_model_hash(base, sic_map, industry_map)
+        compute = {
+            "source": _source(args),
+            "sic_map": sic_map,
+            "industry_map": industry_map,
+            "start": _day(args.date_from),
+            "end": _day(args.date_to),
+        }
+    elif args.fixture or args.dsn:
+        raise UsageError("a data source without --from/--to computes nothing")
+    return add_factor(
+        args.code,
+        descriptors=args.descriptor,
+        family=args.family,
+        name=args.factor_name or args.code.replace("_", " ").title(),
+        out_dir=Path(args.out),
+        module_path=None if not args.from_module else Path(args.from_module),
+        description=args.description,
+        orthogonalize_against=tuple(args.orthogonalize_against),
+        base=base.config,
+        compute=compute,
+        dry_run=args.dry_run,
+    )
+
+
+def _factor_retire(args: argparse.Namespace) -> Result:
+    from fu.library import resolve_model, retire_factor
+
+    if args.purge:
+        raise UsageError(
+            "fu never purges: a hard purge is fafnir's and the owner's",
+            problems=[
+                "fafnir keeps every factor's registry row; a sync never deletes one",
+                "a superseded model version's files: fafnir factor purge --model M "
+                "--version V --dry-run, then --yes, run by the operator",
+                "see docs/runbooks/retire-factor.md, 'Hard purge'",
+            ],
+        )
+    replacement = None if not args.replacement_model else resolve_model(args.replacement_model)
+    result = retire_factor(
+        args.code,
+        registry_path=Path(args.registry),
+        status=args.status,
+        production=resolve_model(args.production_model),
+        replacement=replacement,
+    )
+    doc = result.pop("registry")
+    if args.out and not args.dry_run:
+        _write_json(Path(args.out), doc)
+    return {
+        **result,
+        "out": args.out,
+        "dry_run": args.dry_run,
+        **({} if args.out else {"registry": doc}),
+    }
+
+
+def _model_new(args: argparse.Namespace) -> Result:
+    from fu.estimation import model_factors
+    from fu.library import check_model_hash, new_model, resolve_model
+    from fu.run import bind_maps, registry_document
+
+    sic_map, industry_map = _maps(args)
+    out = Path(args.out)
+    source = resolve_model(args.source)
+    check_model_hash(source, sic_map, industry_map)
+    made, result = new_model(
+        source,
+        version=args.model_version,
+        name=args.model_name,
+        add=[Path(p) for p in args.add],
+        remove=list(args.remove),
+        sets=list(args.set),
+        sic_map=sic_map,
+        industry_map=industry_map,
+        out=out,
+        dry_run=True,  # written below, once the registry file is built and checked
+    )
+    bound = bind_maps(made.config, sic_map, industry_map)
+    doc = registry_document(
+        bound,
+        model_factors(bound, industry_map.industries),
+        model_status="draft",
+        factor_status=made.registry_statuses(),
+        factor_rows=made.factor_rows,
+    )
+    registry_out = (
+        Path(args.registry_out) if args.registry_out else out.with_suffix(".registry.json")
+    )
+    if not args.dry_run:
+        made.write(out)
+        _write_json(registry_out, doc)
+    return {**result, "dry_run": args.dry_run, "registry": str(registry_out)}
+
+
+def _model_publish(args: argparse.Namespace) -> Result:
+    from fu.library import publish_model
+
+    if not args.dry_run and not args.yes:
+        raise UsageError(
+            "publishing a model version is the owner's decision and is never undone: "
+            "run with --dry-run, then with --yes once the owner has approved"
+        )
+    return publish_model(Path(args.path), dry_run=args.dry_run)
+
+
+def _index_rebuild(args: argparse.Namespace) -> Result:
+    from fu.library import rebuild_indices
+
+    return rebuild_indices([Path(p) for p in args.artifacts])
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -370,7 +513,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="fu",
         description="Barra-style cross-sectional equity factor modelling on fafnir data.",
         epilog=(
-            "Exit status: 0 ok; 1 unexpected error or command not built; 2 usage; "
+            "Exit status: 0 ok; 1 unexpected error; 2 usage; "
             "3 input unavailable or invalid; 4 output invariant failed; "
             "5 diagnostic threshold breached; 6 reproduction mismatch."
         ),
@@ -403,6 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--sic-map", required=True, help="the SIC to Fama-French 49 file")
         sub.add_argument("--industry-map", required=True, help="Fama-French to model industry")
         sub.add_argument("--config", help="JSON object of model settings to override")
+        sub.add_argument("--model-file", help="a model version fu model new made")
         sub.add_argument("--state-dir", required=True, help="where runs store their state")
         if out:
             sub.add_argument("--out", required=True, help="directory artifacts are published in")
@@ -450,6 +594,7 @@ def build_parser() -> argparse.ArgumentParser:
     reg.add_argument("--sic-map", required=True)
     reg.add_argument("--industry-map", required=True)
     reg.add_argument("--config", help="JSON object of model settings to override")
+    reg.add_argument("--model-file", help="a model version fu model new made")
     reg.add_argument("--out", help="file to write; without it the document is printed")
     reg.set_defaults(handler=_registry_export, name="registry export")
 
@@ -475,17 +620,99 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--report", help="also write a Markdown report here")
     evaluate.set_defaults(handler=_factor_evaluate, name="factor evaluate")
 
-    for path, milestone, what in PLANNED_COMMANDS:
-        text = f"{what} (not built: milestone {milestone})"
-        if len(path) == 1:
-            sub = top.add_parser(path[0], help=text)
-        else:
-            sub = group(path[0], group_help[path[0]]).add_parser(path[1], help=text)
-        # Arguments are defined with the command, in its milestone; accept anything
-        # now so that a caller gets "not built" and not a misleading usage error.
-        sub.set_defaults(
-            handler=_planned_handler(milestone, what), name=" ".join(path), planned=True
-        )
+    add = group("factor", group_help["factor"]).add_parser(
+        "add", help="Define a research factor; optionally compute its history (no model changes)"
+    )
+    add.add_argument("code", help="the factor's code (lower case, digits, _)")
+    add.add_argument(
+        "--descriptor",
+        action="append",
+        default=[],
+        required=True,
+        help="CODE[:WEIGHT], repeated; weights equal when none is given, else summing to 1",
+    )
+    add.add_argument("--from-module", help="a Python file registering the new descriptors")
+    add.add_argument("--family", choices=("style", "technical", "fundamental"), default="style")
+    add.add_argument("--name", dest="factor_name", help="display name (default: from the code)")
+    add.add_argument("--description")
+    add.add_argument(
+        "--orthogonalize-against", action="append", default=[], help="a style, repeated"
+    )
+    add.add_argument(
+        "--base-model",
+        default="us_equity_v1@1",
+        help="the model whose ESTU and styles the history is computed with (NAME@VERSION "
+        "or a model file); only read",
+    )
+    add.add_argument("--out", required=True, help="directory for the definition and files")
+    add.add_argument("--from", dest="date_from", help="first date of the history to compute")
+    add.add_argument("--to", dest="date_to", help="last date of the history to compute")
+    add.add_argument("--fixture", help="read Parquet files in the bulk reads' schemas")
+    add.add_argument("--dsn", help="read the warehouse through duk over this connection")
+    add.add_argument("--sic-map", help="the SIC to Fama-French 49 file")
+    add.add_argument("--industry-map", help="Fama-French to model industry")
+    add.add_argument("--dry-run", action="store_true", help="check and compute; write nothing")
+    add.set_defaults(handler=_factor_add, name="factor add")
+
+    retire = group("factor", group_help["factor"]).add_parser(
+        "retire", help="Soft-retire a factor: the registry change, lineage kept"
+    )
+    retire.add_argument("code")
+    retire.add_argument(
+        "--registry", required=True, help="a registry file holding the factor's row"
+    )
+    retire.add_argument("--status", required=True, choices=("deprecated", "retired"))
+    retire.add_argument(
+        "--production-model",
+        required=True,
+        help="the production model version (duk factor models): NAME@VERSION or a model file",
+    )
+    retire.add_argument(
+        "--replacement-model", help="the new version without the factor (fu model new --remove)"
+    )
+    retire.add_argument("--out", help="registry file to write; without it the change is printed")
+    retire.add_argument("--purge", action="store_true", help="refused: says how a purge is done")
+    retire.add_argument("--dry-run", action="store_true", help="check; write nothing")
+    retire.set_defaults(handler=_factor_retire, name="factor retire")
+
+    new = group("model", group_help["model"]).add_parser(
+        "new", help="Make a new draft model version from an existing one"
+    )
+    new.add_argument("--from", dest="source", required=True, help="NAME@VERSION or a model file")
+    new.add_argument("--version", dest="model_version", required=True, help="the new version")
+    new.add_argument("--name", dest="model_name", help="the new name (default: the source's)")
+    new.add_argument(
+        "--add", action="append", default=[], help="a factor.json from fu factor add, repeated"
+    )
+    new.add_argument("--remove", action="append", default=[], help="a style code, repeated")
+    new.add_argument(
+        "--set", action="append", default=[], help="PARAM=VALUE (or estu.PARAM=VALUE), repeated"
+    )
+    new.add_argument("--sic-map", required=True)
+    new.add_argument("--industry-map", required=True)
+    new.add_argument("--out", required=True, help="the model file to write")
+    new.add_argument(
+        "--registry-out", help="the registry file to write (default: OUT with .registry.json)"
+    )
+    new.add_argument("--dry-run", action="store_true", help="check and hash; write nothing")
+    new.set_defaults(handler=_model_new, name="model new")
+
+    pub = group("model", group_help["model"]).add_parser(
+        "publish", help="Mark a draft model file published (the owner's decision)"
+    )
+    pub.add_argument("path", help="the model file")
+    pub.add_argument("--dry-run", action="store_true")
+    pub.add_argument("--yes", action="store_true", help="publish it: the owner has approved")
+    pub.set_defaults(handler=_model_publish, name="model publish")
+
+    rebuild = group("index", group_help["index"]).add_parser(
+        "rebuild",
+        help="Rechain index levels from the runs' factor returns and compare (exit 4 on a "
+        "difference); writes nothing",
+    )
+    rebuild.add_argument("artifacts", nargs="+", help="run artifacts of one model version")
+    rebuild.set_defaults(handler=_index_rebuild, name="index rebuild")
+
     return parser
 
 
@@ -507,9 +734,7 @@ def _emit(fmt: str, payload: Result) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run ``fu``; return the exit status."""
     parser = build_parser()
-    args, extra = parser.parse_known_args(argv)  # exits 2 on a usage error
-    if extra and not getattr(args, "planned", False):
-        parser.error("unrecognized arguments: " + " ".join(extra))
+    args = parser.parse_args(argv)  # exits 2 on a usage error
     base: Result = {"command": args.name, "fu_version": __version__}
     try:
         result = args.handler(args)
@@ -521,6 +746,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         error = {"code": "not_implemented", "message": str(exc)}
         _emit(args.format, {**base, "status": "error", "error": error})
         return int(ExitCode.ERROR)
+    clash = sorted(set(result) & {"command", "fu_version", "status", "error"})
+    if clash:  # a handler's key would overwrite the envelope's: a defect, never emitted
+        error = {"code": "output_invariant", "message": f"result keys {clash} are reserved"}
+        _emit(args.format, {**base, "status": "error", "error": error})
+        return int(ExitCode.OUTPUT_INVALID)
     _emit(args.format, {**base, "status": "ok", **result})
     return int(ExitCode.OK)
 

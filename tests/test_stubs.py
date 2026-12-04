@@ -10,14 +10,14 @@ import pytest
 
 
 def test_no_library_module_still_holds_a_planned_stub() -> None:
-    """Every library module is built (M1 to M8); the CLI's planned commands remain.
+    """Every module and command is built (M1 to M10).
 
     A module that is not built raises through ``fu._planned.planned`` naming its
-    milestone; once built, nothing in the library may still call it.
+    milestone; once built, nothing in the package may still call it.
     """
     root = Path(importlib.import_module("fu").__file__).parent  # type: ignore[arg-type]
     for path in root.rglob("*.py"):
-        if path.name in ("_planned.py", "cli.py"):
+        if path.name == "_planned.py":
             continue
         text = path.read_text()
         assert "planned(" not in text, path

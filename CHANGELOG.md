@@ -7,6 +7,45 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+M10, fu's part: the factor lifecycle (ADR 0009 and ADR 0010, amendments). No computed
+value changes: no existing model's hash moves (a test holds `us_equity_v1` version 1 to
+its hash), and the golden outputs are unchanged.
+
+- `fu factor add CODE --descriptor D[:W] ... [--from-module FILE]`: defines a research
+  factor from library descriptors or a descriptor module outside the package. Declared
+  inputs are checked against what `fu.data` reads and the lookback against the
+  engine's 252 sessions; the module's sha256 is recorded. With `--from/--to` and a data
+  source it computes the raw descriptors and the exposure (standardized on the ESTU, as
+  in a new model version) into `descriptors.parquet` and `candidate.parquet`, ready for
+  `fu factor evaluate`. It writes a factors-only registry file (status `research`):
+  syncing it changes no model version.
+- `fu model new --from NAME@VERSION|FILE --version V [--add FACTOR.json] [--remove CODE]
+  [--set PARAM=VALUE]`: a draft model file (the full configuration, its hash, its
+  predecessor) and its registry file. Refuses editing a version: the source's own
+  version, a published output file, an unchanged configuration.
+- `fu model publish FILE --yes`: marks a draft published (the owner's decision); a
+  version using a research module is refused.
+- `fu factor retire CODE --status deprecated|retired`: the registry change that
+  soft-retires a factor. A factor of the production model is refused unless a
+  replacement version without it is named, and then only deprecated. `--purge` refuses:
+  the hard purge is fafnir's operator command.
+- `fu index rebuild RUN ...`: rechains index levels from the runs' stored factor returns
+  and reports any that differ (exit 4). A consistency check; it writes nothing.
+- `--model-file` on `compute`, `backfill`, `run reproduce` and `registry export`; a
+  model file is checked against its recorded hash on every use, and `--config` is
+  refused beside it.
+- `fu registry export` writes the model's status and each factor's status (a factor a
+  draft adds is a `candidate`).
+- `ModelConfig.descriptor_modules`: research modules a model uses, in its hash; left out
+  of the configuration when empty.
+- A command's result can no longer overwrite the JSON envelope's `status`; the planned
+  command stubs are gone (every command ADR 0010 fixes is built).
+- Skills: `.claude/skills/add-factor/` and `.claude/skills/retire-factor/`, with
+  references. Runbooks: `docs/runbooks/` (add a factor, retire a factor, a new model
+  version, reproduce a run).
+
 ## [0.7.0] - 2026-12-04
 
 Fixes from the independent audit of the estimation code before the backfill (the M9

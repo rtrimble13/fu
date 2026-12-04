@@ -131,8 +131,14 @@ def bind_maps(config: ModelConfig, sic_map: SicMap, industry_map: IndustryMap) -
     return replace(config, sic_map_sha256=sic_map.sha256, industry_map_sha256=ind_sha)
 
 
-def model_entry(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> dict[str, Any]:
-    """The model as the registry file carries it, with its ``config_hash``."""
+def model_entry(
+    config: ModelConfig, factors: tuple[FactorSpec, ...], status: str = "draft"
+) -> dict[str, Any]:
+    """The model as the registry file carries it, with its ``config_hash``.
+
+    ``status`` is the file's: ``draft`` or ``published`` (fafnir's registry schema).
+    ``production`` and ``superseded`` are set by fafnir, never by a file.
+    """
     entries = []
     for pos, f in enumerate(factors):
         entry: dict[str, Any] = {
@@ -153,7 +159,7 @@ def model_entry(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> dict[st
         "version": config.version,
         "model_family": config.model_family,
         "start_date": config.start_date,
-        "status": "draft",
+        "status": status,
         "config": config.as_config(),
         "factors": entries,
         "indices": [
@@ -170,13 +176,29 @@ def model_entry(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> dict[st
     return model
 
 
-def registry_document(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> dict[str, Any]:
-    """The file ``fafnir factor registry sync`` reads: the factors and this model."""
+def registry_document(
+    config: ModelConfig,
+    factors: tuple[FactorSpec, ...],
+    *,
+    model_status: str = "draft",
+    factor_status: dict[str, str] | None = None,
+    factor_rows: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The file ``fafnir factor registry sync`` reads: the factors and this model.
+
+    Every factor of the model is ``active`` unless ``factor_status`` says otherwise (a
+    factor a draft model version adds is a ``candidate``; ADR 0009). ``factor_rows``
+    gives the library row of a factor fu does not define in ``fu.descriptors`` (a
+    research factor ``fu factor add`` defined): its name, family, definition and inputs.
+    """
     from jsonschema import Draft202012Validator
+
+    factor_status = factor_status or {}
+    factor_rows = factor_rows or {}
 
     version, sha = code_version(allow_dirty=True)
     families = {"market": "market", "industry": "industry", "style": "style"}
-    factor_rows = []
+    rows: list[dict[str, Any]] = []
     for f in factors:
         if f.role == "style":
             style = config.style(f.code)
@@ -193,8 +215,10 @@ def registry_document(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> d
             )
         else:
             reads, description, ref = [], "Market: every security has exposure 1", "fu.estimation"
-        factor_rows.append(
-            {
+        if f.code in factor_rows:
+            row = dict(factor_rows[f.code])
+        else:
+            row = {
                 "code": f.code,
                 "name": f.name,
                 "description": description,
@@ -204,14 +228,14 @@ def registry_document(config: ModelConfig, factors: tuple[FactorSpec, ...]) -> d
                 "inputs": {"reads": reads},
                 "lookback_sessions": None,
                 "first_observed_date": None,
-                "status": "active",
             }
-        )
+        row["status"] = factor_status.get(f.code, "active")
+        rows.append(row)
     doc = {
         "registry_version": 1,
         "generated_by": {"fu_version": version, "fu_git_sha": sha},
-        "factors": factor_rows,
-        "models": [model_entry(config, factors)],
+        "factors": rows,
+        "models": [model_entry(config, factors, model_status)],
     }
     errors = sorted(Draft202012Validator(registry_schema()).iter_errors(doc), key=str)
     if errors:
@@ -1100,10 +1124,24 @@ def _exit_table(
     return pa.table(data, schema=schema)
 
 
-def registry_json(config: ModelConfig, sic_map: SicMap, industry_map: IndustryMap) -> str:
+def registry_json(
+    config: ModelConfig,
+    sic_map: SicMap,
+    industry_map: IndustryMap,
+    *,
+    model_status: str = "draft",
+    factor_status: dict[str, str] | None = None,
+    factor_rows: dict[str, dict[str, Any]] | None = None,
+) -> str:
     """The registry file's text for this model, maps bound."""
     bound = bind_maps(config, sic_map, industry_map)
-    doc = registry_document(bound, model_factors(bound, industry_map.industries))
+    doc = registry_document(
+        bound,
+        model_factors(bound, industry_map.industries),
+        model_status=model_status,
+        factor_status=factor_status,
+        factor_rows=factor_rows,
+    )
     return json.dumps(doc, indent=2, sort_keys=True) + "\n"
 
 
