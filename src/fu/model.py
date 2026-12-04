@@ -97,6 +97,11 @@ class DelistingRule:
     distressed_nasdaq: float = -0.55
     merger: float = 0.0
     unknown: float = -0.30
+    #: How long a security that left the coverage universe keeps its last cross-section
+    #: row, waiting for its imputed delisting return (sessions). The return lands when
+    #: the delisting is known, which can be after coverage ended (the audit before M9,
+    #: finding C1); within this many sessions it still enters the regression.
+    carry_sessions: int = 252
 
 
 @dataclass(frozen=True)
@@ -133,6 +138,13 @@ class ModelConfig:
     #: A style with fewer observed ESTU values than this on a date is absent that date:
     #: too few to standardize or to impute from.
     min_style_observations: int = 30
+    #: Imputing a style's missing values needs at least this many observed ESTU values
+    #: per parameter of the imputation regression: the Size slope plus one level per
+    #: industry present among the fitted rows (an industry with no observed name is not
+    #: a parameter; its names take the average industry term). Below that the style is
+    #: absent that date, never filled from a thin fit (the owner's decision on the
+    #: audit's minor finding 1, 2026-12-04; ADR 0005, amendment).
+    min_obs_per_imputation_parameter: int = 10
     #: The style list and each style's descriptor weights (ADR 0005).
     styles: tuple[Style, ...] = (
         Style("size", (("log_cap", 1.0),)),

@@ -23,7 +23,7 @@ market cap at ``t-1``, and ``c`` for each present industry's share of the regres
 rows' market cap. The market column equals the sum of the industry columns, so the
 problem is made unique by the constraint ``sum_i c_i f_i = 0``. ``R`` expresses the
 constrained factor returns in terms of an unconstrained set ``g`` by eliminating the
-last present industry: ``f = R g``. Then::
+present industry with the largest cap share: ``f = R g``. Then::
 
     M     = R' X' W X R
     g     = M^-1 R' X' W r
@@ -34,9 +34,10 @@ weighted residual sum of squares over ``n - p`` (``p`` the columns of ``X R``). 
 assume the weights capture the specific variance's dependence on size; they are not
 heteroskedasticity-robust, and the diagnostics (M8) report how well that holds.
 
-The condition number reported is that of ``M``, the restricted normal matrix: the
-unrestricted ``X' W X`` is singular by construction (the market column is the sum of the
-industry columns).
+The condition number reported is that of ``M``, the restricted normal matrix (the
+unrestricted ``X' W X`` is singular by construction: the market column is the sum of the
+industry columns), after scaling ``M`` to a unit diagonal, so it measures collinearity
+and not units or the choice of eliminated industry (:func:`scaled_condition`).
 """
 
 from __future__ import annotations
@@ -150,6 +151,19 @@ class Design:
     present_styles: np.ndarray
 
 
+def scaled_condition(normal: FloatArray) -> float:
+    """The condition number of ``normal`` scaled to a unit diagonal.
+
+    ``D^-1/2 M D^-1/2`` with ``D`` the diagonal of ``M``: the condition number no longer
+    depends on the columns' units or on which industry the constraint eliminated, only
+    on how close the regressors are to collinear (the audit before M9, finding M1).
+    """
+    d = np.sqrt(np.diag(normal))
+    if not np.all(d > 0):
+        return float("inf")
+    return float(np.linalg.cond(normal / np.outer(d, d)))
+
+
 def _absent_result(n: int, k: int, codes: list[str], note: str, n_estu: int) -> DayResult:
     nan = np.full(k, np.nan)
     return DayResult(
@@ -227,14 +241,20 @@ def estimate_day(
         x_full[j, ind_col[int(i)]] = 1.0
     x_full[:, 1 + len(present_ind) :] = xs.exposures[np.ix_(idx, present_styles)]
 
-    # The constraint, sum_i c_i f_i = 0, by eliminating the last present industry.
+    # The constraint, sum_i c_i f_i = 0, by eliminating the present industry with the
+    # largest cap share (the first such in the map's order on a tie). Eliminating a
+    # small one divides by its share and inflates the restricted normal matrix: the
+    # factor returns lose precision and the condition number depends on how the
+    # industries happen to be ordered (the audit before M9, finding M1).
     shares = np.array([cap[xs.industry[idx] == i].sum() for i in present_ind]) / cap.sum()
+    m = len(present_ind)
+    e = int(np.argmax(shares))
+    kept = [j for j in range(m) if j != e]
     restrict = np.zeros((p_full, p))
     restrict[0, 0] = 1.0
-    m = len(present_ind)
-    for j in range(m - 1):
-        restrict[1 + j, 1 + j] = 1.0
-        restrict[m, 1 + j] = -shares[j] / shares[m - 1]
+    for col, j in enumerate(kept, start=1):
+        restrict[1 + j, col] = 1.0
+        restrict[1 + e, col] = -shares[j] / shares[e]
     for j in range(len(present_styles)):
         restrict[1 + m + j, m + j] = 1.0
 
@@ -249,7 +269,7 @@ def estimate_day(
         out = _absent_result(n, k, codes, "the restricted normal matrix is singular", n_estu)
         out.screened = screened
         return out
-    condition = float(np.linalg.cond(normal))
+    condition = scaled_condition(normal)
     y = r[idx]
     g = normal_inv @ (aw.T @ y)
     f_present = restrict @ g

@@ -108,12 +108,16 @@ class Context:
 
     # ---- fundamentals ------------------------------------------------------------
     def fundamental(self, name: str, age: str = "stock") -> np.ndarray:
-        """A fundamental field on the output rows, missing where too old."""
+        """A fundamental field on the output rows, missing where its own value is too old.
+
+        ``age`` names the limit that applies (``annual`` for the growth fields, else the
+        statement limit); the age compared is the field's own, never its kind's newest.
+        """
         f = self.fundamentals
         values = f.fields[name][self.out_rows]
-        ages = {"flow": f.flow_age, "stock": f.stock_age, "annual": f.annual_age}[age]
+        own = f.ages[name][self.out_rows]
         limit = self.max_annual_age_days if age == "annual" else self.max_statement_age_days
-        ok = np.isfinite(ages[self.out_rows]) & (ages[self.out_rows] <= limit)
+        ok = np.isfinite(own) & (own <= limit)
         return np.where(ok, values, np.nan)
 
     @cached_property

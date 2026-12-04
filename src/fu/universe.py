@@ -5,7 +5,7 @@ ETF, has a market cap from a bar at most ``max_stale_sessions`` old, has some st
 known by ``t``, and has not delisted before ``t``.
 
 **ESTU**: reviewed on the last session of each month with data known that day, then
-fixed until the next review; a security leaves the day after its delisting date. The
+fixed until the next review; a security leaves on the session after its delisting date. The
 size rule has hysteresis, so membership carries from one review to the next in an
 :class:`EstuState`. A run with no stored state seeds the rule at the first review whose
 frame holds a full trading window before it.

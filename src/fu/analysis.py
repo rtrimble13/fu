@@ -39,10 +39,23 @@ from scipy import stats
 
 FloatArray = np.ndarray
 
-#: Daily reconciliation tolerance of attribution: exposures are stored as float32, so
-#: recomputing a fitted return from the file differs from the regression's own
-#: (float64) by about 1e-7 of a factor return.
+#: The linked contributions must equal the period's return within this, once the daily
+#: rounding is set aside (Carino linking is exact; a miss is a defect). Each day is held
+#: to a bound derived from the stored exposures' float32 precision instead of a fixed
+#: number: a crisis-sized day can leave 1e-8 unexplained with nothing wrong (the audit
+#: before M9, minor finding 5).
 ATTRIBUTION_TOLERANCE = 1e-8
+#: Unit roundoff of the float32 exposures a run artifact stores (2**-24), doubled.
+FLOAT32_ROUNDING = 2.0**-23
+
+
+class ReconciliationError(ValueError):
+    """Contributions that do not add up to the return they explain.
+
+    Reconciliation is an invariant (ADR 0008): a break beyond what the stored
+    exposures' float32 rounding can explain is a defect in the inputs (exposures,
+    returns or factor returns from different runs or dates), never a figure to report.
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +269,17 @@ def performance_attribution(
         rec["specific"] = specific
         rec["unattributed"] = unattr
         rec["error"] = total - float(contrib.sum()) - specific - unattr
+        # What the stored exposures' float32 rounding can leave unexplained: each
+        # exposure is off by at most its unit roundoff, so the day's factor part by at
+        # most this (plus float64 summation noise). Anything beyond it is a defect.
+        scale_d = float(np.sum(np.abs(wa)[:, None] * np.abs(x_rows) * np.abs(np.nan_to_num(f))))
+        rec["rounding_bound"] = FLOAT32_ROUNDING * scale_d + 1e-15 * (1.0 + abs(total))
+        if abs(rec["error"]) > rec["rounding_bound"]:
+            raise ReconciliationError(
+                f"attribution on {t}: factor, specific and unattributed parts miss the "
+                f"return by {rec['error']:.3e}, beyond the stored exposures' rounding "
+                f"({rec['rounding_bound']:.3e}); the inputs do not belong together"
+            )
         records.append(rec)
 
     if not records:
@@ -276,6 +300,11 @@ def performance_attribution(
     # rounding, linked (``rounding``); with it, the linking itself must be exact.
     rounding = float(np.dot(scale, daily["error"].to_numpy()))
     linked_error = linked_total - sum(groups.values())
+    if abs(linked_error - rounding) > ATTRIBUTION_TOLERANCE:
+        raise ReconciliationError(
+            f"the linked contributions miss the period's return by "
+            f"{linked_error - rounding:.3e} beyond the daily rounding"
+        )
     pr = float(np.prod(1.0 + portfolio) - 1.0)
     br = None if bench is None else float(np.prod(1.0 + bench) - 1.0)
 
@@ -313,6 +342,7 @@ def performance_attribution(
             "rounding": rounding,
             "linking_error": float(linked_error - rounding),
             "tolerance": ATTRIBUTION_TOLERANCE,
+            "daily_rounding_bound": float(daily["rounding_bound"].max()),
         },
         limitations=limitations,
     )

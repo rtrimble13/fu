@@ -42,7 +42,8 @@ r_n(t) = f_mkt(t) + sum_i X_n,i(t-1) f_i(t) + sum_s X_n,s(t-1) f_s(t) + u_n(t)
   AMEX, in USD, with a 20-day median price of at least $1, at least 60 sessions of history, trading on at
   least 90% of the last 63 sessions, a point-in-time industry, and size inside the names
   making up the top 98% of eligible market cap (leaving beyond 99%). Reviewed on the last
-  session of each month.
+  session of each month. A delisted security is a member of both universes through its
+  delisting date and leaves on the next session.
 - **Domestic filer**, point in time: on a review date, a security is a domestic filer
   when its latest EDGAR filing of either family, filed on or before that date, is a
   10-K or 10-Q form (10-K, 10-K405, 10-KSB, 10-KSB40, 10-KT, 10-Q, 10-QSB, 10-QT and
@@ -60,7 +61,16 @@ Details and reasons: [ADR 0003](adr/0003-universe-and-point-in-time-rules.md).
 - Prices, market cap, corporate actions, classification and SEC filer status are read
   as of the date.
 - A delisted security receives one imputed final return, by a rule based on the recorded
-  reason for delisting. Imputed returns are flagged.
+  reason for delisting. Imputed returns are flagged. The return lands on the first
+  session on or after the later of the delisting date and the vendor's terminal event,
+  which can be after the security has left the coverage universe; its last covered row
+  (exposures, industry, cap, ESTU membership, specific risk) is kept for up to 252
+  sessions so the return always meets the cross-section it belongs to, and a return
+  with no such row is counted, never dropped
+  ([ADR 0003, amendment](adr/0003-universe-and-point-in-time-rules.md#amendment-2026-12-04-the-audit-before-the-backfill)).
+- Every fundamental value is aged by its own fiscal date: one item last reported years
+  ago is not used because another item of the same statement is current
+  ([ADR 0005, amendment](adr/0005-v1-factor-set-and-history-start.md#amendment-2026-12-04-the-audit-before-the-backfill)).
 - Changing any input dated after `t` must not change any output for `t` or earlier. This
   is tested.
 
@@ -105,7 +115,13 @@ is part of the model configuration, which names it for every style
 ([ADR 0006, amendment](adr/0006-data-through-duk-results-as-run-artifacts.md#amendment-2026-12-03-what-building-the-run-fixed),
 item 4). Nonlinear Size is the cube of the standardized Size exposure. A style
 with fewer than 30 observed ESTU values on a date is absent that date: missing, reported,
-never filled with a default.
+never filled with a default. So is a style with values to impute when fewer than 10
+observed ESTU values per parameter can fit the imputation regression, the parameters
+being the Size slope plus one level per industry present among those values (an
+industry with no observed value is not one: its names take the average industry term).
+A thin fit would give noisy fills, collinear with Size and industry, whose error leaks
+into those factors' returns; the style is absent instead, never half-filled
+([ADR 0005, amendment](adr/0005-v1-factor-set-and-history-start.md#amendment-2026-12-04-the-audit-before-the-backfill)).
 
 **Diagnostic rows.** Every row of a run's `diagnostic.parquet` says whether it breached
 a threshold. A statistic with no threshold has `threshold` null and `breached` false,
@@ -122,14 +138,18 @@ universe's, so raw descriptors stay model-independent.
 Weighted least squares on the ESTU with weights proportional to the square root of market
 cap at `t-1`. The market and industry columns are collinear, so the solution is made
 unique by requiring the cap-weighted industry factor returns to sum to zero, the shares
-being each industry's part of the regression rows' cap. Outputs per day: factor returns
-with classical WLS standard errors and t-statistics, specific returns, the number of
-observations, R-squared, adjusted R-squared and the condition number of the restricted
-normal matrix.
+being each industry's part of the regression rows' cap. The constraint eliminates the
+industry with the largest cap share that day (dividing by a small share loses
+precision). Outputs per day: factor returns with classical WLS standard errors and
+t-statistics, specific returns, the number of observations, R-squared, adjusted
+R-squared and the condition number of the restricted normal matrix scaled to a unit
+diagonal, so it measures collinearity, not units
+([ADR 0002, amendment](adr/0002-the-model.md#amendment-2026-12-04-the-audit-before-the-backfill)).
 
 The regression takes one-session total returns only. A return at or below -100% or above
 +500% is screened out as a data error and flagged; a return spanning a halt is left out;
-an imputed delisting return enters on the session it is placed. A factor the day cannot
+an imputed delisting return enters on the session it is placed, with its security's
+last covered row when it has left the coverage universe. A factor the day cannot
 estimate (a style with no exposures, an industry with no regression member) is absent
 that day and reported, never zero. Every covered security gets a specific return; a
 security that leaves the coverage universe on a day it had a return gets an exit row
@@ -150,8 +170,11 @@ the factor is absent its level is carried and its return is null.
   complete sessions (every factor estimated); produced once 252 complete sessions exist.
   Positive semi-definite by construction.
 - Specific risk: exponentially weighted squared specific returns, 84-session half-life,
-  from 63 returns; below that, a structural forecast from a regression of log
-  volatility on exposures and industry, flagged.
+  used once the decayed weight of a security's returns reaches that of 63 consecutive
+  recent sessions (`sum lambda^age >= (1 - lambda^63) / (1 - lambda)`); below that,
+  including after a long gap, a structural forecast from a regression of log
+  volatility on exposures and industry, flagged
+  ([ADR 0007, amendment](adr/0007-simple-risk-model.md#amendment-2026-12-04-the-audit-before-the-backfill-the-owners-decisions)).
 - Security covariance: `X F X' + D`.
 
 Both are recursive: a run stores its sums, and the next run starts from them
@@ -168,7 +191,11 @@ rates, collinearity (variance inflation), persistence and turnover; residual
 heteroskedasticity (Koenker's Breusch-Pagan), influence (Cook's distance), the industry
 constraint and the pure-factor portfolios' exposures; each factor's t-statistics,
 volatility, autocorrelation and cumulative return; index consistency; and bias
-statistics for the factors and two test portfolios. Thresholds are a versioned
+statistics for the factors and two test portfolios. The test portfolios are the
+previous close's ESTU, weighted by the previous close's cap or equally, whether or not
+a member has a return at `t`; an imputed delisting return counts, a member with no
+usable return adds nothing and its weight is reported, and a session where that weight
+exceeds 5% is left out and counted. Thresholds are a versioned
 diagnostics configuration, outside the model's hash and inside the run's identity;
 `fu diagnose` lists breaches and exits 5
 ([ADR 0008, amendment](adr/0008-diagnostics-and-analysis-library.md#amendment-2026-12-03-what-building-the-diagnostics-and-the-analysis-library-fixed)).
@@ -178,8 +205,11 @@ diagnostics configuration, outside the model's hash and inside the run's identit
 - **Performance attribution.** Weights at the close of `d` earn the returns over the
   next session. Each day the held names are attributed (factor exposures times factor
   returns, plus specific returns), unattributed (a return with no specific return) or
-  missing (no return); the parts add to the portfolio's return each day, within 1e-8
-  (the exposures are stored as float32). Days are linked by Carino's method:
+  missing (no return); the parts add to the portfolio's return each day within the
+  bound the float32 exposures' rounding implies (`2^-23 sum_i |a_i| sum_j |x_ij f_j|`),
+  and the linked parts to the period's return within 1e-8 once that rounding is set
+  aside; a break beyond either raises `ReconciliationError` rather than being reported
+  ([ADR 0008, amendment](adr/0008-diagnostics-and-analysis-library.md#amendment-2026-12-04-the-audit-before-the-backfill)). Days are linked by Carino's method:
   `k_t = ln(1 + R_t) / R_t`, `K = ln(1 + R) / R`, contributions scaled by `k_t / K`;
   for an active return, `(ln(1 + R_p) - ln(1 + R_b)) / (R_p - R_b)` in both places. The
   linked parts add to the compounded (or active) return exactly. Carino re-weights days

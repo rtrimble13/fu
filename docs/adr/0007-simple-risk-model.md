@@ -114,3 +114,27 @@ item 6):
   stored history is the model-health review's (M11), from fafnir's stored factor
   returns and covariances.
 
+## Amendment 2026-12-04: the audit before the backfill (the owner's decisions)
+
+From an independent audit of fu 0.5.0's estimation code before the backfill (ROADMAP, the M9 gate); both items were decided by the owner on 2026-12-04.
+
+1. **Own-history specific risk needs recent observations.** A security's own EWMA is used
+   when the decayed weight of its specific returns reaches that of 63 consecutive
+   sessions ending today: `sum of lambda^age >= (1 - lambda^63) / (1 - lambda)`, with
+   `lambda = 0.5^(1/84)` (about 45.7 sessions' worth). Otherwise the structural fallback
+   scores it, flagged. Counting lifetime observations, as before, treated 63 returns
+   years ago as an own history after a long gap; now such a security uses the fallback
+   until recent returns rebuild the weight. Old returns still count, decayed: 100 returns
+   500 sessions ago weigh about one observation.
+2. **The bias test portfolios are chosen at the previous close only.** Members are the
+   ESTU names at the previous close with a cap, an industry, exposures and a specific-risk
+   forecast, weighted by the previous close's cap (or equally); never by whether they
+   have a return at `t`. An imputed delisting return counts, so failures are in the
+   realized return (leaving them out flattered the statistic most in a crisis). A member
+   with no usable return (a return spanning a halt, or one screened as a data error)
+   keeps its weight and adds nothing to the realized return that day; the largest such
+   weight is reported (`bias_missing_weight_max_<portfolio>`), and a session where it
+   exceeds `bias_max_missing_weight` (5%) is left out of the statistic and counted
+   (`bias_sessions_skipped_<portfolio>`). A delisted name carried to its delisting
+   return (ADR 0003, amendment 2026-12-04) is held at its last covered row. Each
+   session's standardized return is stored (`bias_z_<portfolio>`).

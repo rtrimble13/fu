@@ -462,6 +462,7 @@ def compute_run(
         specific = SpecificRiskState.empty()
         index = IndexState.base(codes, config.index_base_level)
         prev_day: date | None = None
+        departed = state_store.Departed.empty(len(style_codes))
     else:
         prev_day = _to_date(earlier[-1])
         held, held_sha = state_store.load(state_dir, model_key, prev_day)
@@ -474,6 +475,7 @@ def compute_run(
             raise InputError(f"the state as of {prev_day} has another factor list")
         estu_state, prev = held.estu, held.cross_section
         factor_risk, specific, index = held.factor_risk, held.specific, held.index
+        departed = held.departed or state_store.Departed.empty(len(style_codes))
         state_input = {
             "read": "fu_state",
             "relations": [f"fu-state:{model_key}/{prev_day.isoformat()}"],
@@ -512,6 +514,7 @@ def compute_run(
             prev.in_estu,
             prev.cap,
             config.specific_min_obs,
+            lam_s,
         )
     small = _Small()
     writer = ArtifactWriter(out_dir, f"run-{uuid.uuid4()}", model_key)
@@ -574,33 +577,64 @@ def compute_run(
                             index_return=None,
                         )
                 else:
-                    r = np.full(len(prev.ids), np.nan)
-                    one = np.zeros(len(prev.ids), bool)
-                    imputed_prev = np.zeros(len(prev.ids), bool)
+                    consumed = np.zeros(0, np.int64)
+                    # An imputed delisting return can land after its security left the
+                    # coverage universe: its last row (carried in ``departed``) joins
+                    # yesterday's cross-section for that return (ADR 0003; finding C1).
+                    xs, vol_xs = prev, prev_vol
+                    if day_ret is not None:
+                        imp_ids = (
+                            day_ret["security_id"]
+                            .to_numpy()[day_ret["return_imputed"].to_numpy(dtype=bool)]
+                            .astype(np.int64)
+                        )
+                        waiting = imp_ids[~np.isin(imp_ids, prev.ids)]
+                        if waiting.size:
+                            here = np.isin(waiting, departed.rows.ids)
+                            if (~here).any():
+                                _diag(
+                                    small,
+                                    day,
+                                    "return",
+                                    "delisting_returns_unplaced",
+                                    float((~here).sum()),
+                                )
+                            if here.any():
+                                xs, vol_xs = _with_departed(prev, prev_vol, departed, waiting[here])
+                                _diag(
+                                    small,
+                                    day,
+                                    "return",
+                                    "delisting_returns_carried",
+                                    float(here.sum()),
+                                )
+                    r = np.full(len(xs.ids), np.nan)
+                    one = np.zeros(len(xs.ids), bool)
+                    imputed_prev = np.zeros(len(xs.ids), bool)
                     if day_ret is not None:
                         ids_r = day_ret["security_id"].to_numpy()
-                        pos = np.searchsorted(ids_r, prev.ids)
-                        ok = (pos < len(ids_r)) & (
-                            ids_r[np.minimum(pos, len(ids_r) - 1)] == prev.ids
-                        )
+                        pos = np.searchsorted(ids_r, xs.ids)
+                        ok = (pos < len(ids_r)) & (ids_r[np.minimum(pos, len(ids_r) - 1)] == xs.ids)
                         r[ok] = day_ret["total_return"].to_numpy()[pos[ok]]
                         span = day_ret["sessions_spanned"].to_numpy()[pos[ok]]
                         imp = day_ret["return_imputed"].to_numpy()[pos[ok]]
                         one[ok] = (span == 1) | imp
                         imputed_prev[ok] = imp
 
-                    res = estimate_day(prev, r, one, factors, config, keep_design=True)
+                    consumed = xs.ids[imputed_prev & np.isfinite(r)]
+                    res = estimate_day(xs, r, one, factors, config, keep_design=True)
                     first_return_seen = True
                     plausible = (r > -1.0) & (r <= config.return_screen_max)
                     diag.factor_bias(res.factor_return, prev_cov)
                     diag.portfolio_bias(
-                        prev.exposures,
-                        prev.industry,
-                        prev.in_estu,
-                        prev.cap,
-                        prev_vol,
+                        day,
+                        xs.exposures,
+                        xs.industry,
+                        xs.in_estu,
+                        xs.cap,
+                        vol_xs,
                         r,
-                        one & ~imputed_prev & plausible,
+                        one & plausible,  # an imputed delisting return counts (minor 2)
                         prev_cov,
                     )
                     if res.estimated:
@@ -644,12 +678,12 @@ def compute_run(
                         )
                     if not factor_risk.update(res.factor_return, lam_f):
                         _diag(small, day, "risk", "covariance_session_incomplete", 1.0)
-                    specific.update(prev.ids, res.specific_return, lam_s)
+                    specific.update(xs.ids, res.specific_return, lam_s)
                     # The day's specific returns and weights go on the day's rows.
                     if hi > lo:
-                        pos = np.searchsorted(prev.ids, day_ids)
-                        ok = (pos < len(prev.ids)) & (
-                            prev.ids[np.minimum(pos, len(prev.ids) - 1)] == day_ids
+                        pos = np.searchsorted(xs.ids, day_ids)
+                        ok = (pos < len(xs.ids)) & (
+                            xs.ids[np.minimum(pos, len(xs.ids) - 1)] == day_ids
                         )
                         specific_return[lo:hi][ok] = res.specific_return[pos[ok]]
                         reg_weight[lo:hi][ok] = res.regression_weight[pos[ok]]
@@ -657,13 +691,13 @@ def compute_run(
                     # row today (it left the coverage universe: a delisting, a lapsed
                     # cap) gets an exit row, so its return, weight and specific return
                     # are stored and attribution of a portfolio holding it still adds up.
-                    gone = ~np.isin(prev.ids, day_ids) & (
+                    gone = ~np.isin(xs.ids, day_ids) & (
                         np.isfinite(res.specific_return) | np.isfinite(res.regression_weight)
                     )
                     if gone.any():
                         exits.append(
                             {
-                                "security_id": prev.ids[gone],
+                                "security_id": xs.ids[gone],
                                 "date": np.full(int(gone.sum()), np.datetime64(day, "D")),
                                 "total_return": r[gone],
                                 "return_imputed": imputed_prev[gone],
@@ -718,6 +752,7 @@ def compute_run(
                         cur.in_estu,
                         cur.cap,
                         config.specific_min_obs,
+                        lam_s,
                     )
                     spec_risk[lo:hi] = vol
                     structural[lo:hi] = struct
@@ -758,6 +793,15 @@ def compute_run(
                     if style in recoverable and np.isfinite(scale):
                         _diag(small, day, "exposure", "restandardize_shift", shift, style)
                         _diag(small, day, "exposure", "restandardize_scale", scale, style)
+                if prev is not None:
+                    departed = _roll_departed(
+                        departed,
+                        prev,
+                        prev_vol,
+                        cur.ids,
+                        consumed,
+                        config.delisting.carry_sessions,
+                    )
                 prev, prev_day = cur, day
                 prev_cov = cov
                 prev_vol = spec_risk[lo:hi].copy() if hi > lo else np.zeros(0)
@@ -857,6 +901,7 @@ def compute_run(
                     specific=specific,
                     index=index,
                     produced_by=run_id,
+                    departed=departed,
                 ),
             )
         try:
@@ -875,6 +920,60 @@ def compute_run(
     if staged is not None:
         state_path, state_sha = state_store.commit(staged)
     return RunResult(run_id, artifact, published, state_path, state_sha, len(run_sessions), new)
+
+
+def _with_departed(
+    prev: CrossSection,
+    prev_vol: np.ndarray,
+    departed: state_store.Departed,
+    ids: np.ndarray,
+) -> tuple[CrossSection, np.ndarray]:
+    """``prev`` with the departed rows of ``ids`` added, in ``security_id`` order."""
+    take = np.isin(departed.rows.ids, ids)
+    d = departed.rows
+    all_ids = np.concatenate([prev.ids, d.ids[take]])
+    order = np.argsort(all_ids, kind="stable")
+    xs = CrossSection(
+        ids=all_ids[order],
+        exposures=np.vstack([prev.exposures, d.exposures[take]])[order],
+        industry=np.concatenate([prev.industry, d.industry[take]])[order],
+        in_estu=np.concatenate([prev.in_estu, d.in_estu[take]])[order],
+        cap=np.concatenate([prev.cap, d.cap[take]])[order],
+    )
+    vol = np.concatenate([prev_vol, departed.vol[take]])[order]
+    return xs, vol
+
+
+def _roll_departed(
+    departed: state_store.Departed,
+    prev: CrossSection,
+    prev_vol: np.ndarray,
+    today_ids: np.ndarray,
+    consumed: np.ndarray,
+    limit: int,
+) -> state_store.Departed:
+    """The departed set after a session.
+
+    Rows age by one session; a security back in today's cross-section, or whose imputed
+    return was placed today, leaves the set; yesterday's securities missing today join
+    it with yesterday's row; a row older than ``limit`` sessions is dropped.
+    """
+    d = departed.rows
+    keep = ~np.isin(d.ids, today_ids) & ~np.isin(d.ids, consumed) & (departed.age + 1 <= limit)
+    new = ~np.isin(prev.ids, today_ids) & ~np.isin(prev.ids, consumed)
+    new &= ~np.isin(prev.ids, d.ids[keep])
+    ids = np.concatenate([d.ids[keep], prev.ids[new]])
+    order = np.argsort(ids, kind="stable")
+    rows = CrossSection(
+        ids=ids[order],
+        exposures=np.vstack([d.exposures[keep], prev.exposures[new]])[order],
+        industry=np.concatenate([d.industry[keep], prev.industry[new]])[order],
+        in_estu=np.concatenate([d.in_estu[keep], prev.in_estu[new]])[order],
+        cap=np.concatenate([d.cap[keep], prev.cap[new]])[order],
+    )
+    vol = np.concatenate([departed.vol[keep], prev_vol[new]])[order]
+    age = np.concatenate([departed.age[keep] + 1, np.ones(int(new.sum()), np.int64)])[order]
+    return state_store.Departed(rows, vol, age)
 
 
 def _descriptor_table(rows: pd.DataFrame, config: ModelConfig) -> pa.Table:

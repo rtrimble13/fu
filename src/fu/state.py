@@ -14,6 +14,9 @@ Layout, one directory per model version and session::
       cross_section.parquet the session's covered securities: final exposures,
                             industry, ESTU membership, market cap
       specific.parquet      per security decayed sums of squared specific returns
+      departed.parquet      securities that left the coverage universe: the last
+                            cross-section row of each, its specific risk and its age
+                            in sessions, held for an imputed delisting return
 
 A directory is written under a temporary name and renamed into place, and never edited
 afterwards. Its sha256 is the hash of its three files' hashes, in name order.
@@ -40,8 +43,38 @@ from fu.indices import IndexState
 from fu.risk import FactorRiskState, SpecificRiskState
 from fu.universe import EstuState
 
-FILES = ("cross_section.parquet", "specific.parquet", "state.json")
-STATE_VERSION = 1
+FILES = ("cross_section.parquet", "departed.parquet", "specific.parquet", "state.json")
+STATE_VERSION = 2
+
+
+@dataclass
+class Departed:
+    """Securities that left the coverage universe, each with its last covered row.
+
+    A delisted security's imputed return lands when the delisting is known (ADR 0003,
+    amendment), which can be after it left the coverage universe. Its last row is kept
+    here, aged in sessions, so that return still meets the exposures, cap and ESTU
+    membership it last had (the audit before M9, finding C1). Nothing in a row is dated
+    after the session it was covered on.
+    """
+
+    rows: CrossSection
+    vol: np.ndarray  # specific risk at the row's close
+    age: np.ndarray  # int: sessions since the row's close
+
+    @staticmethod
+    def empty(n_styles: int) -> Departed:
+        return Departed(
+            CrossSection(
+                np.zeros(0, np.int64),
+                np.zeros((0, n_styles)),
+                np.zeros(0, int),
+                np.zeros(0, bool),
+                np.zeros(0),
+            ),
+            np.zeros(0),
+            np.zeros(0, np.int64),
+        )
 
 
 @dataclass
@@ -58,6 +91,7 @@ class RunState:
     specific: SpecificRiskState
     index: IndexState
     produced_by: str  # the run_id that wrote it
+    departed: Departed | None = None
 
 
 def _dir(state_dir: Path, model_key: str, as_of: date) -> Path:
@@ -129,6 +163,16 @@ def stage(state_dir: Path, state: RunState) -> StagedState:
     columns["in_estu"] = pa.array(xs.in_estu, pa.bool_())
     columns["cap"] = pa.array(xs.cap, pa.float64())
     write_parquet(pa.table(columns), partial / "cross_section.parquet")
+    dep = state.departed or Departed.empty(len(state.style_codes))
+    dcols: dict[str, Any] = {"security_id": pa.array(dep.rows.ids, pa.int64())}
+    for j, code in enumerate(state.style_codes):
+        dcols[code] = pa.array(dep.rows.exposures[:, j], pa.float64())
+    dcols["industry"] = pa.array(dep.rows.industry.astype(np.int32), pa.int32())
+    dcols["in_estu"] = pa.array(dep.rows.in_estu, pa.bool_())
+    dcols["cap"] = pa.array(dep.rows.cap, pa.float64())
+    dcols["specific_risk"] = pa.array(dep.vol, pa.float64())
+    dcols["age"] = pa.array(dep.age.astype(np.int64), pa.int64())
+    write_parquet(pa.table(dcols), partial / "departed.parquet")
     sp = state.specific
     write_parquet(
         pa.table(
@@ -197,6 +241,20 @@ def load(state_dir: Path, model_key: str, as_of: date) -> tuple[RunState, str]:
         in_estu=t["in_estu"].to_numpy(zero_copy_only=False).astype(bool),
         cap=t["cap"].to_numpy(),
     )
+    d = pq.read_table(directory / "departed.parquet")
+    departed = Departed(
+        CrossSection(
+            ids=d["security_id"].to_numpy().astype(np.int64),
+            exposures=np.column_stack([d[c].to_numpy(zero_copy_only=False) for c in codes])
+            if codes
+            else np.zeros((d.num_rows, 0)),
+            industry=d["industry"].to_numpy().astype(int),
+            in_estu=d["in_estu"].to_numpy(zero_copy_only=False).astype(bool),
+            cap=d["cap"].to_numpy(),
+        ),
+        d["specific_risk"].to_numpy(zero_copy_only=False).astype(float),
+        d["age"].to_numpy().astype(np.int64),
+    )
     s = pq.read_table(directory / "specific.parquet")
     specific = SpecificRiskState(
         ids=s["security_id"].to_numpy().astype(np.int64),
@@ -225,5 +283,6 @@ def load(state_dir: Path, model_key: str, as_of: date) -> tuple[RunState, str]:
         specific=specific,
         index=IndexState(tuple(doc["index"]["codes"]), np.asarray(doc["index"]["levels"], float)),
         produced_by=doc["produced_by"],
+        departed=departed,
     )
     return state, state_sha256(directory)

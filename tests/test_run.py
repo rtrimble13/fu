@@ -230,8 +230,10 @@ def test_cap_weighted_industry_returns_sum_to_zero(run: RunResult) -> None:
     for day, rows in ex[ex["regression_weight"].notna()].groupby("date"):
         fd = f.loc[f.index == pd.Timestamp(day).date()].iloc[0]
         # regression_weight is sqrt(cap) normalized, so cap is proportional to its square.
-        prev = ex[ex["date"] < day]["date"].max()
-        ind = ex[ex["date"] == prev].set_index("security_id")["industry_code"]
+        # Each row's industry is from its regressor row: the previous session's, or for a
+        # delisting return carried past coverage, its last covered session's (finding C1).
+        before = ex[(ex["date"] < day) & ex["covered"]].sort_values("date")
+        ind = before.groupby("security_id")["industry_code"].last()
         cap = rows.set_index("security_id")["regression_weight"] ** 2
         shares = cap.groupby(ind.loc[cap.index]).sum() / cap.sum()
         assert float((shares * fd[shares.index]).sum()) == pytest.approx(0.0, abs=1e-14)

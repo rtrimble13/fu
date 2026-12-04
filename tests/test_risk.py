@@ -86,7 +86,7 @@ def test_the_structural_fallback_scores_short_histories_and_flags_them() -> None
         u[young & (day < 115)] = np.nan
         state.update(ids, u, decay(84))
     vol, structural = specific_risk(
-        state, ids, x, industry, np.ones(n, bool), np.full(n, 1e9), min_obs=63
+        state, ids, x, industry, np.ones(n, bool), np.full(n, 1e9), min_obs=63, lam=decay(84)
     )
     assert structural.tolist() == young.tolist()
     assert np.isfinite(vol).all()
@@ -104,3 +104,35 @@ def test_index_levels_compound_and_carry_through_an_absent_day() -> None:
     assert r1.tolist() == [0.01, -0.02]
     assert np.isnan(r2[0])
     np.testing.assert_allclose(idx.levels, [100 * 1.01, 100 * 0.98 * 1.03], rtol=1e-15)
+
+
+def test_own_history_needs_recent_observations_not_old_ones() -> None:
+    # The audit's minor finding 3 (the owner's decision, 2026-12-04): 100 returns long
+    # ago, then a long gap, are not an own history; it is rebuilt by recent returns.
+    rng = np.random.default_rng(9)
+    lam = decay(84)
+    n = 300
+    ids = np.arange(n, dtype=np.int64)
+    x = rng.normal(size=(n, 2))
+    industry = rng.integers(0, 3, n)
+    state = SpecificRiskState.empty()
+    gap = ids < 20  # these stop reporting after 100 sessions
+    for day in range(600):
+        u = rng.normal(size=n) * 0.02
+        if day >= 100:
+            u[gap] = np.nan
+        state.update(ids, u, lam)
+    _, count = state.lookup(ids)
+    assert (count[gap] >= 63).all()  # the old rule would call this an own history
+    args = (x, industry, np.ones(n, bool), np.full(n, 1e9))
+    _, structural = specific_risk(state, ids, *args, min_obs=63, lam=lam)
+    assert structural[gap].all() and not structural[~gap].any()
+    # 63 consecutive returns rebuild it. The old returns still weigh about one
+    # observation (lam**500 of 100), so it may be rebuilt a session early, never sooner.
+    for day in range(63):
+        u = rng.normal(size=n) * 0.02
+        state.update(ids, u, lam)
+        _, structural = specific_risk(state, ids, *args, min_obs=63, lam=lam)
+        if day < 60:
+            assert structural[gap].all(), day
+    assert not structural[gap].any()
