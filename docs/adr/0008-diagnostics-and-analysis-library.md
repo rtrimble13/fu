@@ -87,3 +87,92 @@ each caller implemented attribution itself, they would disagree.
 - **Analysis math in portable.** Its services forbid floating point, and the skills would
   then depend on portable.
 - **Analysis math in each skill.** Guarantees disagreement.
+
+## Amendment 2026-12-03: what building the diagnostics and the analysis library fixed
+
+Milestone M8. Each item below is a decision the original text left open, or a departure
+from it.
+
+1. **Diagnostics are computed in the run, and `fu diagnose` reads them.** A run feeds
+   `fu.diagnostics.factor.RunDiagnostics` as it goes (it already holds each day's
+   design, residuals and forecasts) and writes the rows into `diagnostic.parquet`.
+   `fu diagnose <artifact>` reads them back, lists breaches, writes a Markdown report
+   with `--report`, and exits 5 on any breach. Recomputing from the files instead would
+   need the regression's internals, which the artifact does not keep.
+2. **Rows are summaries, in fafnir's `factor.diagnostic` shape.** `date` (null for a
+   whole-run statistic), `scope`, `name`, `factor_code` (null for a model-wide
+   statistic), `value` (null where it does not exist, never NaN), `threshold` and
+   `breached` (never null). Per date: about ten model-wide rows, one row per style, and
+   the existing absence and re-standardization rows; per run: a fixed set per style and
+   per factor. Nothing is per security. The catalogue, with names, is the docstring of
+   `fu.diagnostics.factor`; the default thresholds are in the table below.
+3. **Thresholds are a separate, versioned diagnostics configuration**
+   (`DiagnosticsConfig`, version 1). They are not in the model's hash: a threshold decides
+   what is flagged, not what is computed, so changing one is not a new model version
+   (ADR 0009 keys versions to outputs). They are in the run's identity: the artifact
+   records the thresholds and breaches it was written with, so the configuration's hash
+   is part of the run id, and the configuration itself is recorded in the manifest as a
+   `fu_diagnostics` input (the contract's lineage block, with the configuration in its
+   source entry). `fu run reproduce` re-uses the recorded configuration.
+   `fu diagnose --diagnostics FILE` re-judges the stored values under another
+   configuration without changing the artifact.
+4. **The tests chosen.** Heteroskedasticity: Koenker's studentized Breusch-Pagan, on the
+   transformed (weighted) model, chi-squared; daily returns are not normal, which
+   Koenker's form does not assume. Autocorrelation of a factor's returns over the run:
+   Ljung-Box at 5 lags. Influence: leverage and Cook's distance on the weighted model,
+   flagged above `4 / n`. Collinearity: variance inflation of the styles on the ESTU,
+   weights the square root of cap, and the condition number already in
+   `regression_stat`.
+5. **The pure-factor check is on the constrained factors.** The market column is the
+   sum of the industry columns, so `Omega X = I` cannot hold; what holds is
+   `Omega X R = R` (each pure-factor portfolio has exposure 1 to its own factor and 0 to
+   the others among factor-return vectors that satisfy the constraint).
+   `pure_factor_max_error` is the largest entry of `Omega X R - R`.
+6. **Bias statistics are over the run, judged from 60 observations.** ADR 0007 said a
+   rolling window. A run computes each factor's statistic over its own sessions (and two
+   test portfolios', the cap-weighted and the equal-weighted ESTU held at the previous
+   close and forecast with the factor covariance and specific risk), and judges it only
+   when it has at least 60 observations, against `1 +/- 2 sqrt(2 / T)`; the `threshold`
+   column holds the half-width. A daily run therefore reports but never judges them; a
+   yearly backfill chunk judges a year. A rolling window over stored history belongs to
+   the model-health review (M11), which reads fafnir's stored factor returns and
+   covariances.
+7. **Attribution's linking method is Carino's**, exact by construction; why, and the
+   formulas, are in `fu.analysis`. Attribution has three parts each day: attributed
+   (factors plus specific), unattributed (a return with no specific return: a halt, a
+   name outside coverage) and missing (no return), so it adds up whatever the holdings
+   are. Its daily reconciliation tolerance is 1e-8: exposures are stored as float32,
+   so a fitted return recomputed from the file differs from the regression's own by
+   about 1e-7 of a factor return. Linking itself is exact (tested below 1e-14); the
+   linked rounding is reported separately.
+8. **Risk decomposition** is at one close, annualized by 252, by factor and by
+   security, both summing to the total variance; a name with no exposures or no
+   specific risk that day is left out and listed.
+9. **Candidate evaluation** residualizes the candidate against the model's industries
+   and styles with the next session's regression weights (the square root of cap at the
+   evaluation date; they exist only for names with a usable return, a selection the
+   result states), so every statistic is net of what the model already spans. IC for
+   horizons above one session uses non-overlapping dates. No promotion decision is made
+   in fu: the skill or the person applies the bar.
+
+Default thresholds (diagnostics configuration version 1):
+
+| Scope | Name | Breached when |
+|---|---|---|
+| exposure | `estu_count_change` | absolute value above 0.10 |
+| exposure | `max_abs_estu_cap_mean` | above 1e-6 |
+| exposure | `max_abs_estu_std_dev` | above 1e-6 |
+| exposure | `max_vif` | above 10 |
+| exposure | `max_winsor_hit_rate` | above 0.10 |
+| exposure | `estu_cap_share_carried_back` | above 0.05 |
+| exposure | `imputed_share` (per style) | above 0.50 |
+| return | `share_high_cooks` | above 0.10 |
+| return | `constraint_residual` | absolute value above 1e-10 |
+| return | `pure_factor_max_error` | above 1e-8 |
+| return | `condition_number_max` | above 1e6 |
+| return | `index_consistency_max_error` | above 1e-9 |
+| risk | `bias_statistic*` | `abs(value - 1)` above `2 sqrt(2 / T)`, from `T >= 60` |
+
+These are first settings, to be reviewed on the M9 pilot's full-universe year. On the
+50-name golden fixture `max_vif`, `max_winsor_hit_rate` and `share_high_cooks` breach,
+as they should on a cross-section that small; no invariant does.

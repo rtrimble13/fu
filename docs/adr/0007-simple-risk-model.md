@@ -96,3 +96,21 @@ Recorded when M5 was built.
 6. **Storage.** The covariance is stored per date at daily horizon, packed upper
    triangle in the model's factor order; specific risk is a daily volatility in each
    exposure row.
+
+## Amendment 2026-12-03: the bias statistics as built (M8)
+
+Decision 6 said the bias statistic is computed over a rolling window. As built
+([ADR 0008, amendment](0008-diagnostics-and-analysis-library.md#amendment-2026-12-03-what-building-the-diagnostics-and-the-analysis-library-fixed),
+item 6):
+
+- **Factors:** for each factor, the standard deviation over the run of
+  `f_k(t) / sigma_k(t-1)`, `sigma_k` the volatility the covariance forecast at the
+  previous close; a session counts once a covariance exists.
+- **Test portfolios:** the cap-weighted and the equal-weighted ESTU, held at the
+  previous close (names with exposures, an industry, a specific-risk forecast and a
+  usable one-session return), forecast as `x' F x + sum h_i^2 s_i^2`.
+- **Judged** only from 60 observations, against `1 +/- 2 sqrt(2 / T)`. A daily run
+  reports but does not judge; a backfill chunk of a year does. A rolling window over
+  stored history is the model-health review's (M11), from fafnir's stored factor
+  returns and covariances.
+
