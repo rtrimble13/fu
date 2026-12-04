@@ -23,8 +23,9 @@ feature. When in doubt, refuse and explain.
 | Package, CLI shell, manifest contract, CI, release automation | M1 | **built** |
 | Data layer, universe, descriptors, exposures | M4 | **built** (0.2.0); host checks open |
 | Estimation, risk model, indices, artifact writer, run state | M5 | **built** (0.3.0); host checks open |
-| Point-in-time domestic test (SEC filer status) in the ESTU | M4b | **built** (0.4.0); waits for fafnir's `panel_filings` (3.20.0) |
-| Diagnostics and the analysis library | M8 | **built** (0.5.0) |
+| Point-in-time domestic test (SEC filer status) in the ESTU | M4b | **built** (0.4.0); fafnir 3.20.0 serves `panel_filings` |
+| Diagnostics and the analysis library | M8 | **built** (0.5.0); portfolio exposures (0.6.0) |
+| Manifest contract version 2 (`market_cap` in exposure files) | — | **built** (0.6.0) |
 | Factor lifecycle commands and skills | M10 | not built |
 
 Keep this table current. `ROADMAP.md` has the detail.

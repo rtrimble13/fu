@@ -19,7 +19,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 REGISTRY = FIXTURES / "factor-registry.example.json"
 # The hash fafnir's doc/operations.md ("The model hash") states for that file's model,
 # and which a test pins on fafnir's side too.
-EXAMPLE_HASH = "96a1667afc6f0701f16651c7d8b9e21f3890043ac97a227310d192ff585a6eda"
+EXAMPLE_HASH = "0001f1cc35eca239ca028e1ca6a2223c66be87c7a8de9ecfd514c3bbc3fe7016"
 
 # The schemas under src/fu/artifacts/schema/ are byte-for-byte copies of
 # rtrimble13/fafnir doc/schemas/*.schema.json, which are authoritative. Never edit the
@@ -29,7 +29,7 @@ EXAMPLE_HASH = "96a1667afc6f0701f16651c7d8b9e21f3890043ac97a227310d192ff585a6eda
 # then update these checksums, the code that reads the changed fields, and CHANGELOG.md.
 VENDORED_SHA256 = {
     "factor-manifest.schema.json": (
-        "e72b0b2b3b7de012ee25eb07263dccfdb24edb5d462d76846d372dd0c63279ae"
+        "b432f7ef17d4970378bb1f261b2c1876dab856df54c9808945ed40f9225e8d3c"
     ),
     "factor-registry.schema.json": (
         "77a1d0bc5b953a16ae1997c94a61881d96c8aaefb9bd77a44e9913301e59f592"

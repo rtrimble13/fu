@@ -125,6 +125,57 @@ def test_the_artifact_matches_its_manifest_and_the_contract(run: RunResult) -> N
     )
 
 
+def test_contract_v2_every_estu_row_carries_the_cap_it_was_standardized_with(
+    run: RunResult,
+) -> None:
+    """Contract v2 (fafnir ADR 0026, amendment): ``market_cap`` on every ESTU row, and
+    the cap-weighted mean of each style over the ESTU, computed from the file alone with
+    that cap, is 0 (1e-6 here, tighter than the loader's 1e-4)."""
+    manifest = json.loads((run.artifact / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["contract_version"] == 2
+    for out in manifest["outputs"]:
+        if out["dataset"] == "exposure":
+            assert {"name": "market_cap", "type": "double"} in out["columns"]
+    ex = _exposures(run)
+    estu = ex[ex["in_estu"].fillna(False).astype(bool)]
+    assert len(estu) and estu["market_cap"].notna().all()
+    assert (estu["market_cap"] > 0).all()
+    worst = 0.0
+    for _, day in estu.groupby("date"):
+        cap = day["market_cap"].to_numpy(float)
+        for style in [s.code for s in CONFIG.styles]:
+            x = day[style].to_numpy(float)
+            ok = np.isfinite(x)
+            if ok.sum() < 2:
+                continue
+            worst = max(worst, abs(float(np.dot(cap[ok], x[ok]) / cap[ok].sum())))
+    assert worst < 1e-6, worst
+
+
+def test_imputed_bit_i_is_the_ith_style_in_position_order(run: RunResult) -> None:
+    """Contract v2 states the bit order. A non-anchor style is imputed exactly where all
+    of its stored descriptors are missing for a covered security, so each bit is checked
+    against the descriptor file."""
+    ex = _exposures(run)
+    ex = ex[ex["covered"].fillna(False).astype(bool)]
+    desc = pd.concat(
+        pq.read_table(p).to_pandas() for p in sorted(run.artifact.glob("descriptor/*/*.parquet"))
+    )
+    both = ex.merge(desc, on=["security_id", "date"], how="left", suffixes=("", "_d"))
+    checked = 0
+    for bit, style in enumerate(s.code for s in CONFIG.styles):
+        spec = next(s for s in CONFIG.styles if s.code == style)
+        stored = [d for d, _ in spec.descriptors if d in desc.columns]
+        if bit == 0 or not stored:
+            continue  # size is the anchor; a derived style has no stored descriptor
+        live = both[np.isfinite(both[style].to_numpy(float))]
+        flagged = ((live["imputed"].to_numpy(np.int64) >> bit) & 1) == 1
+        missing = live[stored].isna().all(axis=1).to_numpy()
+        assert np.array_equal(flagged, missing), style
+        checked += int(flagged.sum())
+    assert checked > 0  # the fixture plants missing descriptors
+
+
 # -- invariants (section 2) -----------------------------------------------------------
 def _factor_wide(run: RunResult) -> pd.DataFrame:
     return _table(run, "factor_return").pivot(

@@ -7,6 +7,27 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-04
+
+fafnir's manifest contract version 2, and portfolio exposures in the analysis library.
+Artifacts change: the exposure file gains a column.
+
+- fu writes `contract_version` 2 (fafnir 3.20.0, fafnir ADR 0026 amendment). Every
+  exposure file carries `market_cap`, the cap the row's exposures were standardized
+  with, on every ESTU row, so fafnir's loader can check the cap-weighted mean of each
+  style. The vendored manifest schema and the example manifest and registry are
+  fafnir's v2 files; the registry schema is unchanged. The example model's hash is now
+  `0001f1cc…`, and fu reproduces it.
+- Tests: `market_cap` on every ESTU row and the cap-weighted mean of each style, from
+  the file alone, within 1e-6; the `imputed` bit order (bit i = the i-th style in
+  position order) checked against the descriptors.
+- `fu.analysis.portfolio_exposures(holdings, exposures, styles, industry_codes, *,
+  benchmark=None, dates=None, context=None, first_observed=None)`: a portfolio's
+  exposure to the market, every industry and every style on each date, with the
+  benchmark's and the active exposure, coverage, imputed weight, and every held name
+  with no exposure. Weights are not renormalised; the covered-basis figure is reported
+  beside it. For alpha-tango's factor exposure report (ADR 0008: the math lives here).
+
 ## [0.5.0] - 2026-12-04
 
 Diagnostics and the analysis library (roadmap milestone M8).

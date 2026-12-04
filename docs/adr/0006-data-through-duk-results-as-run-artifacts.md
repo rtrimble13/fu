@@ -279,3 +279,26 @@ Pending with fafnir's contract version 2: a `market_cap` column (float64, the ca
 regression weight is built from) in the exposure file, so fafnir can check the
 cap-weighted mean of the standardized exposures. fu adds it when fafnir's schema has it.
 
+## Amendment 2026-12-04: contract version 2 adopted
+
+fafnir released contract version 2 in 3.20.0 (fafnir ADR 0026, amendment). From 0.6.0 fu
+writes it:
+
+1. `contract_version` is 2. The vendored schema accepts 1 and 2, so an artifact fu wrote
+   before still validates.
+2. Every exposure file carries `market_cap` (double): the cap the row's exposures were
+   standardized with on its date. It is the very array `fu.exposures` weights the
+   cap-weighted mean by, carried through, not recomputed. It is present on every ESTU
+   row and null where fu holds no cap (exit rows). fafnir's loader checks the
+   cap-weighted mean of each style over the ESTU against it (within 1e-4); fu's own test
+   holds it to 1e-6.
+3. The `imputed` mask's bit order is stated by the contract: bit i is the model's i-th
+   style in position order, which is how fu has always written it. A test checks each
+   bit against the descriptors.
+4. `config.artifact.transformed_rule`, written since 0.4.0, is what the contract now
+   requires, under the same name and values.
+
+The vendored schemas and the example manifest and registry are fafnir's v2 files; the
+example model's hash is `0001f1cc35eca239ca028e1ca6a2223c66be87c7a8de9ecfd514c3bbc3fe7016`
+and `fu.artifacts.registry.config_hash` reproduces it.
+

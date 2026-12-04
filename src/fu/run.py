@@ -921,6 +921,10 @@ def _exposure_table(
     )
     cols["industry_carried_back"] = pa.array(rows["industry_carried_back"].to_numpy(bool))
     cols["in_estu"] = pa.array(rows["in_estu"].to_numpy(bool))
+    # Contract v2: the cap this row's exposures were standardized with on its date,
+    # exactly the array fu.exposures weighted the cap-weighted mean by. Present on every
+    # ESTU row; null where fu holds no cap (fafnir ADR 0026, amendment).
+    cols["market_cap"] = f64(rows["cap"].to_numpy(np.float64))
     cols["imputed"] = pa.array(rows["imputed_mask"].to_numpy(np.int32), pa.int32())
     cols["total_return"] = f64(total_return)
     cols["return_imputed"] = pa.array(return_imputed, pa.bool_())
@@ -942,6 +946,7 @@ def _exposure_schema(
         pa.field("industry_code", pa.string()),
         pa.field("industry_carried_back", pa.bool_()),
         pa.field("in_estu", pa.bool_()),
+        pa.field("market_cap", pa.float64()),
         pa.field("imputed", pa.int32()),
         pa.field("total_return", pa.float64()),
         pa.field("return_imputed", pa.bool_()),

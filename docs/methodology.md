@@ -188,6 +188,14 @@ diagnostics configuration, outside the model's hash and inside the run's identit
 - **Risk decomposition** at one close: factor variance `x' F x`, specific variance
   `sum a_i^2 s_i^2`, contributions by factor (`x_k (F x)_k`) and by security
   (`a_i (X F x)_i + a_i^2 s_i^2`), each summing to the total, annualized by 252.
+- **Portfolio exposures** (`portfolio_exposures`) on each date: a portfolio's exposure
+  to every factor is the weight-sum of its covered names' exposures,
+  `sum_i w_i x_ik`, with the benchmark's beside it and active = portfolio - benchmark.
+  **Weights are not renormalised:** a held name with no exposure that date adds nothing,
+  is listed, and its weight shows in the coverage figures, so the market exposure is the
+  covered weight. The exposure as if the uncovered weight held the covered names'
+  average (`portfolio_covered_basis`) is reported beside it, never in its place. The
+  weight on names with an imputed exposure is reported per style and in total.
 - **Candidate evaluation** (the research path): the candidate residualized against the
   model's industries and styles, then IC and rank IC by horizon, quantile spread, its
   return net of the model, incremental R-squared, variance inflation and turnover.

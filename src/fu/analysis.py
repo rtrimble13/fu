@@ -459,6 +459,220 @@ def risk_decomposition(
 
 
 # ---------------------------------------------------------------------------
+# Portfolio and active exposures
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class PortfolioExposures:
+    """A portfolio's (and benchmark's, and active) exposures, per date and factor.
+
+    ``factors``: one row per ``date`` and ``factor_code`` (market, industries, styles):
+    ``portfolio``, ``benchmark`` and ``active`` exposures (``active = portfolio -
+    benchmark`` exactly; both null without a benchmark), ``portfolio_covered_basis`` (the
+    portfolio exposure divided by its covered weight: the exposure as if the uncovered
+    weight held the covered names' average) and ``portfolio_imputed_weight`` (weight of
+    names whose exposure to that style was imputed). ``coverage``: per date and side,
+    total weight, covered weight, the covered share, and the weight on names with any
+    imputed exposure. ``uncovered``: every held name with no exposure that date.
+    """
+
+    context: dict[str, Any]
+    factors: pd.DataFrame
+    coverage: pd.DataFrame
+    uncovered: pd.DataFrame
+    limitations: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        def records(df: pd.DataFrame) -> list[dict[str, Any]]:
+            out = df.astype(object).where(df.notna(), None)
+            return [{k: _plain(v) for k, v in r.items()} for r in out.to_dict(orient="records")]
+
+        return {
+            "context": self.context,
+            "factors": records(self.factors),
+            "coverage": records(self.coverage),
+            "uncovered": records(self.uncovered),
+            "limitations": list(self.limitations),
+        }
+
+
+def _plain(v: Any) -> Any:
+    if isinstance(v, (np.generic,)):
+        return v.item()
+    if isinstance(v, (pd.Timestamp, np.datetime64)):
+        return str(pd.Timestamp(v).date())
+    return v
+
+
+def portfolio_exposures(
+    holdings: pd.DataFrame,
+    exposures: pd.DataFrame,
+    styles: tuple[str, ...],
+    industry_codes: tuple[str, ...],
+    *,
+    benchmark: pd.DataFrame | None = None,
+    dates: list[Any] | None = None,
+    context: dict[str, Any] | None = None,
+    first_observed: dict[str, Any] | None = None,
+) -> PortfolioExposures:
+    """A portfolio's exposure to every factor on each date, and the benchmark's and active.
+
+    ``holdings`` (and ``benchmark``): ``date``, ``security_id``, ``weight`` at that
+    close; on a date between holdings dates the latest weights on or before it are held,
+    as in :func:`performance_attribution`. ``exposures``: the artifact's (or ``duk factor
+    exposures``') rows: ``security_id``, ``date``, the styles, ``industry_code``,
+    ``covered`` and ``imputed`` (bit i = the i-th style in ``styles``' order).
+    ``dates``: the dates to report (default: every exposure date on or after the first
+    holdings date).
+
+    **Weights are not renormalised.** A factor's portfolio exposure is the weight-sum of
+    the covered names' exposures, ``sum_i w_i x_ik``; a held name with no exposure that
+    date adds nothing and is listed in ``uncovered``, and its weight shows in
+    ``coverage``. The market exposure is therefore the covered weight. The exposure as
+    if the uncovered weight held the covered names' average is given beside it,
+    ``portfolio_covered_basis``, but never in its place. A covered name with no value
+    for one style (a style absent that date) adds nothing to that style, and the
+    limitation says so. Active exposure is portfolio minus benchmark, computed from
+    those raw sums.
+    """
+    context = dict(context or {})
+    limitations: list[str] = []
+    codes = ("market", *industry_codes, *styles)
+    by_date = {d: g.set_index("security_id") for d, g in exposures.groupby("date", sort=False)}
+    first_holding = holdings["date"].min()
+    report = [d for d in sorted(by_date) if d >= first_holding] if dates is None else sorted(dates)
+    factor_rows: list[dict[str, Any]] = []
+    coverage_rows: list[dict[str, Any]] = []
+    uncovered_rows: list[dict[str, Any]] = []
+    absent_notes: set[str] = set()
+    early_notes: set[str] = set()
+    carried = False
+
+    def side(w: pd.Series, rows: pd.DataFrame, label: str, d: Any) -> dict[str, Any]:
+        names = w.index
+        r = rows.reindex(names)
+        covered = (
+            r["covered"].fillna(False).astype(bool).to_numpy()
+            if len(r) and "covered" in r
+            else np.zeros(len(names), bool)
+        )
+        weights = w.to_numpy(dtype=float)
+        for sid, wt in zip(names[~covered], weights[~covered], strict=True):
+            uncovered_rows.append({"date": d, "side": label, "security_id": sid, "weight": wt})
+        wc = weights[covered]
+        rc = r[covered].reset_index()
+        x = _factor_columns(rc, styles, industry_codes) if len(rc) else np.zeros((0, len(codes)))
+        x = np.where(np.isfinite(x), x, 0.0)
+        mask = (
+            rc["imputed"].fillna(0).to_numpy(dtype=np.int64)
+            if len(rc) and "imputed" in rc
+            else np.zeros(len(rc), np.int64)
+        )
+        style_imputed = {s: float(wc[(mask >> bit) & 1 == 1].sum()) for bit, s in enumerate(styles)}
+        any_imputed = float(wc[mask != 0].sum())
+        total = float(weights.sum())
+        cov_w = float(wc.sum())
+        coverage_rows.append(
+            {
+                "date": d,
+                "side": label,
+                "names": len(names),
+                "covered_names": int(covered.sum()),
+                "total_weight": total,
+                "covered_weight": cov_w,
+                "covered_share": cov_w / total if total else float("nan"),
+                "imputed_weight": any_imputed,
+                "imputed_share": any_imputed / cov_w if cov_w else float("nan"),
+            }
+        )
+        for s in styles:
+            if len(rc) and rc[s].isna().any():
+                absent_notes.add(s)
+        return {
+            "exposure": x.T @ wc if len(wc) else np.zeros(len(codes)),
+            "covered_weight": cov_w,
+            "style_imputed": style_imputed,
+        }
+
+    for d in report:
+        w, held = _weights_on(holdings, d)
+        if w.empty:
+            continue
+        carried |= held != d
+        rows = by_date.get(d, pd.DataFrame(columns=["covered"])).copy()
+        p = side(w, rows, "portfolio", d)
+        b = None
+        if benchmark is not None:
+            bw, _ = _weights_on(benchmark, d)
+            b = side(bw, rows, "benchmark", d)
+        for k, code in enumerate(codes):
+            pe = float(p["exposure"][k])
+            be = float(b["exposure"][k]) if b is not None else None
+            factor_rows.append(
+                {
+                    "date": d,
+                    "factor_code": code,
+                    "portfolio": pe,
+                    "benchmark": be,
+                    "active": pe - be if be is not None else None,
+                    "portfolio_covered_basis": (
+                        pe / p["covered_weight"] if p["covered_weight"] else float("nan")
+                    ),
+                    "portfolio_imputed_weight": p["style_imputed"].get(code, 0.0),
+                }
+            )
+            first = (first_observed or {}).get(code)
+            if first is not None and pd.Timestamp(d) < pd.Timestamp(first):
+                early_notes.add(code)
+    factors = pd.DataFrame(
+        factor_rows,
+        columns=[
+            "date",
+            "factor_code",
+            "portfolio",
+            "benchmark",
+            "active",
+            "portfolio_covered_basis",
+            "portfolio_imputed_weight",
+        ],
+    )
+    coverage = pd.DataFrame(
+        coverage_rows,
+        columns=[
+            "date",
+            "side",
+            "names",
+            "covered_names",
+            "total_weight",
+            "covered_weight",
+            "covered_share",
+            "imputed_weight",
+            "imputed_share",
+        ],
+    )
+    uncovered = pd.DataFrame(uncovered_rows, columns=["date", "side", "security_id", "weight"])
+    if len(uncovered):
+        limitations.append(
+            f"{uncovered['security_id'].nunique()} held names have no exposure on some date "
+            "(weight in coverage, names in uncovered); exposures are not renormalised for them"
+        )
+    if len(coverage) and (coverage["imputed_weight"] > 0).any():
+        limitations.append("some held names' exposures are imputed (weight in coverage)")
+    for s in sorted(absent_notes):
+        limitations.append(f"style {s} has no value for some covered names on some date")
+    for s in sorted(early_notes):
+        limitations.append(f"factor {s} is reported before its first fully observed date")
+    if carried:
+        limitations.append("on some dates the latest earlier holdings were used")
+    return PortfolioExposures(
+        context=context,
+        factors=factors,
+        coverage=coverage,
+        uncovered=uncovered,
+        limitations=limitations,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Candidate-factor evaluation (the research path, ADR 0009)
 # ---------------------------------------------------------------------------
 def _wls_resid(y: FloatArray, z: FloatArray, w: FloatArray) -> FloatArray:
