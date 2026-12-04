@@ -169,3 +169,26 @@ hash.
    leaves the coverage universe on a day it had a return gets an *exit row* that day
    (`covered` false): its return, weight and specific return, with null exposures, so
    attribution of a portfolio holding it still adds up.
+
+## Amendment 2026-12-04: the audit before the backfill
+
+From an independent audit of fu 0.5.0's estimation code before the backfill (ROADMAP, the M9 gate). The estimator agreed with an independent KKT solve to 6e-18; two things around
+it changed.
+
+1. **The industry the constraint eliminates is the largest by cap share** that day (the
+   first such in the map's order on a tie), not the last present one. Eliminating a small
+   industry divides by its share: on identical data the condition number was 2.36e9 with
+   a three-name industry last and 9.3e4 relabelled, and factor returns differed by
+   1.8e-9. The solution does not depend on the choice; its precision and the reported
+   condition number did. A test relabels industries and requires the same factor returns
+   (to 1e-12) and condition number.
+2. **The condition number reported is that of the restricted normal matrix scaled to a
+   unit diagonal** (`D^-1/2 M D^-1/2`), so it measures how close the regressors are to
+   collinear, not the columns' units or the eliminated industry. The diagnostic
+   threshold `condition_number_max` (1e6) is unchanged and now applies to that measure.
+3. **An independent constrained solve guards the estimator.** A test solves the day's
+   regression as a KKT system written from this ADR's definition (square-root-of-cap
+   weights, cap-share constraint) and compares factor returns, standard errors,
+   t-statistics and R-squared on a case with an absent industry, a halted return and a
+   missing exposure. The run's `constraint_residual` diagnostic now derives the
+   industries' shares from the regression weights rather than reusing the estimator's.

@@ -97,6 +97,11 @@ class DelistingRule:
     distressed_nasdaq: float = -0.55
     merger: float = 0.0
     unknown: float = -0.30
+    #: How long a security that left the coverage universe keeps its last cross-section
+    #: row, waiting for its imputed delisting return (sessions). The return lands when
+    #: the delisting is known, which can be after coverage ended (the audit before M9,
+    #: finding C1); within this many sessions it still enters the regression.
+    carry_sessions: int = 252
 
 
 @dataclass(frozen=True)

@@ -186,3 +186,24 @@ guide carries the same list. R-IDs: R1, R2, R9.
 
 All of these are in `fu.model.ModelConfig` or in a descriptor's definition, so changing
 one is a new model version (ADR 0009) or a new descriptor definition version.
+
+## Amendment 2026-12-04: the audit before the backfill
+
+From an independent audit of fu 0.5.0's estimation code before the backfill (ROADMAP, the M9 gate).
+
+1. **Every fundamental field is aged by its own value.** The rule above (flows and stocks
+   older than 450 days, annual values older than 550, are not used) was applied to one
+   age per kind, measured from the newest fiscal date of *any* item of that kind. A stale
+   item therefore passed whenever another was current: total debt last reported for
+   fiscal 2014 was used in June 2020 because total assets were current, and the same for
+   a flow that stopped being reported (dividends, gross profit, operating cash flow).
+   Each derived field now carries the fiscal date of the value it holds (its newest
+   constituent for a derived field), and a descriptor masks it by that age alone
+   (`FundamentalPanel.ages`). Leverage, dividend yield and profitability are the
+   descriptors affected.
+2. **A style whose imputation cannot be fitted is absent that date.** Step 6 imputes on
+   size and industry within the ESTU; when values were missing and too few rows could fit
+   that regression, it returned the style unchanged, leaving holes the regression then
+   skipped without the style being marked absent. It is now marked absent for the date,
+   like a style below the observation floor. (The floor itself, observations against
+   parameters, is the audit's minor finding 1 and awaits the owner's decision.)

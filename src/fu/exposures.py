@@ -127,13 +127,15 @@ def impute(
     cap: np.ndarray,
     estu: np.ndarray,
     coverage: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray] | None:
     """Fill coverage rows missing ``y`` from a regression on Size and industry (ESTU).
 
     Weighted least squares, weights the square root of cap. The design is Size plus one
     dummy per industry present among the fitted rows (no intercept). A security whose
     industry is not among them takes the ESTU cap-weighted average of the industry
-    terms. Returns the filled values and the imputed flags.
+    terms. Returns the filled values and the imputed flags, or ``None`` when values are
+    missing and too few rows fit the regression: the caller marks the style absent that
+    date rather than leave it half filled (the audit before M9, minor finding 1).
     """
     missing = coverage & ~np.isfinite(y) & np.isfinite(size)
     if not missing.any():
@@ -141,7 +143,7 @@ def impute(
     fit = estu & np.isfinite(y) & np.isfinite(size) & (industry >= 0)
     inds = np.unique(industry[fit])
     if fit.sum() <= len(inds) + 1:
-        return y, np.zeros_like(missing)
+        return None
     col = {int(i): k for k, i in enumerate(inds.tolist())}
     x = np.zeros((len(y), 1 + len(inds)))
     x[:, 0] = np.nan_to_num(size)
@@ -224,7 +226,17 @@ def exposures_on(
         imputed = np.zeros(len(cap), bool)
         if style.code != IMPUTATION_ANCHOR:
             anchor = out.final[IMPUTATION_ANCHOR]
-            final, imputed = impute(final, anchor, industry, cap, estu, coverage)
+            filled = impute(final, anchor, industry, cap, estu, coverage)
+            if filled is None:
+                # Values are missing and too few rows fit the imputation: the style is
+                # absent that date, never left with holes the regression would skip.
+                nan = np.full(len(cap), np.nan)
+                out.transformed[style.code] = nan
+                out.final[style.code] = nan
+                out.imputed[style.code] = np.zeros(len(cap), bool)
+                out.absent.append(style.code)
+                continue
+            final, imputed = filled
             final, shift, scale = standardize_with(final, cap, estu)
             out.restandardized[style.code] = (shift, scale)
         out.transformed[style.code] = np.where(coverage, transformed, np.nan)

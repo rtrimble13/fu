@@ -8,7 +8,7 @@ roadmap, and this file uses those numbers:
 Status on 2026-12-04: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
 and released, with exit checks waiting for the warehouse; M4b built and released (0.4.0);
 M8 built and released (0.5.0); manifest contract version 2 and portfolio exposures
-(0.6.0).** The decisions are in
+(0.6.0); the estimation audit's fixes (0.7.0).** The decisions are in
 [`docs/adr/`](docs/adr/README.md).
 
 Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
@@ -26,6 +26,7 @@ scaffolding; R15 skills.
 | M4b | Point-in-time domestic test in the ESTU | M4; fafnir `panel_filings` | built, released 0.4.0; fafnir read pending (3.20.0) |
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
+| Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | findings fixed in 0.7.0 but one: minor 1's observation floor awaits the owner |
 | M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | not started |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | not started |
 | M12 | Documentation and handover (fu's part) | all | not started |
@@ -235,6 +236,27 @@ Open, for M9 and M11: the default thresholds are first settings, to be reviewed 
 pilot's full-universe year; a rolling bias window over stored history belongs to the
 model-health review (M11); first fully observed dates are an input to attribution's
 limitations that fafnir's registry will supply.
+
+### Audit before M9
+
+R-IDs: R1, R6, R8, R12. An independent review of fu 0.5.0's estimation code against the
+methodology and the point-in-time rules, brought forward from M9 step 3 so the pilot
+runs on audited code. Findings and their status (2026-12-04):
+
+| Finding | What | Status |
+|---|---|---|
+| C1 | An imputed delisting return landing after coverage ends was dropped silently | fixed, 0.7.0 (ADR 0003 amendment) |
+| C2 | Fundamental staleness aged per kind, not per item | fixed, 0.7.0 (ADR 0005 amendment) |
+| M1 | Eliminating a small industry costs precision; the condition number was unscaled | fixed, 0.7.0 (ADR 0002 amendment) |
+| Minor 1 | Imputation's observation floor against parameters; an unfittable imputation left a style half-filled | the half-filled case fixed, 0.7.0; the floor awaits the owner |
+| Minor 2 | Bias test portfolios chosen on a return at `t`, imputed failures excluded | decided by the owner, fixed, 0.7.0 (ADR 0007 amendment); candidate evaluation's selection kept, a known limitation (ADR 0008 amendment) |
+| Minor 3 | Own-history specific risk counted lifetime returns | decided by the owner, fixed, 0.7.0 (ADR 0007 amendment) |
+| Minor 4 | The pure-factor check cannot catch a wrong weighting | independent KKT test added; constraint check made independent, 0.7.0 |
+| Minor 5 | Attribution's tolerance reported, never enforced | enforced against the float32 rounding bound, 0.7.0 |
+| Minor 6 | ADR 0003 said a security leaves on its delisting day | text corrected; no numbers change |
+
+Each fix has a test in `tests/test_audit_fixes.py` (or `tests/test_risk.py`) that fails
+on 0.6.0. M9 step 3 still applies to the full-history code path.
 
 ### M9 — Backfill (fu's part)
 

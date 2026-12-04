@@ -46,7 +46,8 @@ have no statements or no market cap of their own.
 
 Membership is reviewed on the last trading day of each month, using data known that day,
 and is then fixed until the next review. The one exception is that a security leaves on
-the day it delists. A security is in the ESTU when all of these hold:
+the session after its delisting date (corrected 2026-12-04; see the amendment of that
+date). A security is in the ESTU when all of these hold:
 
 | Rule | Threshold |
 |---|---|
@@ -251,3 +252,28 @@ regenerated.
 reconstructing every attribute's history before the backfill (option 3: exchange from
 vendor events, category from a source that does not exist), both declined by the owner.
 
+## Amendment 2026-12-04: the audit before the backfill
+
+From an independent audit of fu 0.5.0's estimation code before the backfill (ROADMAP, the M9 gate).
+
+1. **An imputed delisting return always meets a cross-section.** It lands on the first
+   session on or after the later of the delisting date and the vendor's terminal event
+   (amendment 2026-12-03, item 1), but coverage ends at the delisting date and a carried
+   cap lapses after 21 sessions. When the return landed after coverage ended it reached
+   nothing: no regression row, no specific return, no exit row, no diagnostic. On the
+   golden fixture 1007's merger return was dropped this way; a terminal event recorded
+   after the delisting date, or a delisting dated more than about 22 sessions after the
+   last trade, dropped a -55% bankruptcy return the same way. Now a security that leaves
+   the coverage universe keeps its last covered row (exposures, industry, cap, ESTU
+   membership as its last review left it, specific risk) in the run's state for up to
+   `DelistingRule.carry_sessions` (252) sessions. On the session its imputed return lands,
+   that row joins the previous session's cross-section: the return enters the regression
+   if the row was an ESTU member, gets a specific return, and is stored as an exit row.
+   Nothing in the row is dated after the session it was covered on, so the point-in-time
+   rule holds. An imputed return with no row to meet is counted
+   (`delisting_returns_unplaced`), never dropped silently; one that meets a carried row is
+   counted too (`delisting_returns_carried`).
+2. **The exit day, as built.** A delisted security is a member through its delisting date
+   and leaves on the next session (`sessions <= delisted` in both the coverage and the
+   ESTU masks). The text above said "on the day it delists"; it is corrected to match.
+   There is no effect on any number: the security has no bar after its last trade.

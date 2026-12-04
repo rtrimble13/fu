@@ -176,3 +176,27 @@ Default thresholds (diagnostics configuration version 1):
 These are first settings, to be reviewed on the M9 pilot's full-universe year. On the
 50-name golden fixture `max_vif`, `max_winsor_hit_rate` and `share_high_cooks` breach,
 as they should on a cross-section that small; no invariant does.
+
+## Amendment 2026-12-04: the audit before the backfill
+
+From an independent audit of fu 0.5.0's estimation code before the backfill (ROADMAP, the M9 gate).
+
+1. **`pure_factor_max_error` is a consistency check, not a guard.** `Omega X R - R` is
+   zero by the estimator's own algebra whatever the weights or shares, so it cannot catch
+   a wrong weighting. The guard is the independent KKT test (ADR 0002, amendment
+   2026-12-04). `constraint_residual` is now computed with industry shares derived from
+   the regression weights, so it would catch weights that are not the square root of
+   cap.
+2. **Attribution's reconciliation is enforced.** `ATTRIBUTION_TOLERANCE` was reported and
+   never checked. A fixed daily tolerance cannot be enforced against float32 exposures: on
+   a crisis-sized synthetic day the stored exposures' rounding left 1.1e-8 unexplained
+   with nothing wrong. Each day is now held to the bound that rounding implies,
+   `2^-23 * sum_i |a_i| sum_j |x_ij f_j|` plus float64 summation noise, and the linked
+   contributions must equal the period's return within `ATTRIBUTION_TOLERANCE` once that
+   rounding is set aside. A break beyond either raises `ReconciliationError`: inputs that
+   do not belong together are refused, not reported.
+3. **Known limitation: candidate evaluation selects on a return at `t`.** It takes
+   weights from `regression_weight` at `t`, which exists only for names with a usable
+   return that session (halts and screened returns are out). The owner left this as it
+   is on 2026-12-04; it is recorded here as a limitation of the research path. The bias
+   test portfolios no longer do this (ADR 0007, amendment 2026-12-04).
