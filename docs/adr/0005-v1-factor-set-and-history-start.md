@@ -205,5 +205,22 @@ From an independent audit of fu 0.5.0's estimation code before the backfill (ROA
    size and industry within the ESTU; when values were missing and too few rows could fit
    that regression, it returned the style unchanged, leaving holes the regression then
    skipped without the style being marked absent. It is now marked absent for the date,
-   like a style below the observation floor. (The floor itself, observations against
-   parameters, is the audit's minor finding 1 and awaits the owner's decision.)
+   like a style below the observation floor.
+3. **Imputation needs ten observations per parameter (decided by the owner,
+   2026-12-04).** The audit's minor finding 1: the imputation regression was fitted
+   from as few rows as it has parameters plus one, so a date with 30 observed values
+   over 25 industries was filled from an almost exact fit. Thin fits produce noisy fills
+   that are collinear with Size and industry, and since the filled values enter the
+   regression as exposures, their error leaks into the Size and industry factors'
+   returns. Now, on a date with values to impute, the style is imputed only when the
+   observed ESTU values fitting the regression number at least
+   `min_obs_per_imputation_parameter` (10, in the model configuration and so in the
+   model hash) times its parameters. The parameters are the Size slope plus one level
+   per industry **present among the fitted rows**; an industry with no observed value is
+   not a parameter, since its names take the cap-weighted average of the industry terms.
+   So 25 observed values over 3 industries (floor 40) leave the style absent, and 45
+   impute it. Below the floor the style is absent that date exactly as below
+   `min_style_observations` (30), which stays as the absolute floor: NaN everywhere,
+   listed in `absent`, a `style_absent` diagnostic, never flagged imputed. A date with
+   nothing to impute is not held to this floor. The golden fixture sits exactly at it
+   (30 to 34 observed values over 2 industries, floor 30), so its numbers are unchanged.

@@ -10,8 +10,9 @@ them; `make bump` turns that section into the release's dated one.
 ## [0.7.0] - 2026-12-04
 
 Fixes from the independent audit of the estimation code before the backfill (the M9
-gate), and two methodology decisions the owner made on it. Computed values change: the
-model hash changes (`DelistingRule.carry_sessions`), the diagnostics configuration's
+gate), and three methodology decisions the owner made on it. Computed values change: the
+model hash changes (`DelistingRule.carry_sessions`,
+`min_obs_per_imputation_parameter`), the diagnostics configuration's
 hash changes (`bias_max_missing_weight`), and the run state's version is 2, so a state
 directory written by 0.6.0 must be rebuilt.
 
@@ -31,6 +32,11 @@ directory written by 0.6.0 must be rebuilt.
   condition number (2.4e9 against 9.3e4 before).
 - Fix: a style whose imputation cannot be fitted on a date is marked absent that date,
   never left half-filled.
+- Decided by the owner (minor 1): imputation needs at least
+  `min_obs_per_imputation_parameter` (10) observed ESTU values per parameter, the Size
+  slope plus one level per industry present among them; below that the style is absent
+  that date. A new model parameter, so the model hash changes. The golden fixture sits
+  exactly at the floor and does not move.
 - Fix (minor 5): attribution's reconciliation is enforced. Each day is held to the
   bound the float32 exposures' rounding implies and the linked total to 1e-8 beyond it;
   a break raises `fu.analysis.ReconciliationError`. The reconciliation block reports

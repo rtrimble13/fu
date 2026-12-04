@@ -26,7 +26,7 @@ scaffolding; R15 skills.
 | M4b | Point-in-time domestic test in the ESTU | M4; fafnir `panel_filings` | built, released 0.4.0; fafnir read pending (3.20.0) |
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
-| Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | findings fixed in 0.7.0 but one: minor 1's observation floor awaits the owner |
+| Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | all findings closed in 0.7.0 |
 | M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | not started |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | not started |
 | M12 | Documentation and handover (fu's part) | all | not started |
@@ -248,7 +248,7 @@ runs on audited code. Findings and their status (2026-12-04):
 | C1 | An imputed delisting return landing after coverage ends was dropped silently | fixed, 0.7.0 (ADR 0003 amendment) |
 | C2 | Fundamental staleness aged per kind, not per item | fixed, 0.7.0 (ADR 0005 amendment) |
 | M1 | Eliminating a small industry costs precision; the condition number was unscaled | fixed, 0.7.0 (ADR 0002 amendment) |
-| Minor 1 | Imputation's observation floor against parameters; an unfittable imputation left a style half-filled | the half-filled case fixed, 0.7.0; the floor awaits the owner |
+| Minor 1 | Imputation's observation floor against parameters; an unfittable imputation left a style half-filled | decided by the owner (ten observations per parameter), fixed, 0.7.0 (ADR 0005 amendment) |
 | Minor 2 | Bias test portfolios chosen on a return at `t`, imputed failures excluded | decided by the owner, fixed, 0.7.0 (ADR 0007 amendment); candidate evaluation's selection kept, a known limitation (ADR 0008 amendment) |
 | Minor 3 | Own-history specific risk counted lifetime returns | decided by the owner, fixed, 0.7.0 (ADR 0007 amendment) |
 | Minor 4 | The pure-factor check cannot catch a wrong weighting | independent KKT test added; constraint check made independent, 0.7.0 |

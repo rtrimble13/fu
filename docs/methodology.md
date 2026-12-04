@@ -115,9 +115,13 @@ is part of the model configuration, which names it for every style
 ([ADR 0006, amendment](adr/0006-data-through-duk-results-as-run-artifacts.md#amendment-2026-12-03-what-building-the-run-fixed),
 item 4). Nonlinear Size is the cube of the standardized Size exposure. A style
 with fewer than 30 observed ESTU values on a date is absent that date: missing, reported,
-never filled with a default. So is a style whose missing values cannot be imputed
-because too few ESTU rows can fit the size-and-industry regression: it is never left
-half-filled.
+never filled with a default. So is a style with values to impute when fewer than 10
+observed ESTU values per parameter can fit the imputation regression, the parameters
+being the Size slope plus one level per industry present among those values (an
+industry with no observed value is not one: its names take the average industry term).
+A thin fit would give noisy fills, collinear with Size and industry, whose error leaks
+into those factors' returns; the style is absent instead, never half-filled
+([ADR 0005, amendment](adr/0005-v1-factor-set-and-history-start.md#amendment-2026-12-04-the-audit-before-the-backfill)).
 
 **Diagnostic rows.** Every row of a run's `diagnostic.parquet` says whether it breached
 a threshold. A statistic with no threshold has `threshold` null and `breached` false,

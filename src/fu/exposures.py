@@ -17,7 +17,10 @@ Each step uses one date's cross-section only:
 
 A style with fewer than ``min_style_observations`` observed ESTU values on a date is
 *absent* that date: every exposure is NaN and the date is reported. It is never filled
-with a default.
+with a default. So is a style with values to impute whose imputation fit is thin: fewer
+than ``min_obs_per_imputation_parameter`` (10) observed ESTU values per parameter, the
+Size slope plus one level per industry present among them (ADR 0005, amendment
+2026-12-04).
 
 :func:`build_exposures` runs the whole engine one calendar month at a time, each chunk
 with the lookback its descriptors need, carrying the ESTU state between chunks, so
@@ -127,6 +130,7 @@ def impute(
     cap: np.ndarray,
     estu: np.ndarray,
     coverage: np.ndarray,
+    min_obs_per_parameter: int,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Fill coverage rows missing ``y`` from a regression on Size and industry (ESTU).
 
@@ -134,15 +138,20 @@ def impute(
     dummy per industry present among the fitted rows (no intercept). A security whose
     industry is not among them takes the ESTU cap-weighted average of the industry
     terms. Returns the filled values and the imputed flags, or ``None`` when values are
-    missing and too few rows fit the regression: the caller marks the style absent that
-    date rather than leave it half filled (the audit before M9, minor finding 1).
+    missing and the fit is too thin: fewer than ``min_obs_per_parameter`` fitted rows per
+    parameter, the parameters being the Size slope and one level per industry present
+    among the fitted rows (an industry with no fitted row is not one). The caller marks
+    the style absent that date rather than fill it from a thin fit or leave it half
+    filled (the audit before M9, minor finding 1; ADR 0005, amendment 2026-12-04).
     """
     missing = coverage & ~np.isfinite(y) & np.isfinite(size)
     if not missing.any():
         return y, np.zeros_like(missing)
     fit = estu & np.isfinite(y) & np.isfinite(size) & (industry >= 0)
     inds = np.unique(industry[fit])
-    if fit.sum() <= len(inds) + 1:
+    parameters = 1 + len(inds)
+    observed = int(fit.sum())
+    if observed <= parameters or observed < min_obs_per_parameter * parameters:
         return None
     col = {int(i): k for k, i in enumerate(inds.tolist())}
     x = np.zeros((len(y), 1 + len(inds)))
@@ -226,10 +235,18 @@ def exposures_on(
         imputed = np.zeros(len(cap), bool)
         if style.code != IMPUTATION_ANCHOR:
             anchor = out.final[IMPUTATION_ANCHOR]
-            filled = impute(final, anchor, industry, cap, estu, coverage)
+            filled = impute(
+                final,
+                anchor,
+                industry,
+                cap,
+                estu,
+                coverage,
+                config.min_obs_per_imputation_parameter,
+            )
             if filled is None:
-                # Values are missing and too few rows fit the imputation: the style is
-                # absent that date, never left with holes the regression would skip.
+                # Values are missing and the imputation fit is too thin: the style is
+                # absent that date, never filled from a thin fit nor left with holes.
                 nan = np.full(len(cap), np.nan)
                 out.transformed[style.code] = nan
                 out.final[style.code] = nan

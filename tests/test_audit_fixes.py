@@ -65,6 +65,13 @@ def _with_universe(**changes: dict[str, date]) -> Any:
     return src
 
 
+def _exposures(run: RunResult) -> pd.DataFrame:
+    frames = [pq.read_table(p).to_pandas() for p in run.artifact.glob("exposure/*/*/*.parquet")]
+    ex = pd.concat(frames, ignore_index=True)
+    ex["imputed"] = ex["imputed"].fillna(0).astype(np.int64)
+    return ex
+
+
 def _imputed_rows(run: RunResult) -> pd.DataFrame:
     frames = [pq.read_table(p).to_pandas() for p in run.artifact.glob("exposure/*/*/*.parquet")]
     ex = pd.concat(frames, ignore_index=True)
@@ -367,6 +374,117 @@ def test_minor1_an_unfittable_imputation_marks_the_style_absent() -> None:
     assert "value" in cs.absent, "the style was left half filled"
     assert np.isnan(cs.final["value"]).all()
     assert not cs.imputed["value"].any()
+
+
+# -- minor 1 (the owner's decision): ten observations per imputation parameter ---------
+def _thin_fit(observed: int, n_industries: int = 3, ratio: int | None = None) -> Any:
+    """A date with ``observed`` ESTU values of a style over ``n_industries`` industries,
+    and 20 ESTU names (in those industries) missing it."""
+    from fu.exposures import exposures_on
+    from fu.model import Style
+
+    rng = np.random.default_rng(11)
+    n = observed + 20
+    extra = {} if ratio is None else {"min_obs_per_imputation_parameter": ratio}
+    cfg = replace(
+        US_EQUITY_V1,
+        styles=(Style("size", (("d_size", 1.0),)), Style("value", (("d_value", 1.0),))),
+        min_style_observations=20,
+        **extra,
+    )
+    cap = np.exp(rng.normal(22, 1.0, n))
+    value = rng.normal(size=n)
+    value[observed:] = np.nan
+    industry = np.arange(n) % n_industries
+    raw = {"d_size": np.log(cap), "d_value": value}
+    return exposures_on(raw, cap, np.ones(n, bool), np.ones(n, bool), industry, cfg)
+
+
+def test_minor1_a_thin_imputation_fit_makes_the_style_absent() -> None:
+    # 25 observed over 3 industries: 4 parameters (Size + 3 levels), floor 40. Above
+    # min_style_observations (20), so before the owner's rule it was imputed.
+    cs = _thin_fit(25)
+    assert "value" in cs.absent, "a thin fit (25 < 40) was used to impute"
+    assert np.isnan(cs.final["value"]).all()
+    assert not cs.imputed["value"].any()
+
+
+def test_minor1_a_fit_above_the_floor_imputes() -> None:
+    cs = _thin_fit(45)  # floor 40
+    assert "value" not in cs.absent
+    assert cs.imputed["value"].sum() == 20
+    assert np.isfinite(cs.final["value"]).all()
+    # The floor is inclusive: exactly ten per parameter imputes, one fewer does not.
+    assert "value" not in _thin_fit(40).absent
+    assert "value" in _thin_fit(39).absent
+
+
+def test_minor1_the_floor_counts_industries_among_fitted_rows_only() -> None:
+    # 35 observed in 2 industries (floor 30), and 20 missing names spread over 3: the
+    # third industry has no observed name, takes the average term, and is no parameter.
+    from fu.exposures import impute
+
+    rng = np.random.default_rng(3)
+    n = 55
+    cap = np.exp(rng.normal(22, 1.0, n))
+    size = rng.normal(size=n)
+    y = rng.normal(size=n)
+    y[35:] = np.nan
+    industry = np.r_[np.arange(35) % 2, np.arange(20) % 3]
+    ones = np.ones(n, bool)
+    assert impute(y, size, industry, cap, ones, ones, 10) is not None
+    assert impute(y, size, industry, cap, ones, ones, 12) is None  # floor 36 > 35
+
+
+def test_minor1_the_ratio_is_part_of_the_model_hash() -> None:
+    from fu.artifacts.registry import config_hash
+
+    def doc(cfg: Any) -> dict[str, Any]:
+        return {
+            "model_family": cfg.model_family,
+            "start_date": cfg.start_date,
+            "config": cfg.as_config(),
+            "factors": [],
+        }
+
+    assert US_EQUITY_V1.min_obs_per_imputation_parameter == 10
+    assert US_EQUITY_V1.as_config()["min_obs_per_imputation_parameter"] == 10
+    thin = replace(US_EQUITY_V1, min_obs_per_imputation_parameter=5)
+    assert config_hash(doc(thin)) != config_hash(doc(US_EQUITY_V1))
+
+
+def test_minor1_a_thin_fit_absence_reaches_the_artifact(tmp_path: Path) -> None:
+    # The golden fixture's ESTU is small. With a ratio high enough that no date can fit,
+    # every style that needs imputing is absent: in the exposure file (all null that
+    # date), the diagnostics (style_absent) and never flagged imputed.
+    cfg = replace(CONFIG, min_obs_per_imputation_parameter=1000)
+    run = compute_run(
+        golden_source(),
+        cfg,
+        load_sic_map(GOLDEN / "siccodes_synthetic.txt"),
+        load_industry_map(GOLDEN / "industry_map_synthetic.csv"),
+        OUTPUT_START,
+        OUTPUT_END,
+        "research",
+        tmp_path / "out",
+        tmp_path / "state",
+        allow_dirty=True,
+    )
+    base = _run(tmp_path / "base", golden_source())
+    ex = _exposures(run)
+    ex0 = _exposures(base)
+    d = pq.read_table(run.artifact / "diagnostic.parquet").to_pandas()
+    absent = d[d["name"] == "style_absent"][["date", "factor_code"]]
+    imputed0 = ex0[ex0["imputed"] != 0]
+    assert not imputed0.empty, "the fixture imputes nothing: the test proves nothing"
+    assert (ex["imputed"] == 0).all()
+    styles = [s.code for s in cfg.styles]
+    for (day, _sid), row in imputed0.set_index(["date", "security_id"]).iterrows():
+        bits = int(row["imputed"])
+        for k, code in enumerate(styles):
+            if bits >> k & 1:
+                assert ((absent["date"] == day) & (absent["factor_code"] == code)).any()
+                assert ex.loc[ex["date"] == day, code].isna().all(), (day, code)
 
 
 # -- minor 2 (the owner's decision): failures stay in the bias test portfolios ---------
