@@ -390,3 +390,30 @@ def test_portfolio_exposures_on_a_run_reconcile_with_the_file(
         assert abs(f.loc[style, "portfolio"]) < 1e-6, style
     assert f.loc["market", "portfolio"] == pytest.approx(1.0)
     assert out.uncovered.empty
+
+
+def test_attribution_refuses_exposures_that_skip_a_session(
+    artifact: RunArtifact, industry_codes: tuple[str, ...]
+) -> None:
+    """A gap in the exposures read would pair the day before it with the day after and
+    drop a day's return silently; the factor returns show the gap."""
+    ex = artifact.exposures()
+    sessions = sorted(ex["date"].unique())
+    gapped = ex[ex["date"] != sessions[len(sessions) // 2]]
+    holdings = _equal_weight(gapped, gapped["in_estu"].fillna(False))
+    with pytest.raises(ValueError, match="skip 1 session"):
+        performance_attribution(
+            holdings, gapped, artifact.small("factor_return"), STYLES, industry_codes
+        )
+
+
+def test_attribution_refuses_a_missing_factor_return_it_is_exposed_to(
+    artifact: RunArtifact, industry_codes: tuple[str, ...]
+) -> None:
+    ex = artifact.exposures()
+    holdings = _equal_weight(ex, ex["in_estu"].fillna(False))
+    fr = artifact.small("factor_return")
+    last = fr["date"].max()
+    fr = fr[~((fr["date"] == last) & (fr["factor_code"] == "market"))]
+    with pytest.raises(ValueError, match="no factor return on .* for 'market'"):
+        performance_attribution(holdings, ex, fr, STYLES, industry_codes)
