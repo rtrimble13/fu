@@ -185,6 +185,13 @@ def performance_attribution(
     as such; and **missing** (no return at ``t``), which contributes nothing and is
     listed. Factor and specific contributions plus the unattributed return equal the
     portfolio's return each day, and once linked, over the period.
+
+    Consecutive exposure dates are taken as consecutive sessions, so a read that
+    skips one would attribute across the gap and drop a day's return. A factor
+    return dated strictly between two exposure dates shows the gap, and is refused
+    (``ValueError``); so is a session with no factor return for a factor the
+    portfolio is exposed to. A session missing from both reads cannot be seen here:
+    the caller reads both over the same calendar.
     """
     context = dict(context or {})
     limitations: list[str] = []
@@ -195,6 +202,18 @@ def performance_attribution(
     )
     by_date = {d: g.set_index("security_id") for d, g in exposures.groupby("date", sort=False)}
     first_holding = holdings["date"].min()
+    return_dates = np.sort(f_table.index.to_numpy())
+    for d, t in zip(sessions[:-1], sessions[1:], strict=True):
+        if d < first_holding:
+            continue
+        between = return_dates[(return_dates > d) & (return_dates < t)]
+        if len(between):
+            raise ValueError(
+                f"the exposures skip {len(between)} session(s) the factor returns have, "
+                f"first {pd.Timestamp(between[0]).date()} (between "
+                f"{pd.Timestamp(d).date()} and {pd.Timestamp(t).date()}); attributing "
+                "across the gap would drop its return. Read the exposures for every session."
+            )
     records: list[dict[str, Any]] = []
     missing_names = 0
     unattributed_names = 0
@@ -252,6 +271,17 @@ def performance_attribution(
         )
         wa = a.to_numpy()[attributed]
         x_port = np.nansum(x_rows * wa[:, None], axis=0) if len(wa) else np.zeros(len(factor_codes))
+        absent = [
+            c
+            for c, fv, xv in zip(factor_codes, f, x_port, strict=True)
+            if not np.isfinite(fv) and xv != 0.0
+        ]
+        if absent:
+            raise ValueError(
+                f"no factor return on {pd.Timestamp(t).date()} for {absent[0]!r}"
+                + (f" and {len(absent) - 1} more" if len(absent) > 1 else "")
+                + ", which the portfolio is exposed to; its contribution is unknown, not zero"
+            )
         contrib = np.where(np.isfinite(f), x_port * np.nan_to_num(f), 0.0)
         specific = float(np.dot(wa, u[attributed]))
         unattr = float(np.dot(a.to_numpy()[unattributed], r[unattributed]))

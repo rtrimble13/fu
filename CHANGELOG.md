@@ -7,6 +7,20 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-05
+
+Attribution refuses two inputs it used to take silently. No computed value changes for
+inputs it accepts.
+
+- `fu.analysis.performance_attribution` refuses exposures that skip a session: it took
+  consecutive exposure dates as consecutive sessions, so a read with a gap paired the
+  day before it with the day after and dropped the missing day's return from the
+  total without a word. A factor return dated inside the gap shows it; a session
+  missing from both reads cannot be seen and is the caller's to read in full.
+- It refuses a session with no factor return for a factor the portfolio is exposed
+  to, naming the factor, where it used to count the contribution as zero and fail
+  later with a reconciliation error that did not say why.
+
 ## [0.8.0] - 2026-12-04
 
 M10, fu's part: the factor lifecycle (ADR 0009 and ADR 0010, amendments). No computed
