@@ -9,7 +9,10 @@ Format: the header block gives Status, Date, Related records and `R-IDs`, the pr
 requirements the decision serves (defined in the
 [master roadmap](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-master-roadmap.md)).
 Then: Context, Decision, Consequences, Alternatives considered. Files are named
-`NNNN-slug.md`; the next free number is 0011.
+`NNNN-slug.md`; the next free number is 0013. Records of the Economic Indicators
+operation cite its requirement ids (`EI-R…`), defined in that operation's master roadmap
+in rtrimble13/fafnir. A proposed record's number is claimed when it merges; 0011 and
+0012 were accepted at that operation's Gate B, 2026-12-06.
 
 | ADR | Decision | R-IDs |
 |---|---|---|
@@ -23,3 +26,5 @@ Then: Context, Decision, Consequences, Alternatives considered. Files are named
 | [0008](0008-diagnostics-and-analysis-library.md) | Diagnostics in two layers, and one analysis library | R8, R9, R15 |
 | [0009](0009-model-versioning-factor-lifecycle-retention.md) | Model versioning, the factor lifecycle and retention | R2, R6, R9, R11 |
 | [0010](0010-agent-operability.md) | fu is operated by agents through a non-interactive CLI | R9, R10, R11, R15 |
+| [0011](0011-indicator-diagnostics-in-two-layers.md) | Indicator diagnostics in two layers, and no macro model | EI-R3, EI-R4, EI-R6, EI-R10, EI-R15; R8 |
+| [0012](0012-business-cycle-regime-model.md) | The business-cycle regime model | EI-R3, EI-R4, EI-R6, EI-R9, EI-R10, EI-R15 |

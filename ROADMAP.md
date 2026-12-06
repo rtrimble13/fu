@@ -18,6 +18,11 @@ itself; R6 lineage; R7 the duk factor API; R8 diagnostics; R9 adding and removin
 factors; R10 documentation; R11 automation; R12 tests; R13 roadmaps and ADRs; R14 fu's
 scaffolding; R15 skills.
 
+A second operation, Economic Indicators, has its own milestones (EI-7, EI-14, EI-L1),
+**approved at Gate B on 2026-12-06; build not started**: see
+[Operation Fafnir: Economic Indicators](#operation-fafnir-economic-indicators) at the
+end of this file. It changes none of the milestones below.
+
 ## Milestones in this repository
 
 | ID | Milestone | Depends on | Status |
@@ -349,3 +354,280 @@ model version.
 - **C++ kernels**, only if a measured run misses a budget.
 - **Extraction of the generic regression diagnostics** into their own package, when a
   second consumer exists.
+
+## Operation Fafnir: Economic Indicators
+
+**Status: approved at Gate B, 2026-12-06; build not started.** The owner's words: "Drop
+the probit; approve the rest of Gate B." The decisions are recorded
+[below](#gate-b-decisions-2026-12-06). The GitHub milestones and issues exist (see
+[Issues](#issues)); nothing is built. Milestone and requirement ids are the operation's
+master ids (EI-…), defined in its
+[master roadmap](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-indicators-master-roadmap.md)
+in rtrimble13/fafnir, with the Gate A decisions in fafnir's
+`doc/plans/indicators-decision-brief.md`.
+
+The operation stores U.S. leading, coincident and lagging indicators, with every
+vintage, in fafnir, read point in time through `duk macro`. Gate A gave fu three things
+(Q4 b, Q12 fu, Q12 regime):
+
+- **diagnostics now**: a generic time-series layer and a macro layer (EI-7);
+- **a statistical regime model**, Markov switching on fafnir's composites, estimated in
+  fu and stored in fafnir nightly (EI-14, fu's part);
+- **optionally, later, a macro style factor** through the add-factor workflow, only if
+  the diagnostics show it adds explanatory power (EI-L1). No time-series model family.
+
+Decisions: [ADR 0011](docs/adr/0011-indicator-diagnostics-in-two-layers.md) and
+[ADR 0012](docs/adr/0012-business-cycle-regime-model.md), both **accepted** at Gate B
+(2026-12-06).
+
+Requirement ids used here: EI-R3 minimal look-ahead and the leakage test; EI-R4
+lineage; EI-R6 statistical diagnostics for factor modelling; EI-R8 documentation; EI-R9
+automation, agent-operable; EI-R10 thoughtful tests; EI-R11 planning artifacts; EI-R12
+skills; EI-R15 scope boundaries (no forecasting models, no paid data).
+
+### Milestones in this repository
+
+| ID | Milestone | Depends on | Status |
+|---|---|---|---|
+| [EI-7](https://github.com/rtrimble13/fu/milestone/1) | Indicator diagnostics: `fu.diagnostics.timeseries` and `fu.diagnostics.macro`, the `fu macro` commands, the leakage test extended to indicators | generic layer: nothing (Gate B approved). Macro layer: fafnir EI-4, EI-6. Real data: fafnir EI-8, fu M9 | approved at Gate B; not started |
+| [EI-14](https://github.com/rtrimble13/fu/milestone/2) | The regime model, fu's part: a new model kind, the estimator, the run artifact, `fu regime` commands, evaluation and the owner's first publication | EI-7's generic layer; fafnir EI-4, EI-6, EI-13, fafnir ADR 0036 and its regime contract | approved at Gate B; not started |
+| [EI-L1](https://github.com/rtrimble13/fu/milestone/3) | Optional, later: a macro style factor through the add-factor workflow, in a new model version | EI-7's evidence, reviewed by the owner (EI-7.7) | named, not scheduled; no issue unless EI-7.7 finds added power |
+
+The fafnir milestones fu waits on: **EI-4** the mart panels (as-of, latest and the
+session and month-end grids, with availability applied and transforms within one
+vintage); **EI-6** `duk macro`, in particular its *library* reads, which are what
+`fu.data` calls; **EI-8** the backfill, for any result on real data; **EI-13** the
+composites; and fafnir's part of **EI-14**: ADR 0036, the regime manifest schema, the
+loader and table, DQ and the nightly unit. fu's own **M9** (the factor-return history
+from 1999) is needed before EI-7 means anything on real data.
+
+### EI-7 — Indicator diagnostics
+
+R-IDs: EI-R3, EI-R4, EI-R6, EI-R8, EI-R9, EI-R10. Decision:
+[ADR 0011](docs/adr/0011-indicator-diagnostics-in-two-layers.md) (amends ADR 0008's
+scope).
+
+Deliverables:
+
+1. **`fu.diagnostics.timeseries`**, generic, importing nothing from fu, held to that
+   by the same AST test as `fu.diagnostics.regression`: OLS with Newey-West (HAC) and
+   Hodrick (1992) standard errors; ADF (MacKinnon p-values) and KPSS; AR(1)
+   persistence with Stambaugh's bias correction; Campbell-Thompson out-of-sample
+   R-squared with Clark-West; Diebold-Mariano; Granger causality; Harding-Pagan
+   concordance; Benjamini-Hochberg and a Romano-Wolf step-down (seeded stationary
+   bootstrap); Bai-Perron breaks and CUSUM. VIF and the condition number are reused
+   from the regression layer.
+2. **No new runtime dependency.** fu has numpy, scipy, pandas, pyarrow and jsonschema.
+   The layer is written on numpy and scipy, with critical-value tables held in the
+   module and cited. *Decided at Gate B:* statsmodels is a **test-only** dependency,
+   used by tests as an independent reference for the six procedures it covers (HAC,
+   ADF, KPSS, Granger, Benjamini-Hochberg, CUSUM). It is added to `pyproject.toml`'s
+   `dev` extra by the first issue that uses it (EI-7.1), and no module under `src/`
+   imports it.
+3. **`fu.diagnostics.macro`**: rolling macro betas of factor returns, with shrinkage;
+   candidate macro betas of securities, shrunk, with their cross-sectional coverage and
+   dispersion; VIF and condition number among indicators and against the model's
+   styles; predictive regressions of factor returns on lagged indicators read from
+   as-of panels (HAC or Hodrick errors, Stambaugh, out-of-sample R-squared and
+   Clark-West); regime-conditional premia for a label series passed in; and the
+   real-time against revised comparison. Every grid reports its family size and
+   adjusted p-values. Functions take data, not connections.
+4. **Reads.** A new `fu.data` read of indicator panels through `duk`'s library (never
+   a vendor mode), with its column contract, lineage block and a `FixtureSource`
+   table. Three read modes, always stated: real time, as of `T`, latest (revised). Each
+   value carries the first session it may be used, applied by fafnir with the
+   next-session rule; transforms come from fafnir, within one vintage. Reads are
+   strict by default (fafnir ADR 0032): a `lag_rule` value is excluded only as of
+   dates before its `realtime_start`, and including it there is an option keyed on
+   fafnir's per-value flag `dated_by_rule`. The minimum fafnir version is checked for
+   this read only, so the factor pipeline never waits on the indicators release.
+5. **The leakage test extended in the same commit as the read** (invariant 1): new
+   observations after the cut, a revision of a pre-cut observation published after
+   it, a value published on the cut date itself, and `lag_rule` values in their window
+   before `realtime_start`, each leaving
+   every macro diagnostic as of the cut unchanged.
+6. **On demand in v1**, through the `fu macro` group (below). Results are research
+   outputs with a provenance file, not run artifacts; fafnir does not load them.
+
+Command surface (approved at Gate B; non-interactive, `--format json`, ADR 0010):
+
+| Command | What it does |
+|---|---|
+| `fu --format json macro series --indicators ID,... (--real-time \| --as-of D \| --latest) --from D --to D (--dsn DSN \| --fixture DIR) --out DIR [--report F]` | The indicators' own properties: ADF, KPSS, AR(1) half-life, breaks, concordance with NBER states (labelled ex post) |
+| `fu --format json macro betas --indicators ID,... --from D --to D --window MONTHS (--artifact RUN ... \| --dsn DSN --model M@V) [--securities] --out DIR` | Rolling macro betas of factor returns, raw and shrunk; with `--securities`, candidate security-level betas with coverage, dispersion and collinearity against the styles |
+| `fu --format json macro predict --indicators ID,... --horizons 1,3,12 --from D --to D ... [--compare-revised] [--seed N] --out DIR` | Predictive regressions in real time, out-of-sample evaluation, multiple-testing control; `--compare-revised` reruns on latest data and reports the difference |
+| `fu --format json macro premia (--label-rule F \| --regime-artifact RUN ... \| --nber) --from D --to D ... --out DIR` | Mean factor returns by state, with the label's kind stated (`--nber` is ex post) |
+
+Every command also takes `--include-lag-rule` (off by default; includes values
+`dated_by_rule`, that is `lag_rule` values before their `realtime_start`, and marks every
+result).
+Exit codes are fu's: `0` ok; `2` usage; `3` input unavailable or invalid (no vintage at
+a required date, a value `dated_by_rule` without the option, too few observations, fafnir
+too old); `4` an output invariant failed. `5` is not used: v1 judges no thresholds.
+Not `fu diagnose macro`: `fu diagnose ARTIFACT`'s positional path is called by the
+daily pipeline (invariant 9).
+
+Exit checks:
+
+- The import-isolation test holds `fu.diagnostics.timeseries`; it fails if the module
+  imports fu.
+- Each procedure matches a published or independently computed reference value, cited
+  in its test, and statsmodels' result where it covers the procedure (test-only).
+  Seeded procedures give identical results run twice.
+- The extended leakage test passes, and fails if the availability rule is applied a
+  session early or a transform is taken across vintages.
+- On a fixture with planted revisions, the real-time against revised comparison
+  reports the planted difference.
+- One interface test per `fu macro` command: its JSON shape and exit codes.
+- On the host (owner:operator): each command once over the warehouse, timed against
+  the budget below; the report reviewed with the owner; its conclusion on added
+  explanatory power recorded here, which decides whether EI-L1 opens.
+
+Budget (approved at Gate B; an estimate until measured): each `fu macro` command over
+the full history in under 30 minutes and under the 2 GB cap; security-level betas, the
+heaviest, in monthly chunks.
+
+### EI-14 — The regime model (fu's part)
+
+R-IDs: EI-R3, EI-R4, EI-R6, EI-R9, EI-R10, EI-R15. Decision:
+[ADR 0012](docs/adr/0012-business-cycle-regime-model.md).
+
+Deliverables:
+
+1. **The estimator**, generic and importing nothing from fu: the Hamilton filter,
+   maximum likelihood over transformed parameters with scipy, fixed and seeded
+   starting values derived from the data (never from NBER dates), a convergence
+   record, and refusal on non-convergence or a degenerate solution. The Kim smoother,
+   for evaluation only.
+2. **A new model kind**: a regime model document (inputs, specification, window rule,
+   optimizer, starts, seed, refusal rules), hashed by `fu.artifacts.registry`'s
+   canonical form in that module; draft and published model files as ADR 0009's;
+   `fu regime new` and `fu regime publish FILE --yes` (the owner's decision).
+3. **Runs**: `fu regime compute --as-of T` reads the composite as known at `T`,
+   re-estimates on the expanding window ending at `T`, and writes a run artifact with
+   the reference month's filtered probability only, its parameters, its convergence
+   record and the lineage of every read. No forward-projected (predicted next-period)
+   probability is ever produced (EI-R15). The input is the coincident composite
+   alone (Gate B). `fu regime backfill --from D --to D` runs each as-of date at which
+   an input's usable vintage changed, resumably. `fu run reproduce` reproduces a regime
+   run (exit 6 on a mismatch).
+4. **The contract**: fafnir's regime manifest schema (fafnir ADR 0036), vendored byte
+   for byte under `src/fu/artifacts/schema/` with its checksum test, after fafnir
+   publishes it. No regime artifact is written before.
+5. **`fu regime evaluate`**: the review report, against NBER dates as labels: Harding-
+   Pagan concordance, probability scores, detection lags from each turning point and
+   from its announcement, false signals, the parameters' path; smoothed probabilities
+   appear here only, labelled; genuine and pseudo real time reported apart.
+6. **Tests** (ADR 0012, decision 22): leakage, recovery on a synthetic two-state series
+   with known parameters, determinism, refusal, label isolation and the no-forecast
+   checks, and the contract test.
+
+What stays with fafnir: the composites, the loader and table for regime artifacts
+(separate from the factor artifacts), DQ on the stored series, `duk macro` and MCP
+reads of it, and the nightly unit that runs `fu regime compute` after the composites.
+
+Exit checks:
+
+- The recovery, leakage, determinism, refusal, label-isolation and contract tests pass.
+- A regime artifact written on the fixture is accepted by fafnir's loader in its
+  contract test.
+- `fu regime evaluate` on the warehouse produces the report, and the owner reviews it
+  (owner:operator); the owner publishes the first version with
+  `fu regime publish --yes`, or sends it back with changes, which make a new draft
+  version.
+- Nightly runs on the host for two weeks inside the budget, with every refusal raised
+  in fafnir's nightly report (fafnir operates the unit).
+
+Budget (approved at Gate B; an estimate until measured): one as-of date in under one
+minute and under 0.5 GB; the backfill of the real-time series in under one hour.
+
+### EI-L1 — A macro style factor (optional, later)
+
+R-IDs: EI-R6, EI-R12; the factor platform's R9.
+
+Taken only if EI-7's review shows a macro beta adds explanatory power net of the model
+(its incremental R-squared and IC through `fu factor evaluate`, after multiple-testing
+control), and only through the add-factor skill and ADR 0009: research factor,
+evaluation, an ADR, a new model version, published by the owner. Two constraints found
+in the code, each its own change first:
+
+- A descriptor may declare only inputs `fu.data` reads into the exposure engine
+  (`fu.library.KNOWN_INPUTS`: prices, rates and statements). A macro input there is a
+  change to the engine's reads, beyond EI-7's on-demand read.
+- A descriptor may look back at most 252 sessions (`fu.library.MAX_LOOKBACK_SESSIONS`).
+  A 60-month beta does not fit; a daily or weekly series (spreads, claims, financial
+  conditions) inside one year does, or the engine's lookback is changed first, under its
+  own ADR.
+
+### Issues
+
+Opened on 2026-12-06, after Gate B, each on its GitHub milestone. Every issue that
+changes `src/` raises the version with `make bump` and writes its `CHANGELOG.md` section
+(a minor release while fu is 0.y.z), and passes `make check`. fu's one label,
+`owner:operator` (as fafnir's), marks the issues that need the owner or the host.
+
+EI-7 ([milestone](https://github.com/rtrimble13/fu/milestone/1)):
+
+- [#12](https://github.com/rtrimble13/fu/issues/12) EI-7.1 Generic time-series layer: inference, stationarity, persistence, causality
+- [#13](https://github.com/rtrimble13/fu/issues/13) EI-7.2 Generic layer: forecast evaluation, cycles and multiple testing
+- [#14](https://github.com/rtrimble13/fu/issues/14) EI-7.3 Generic layer: structural breaks
+- [#15](https://github.com/rtrimble13/fu/issues/15) EI-7.4 Indicator reads in `fu.data`, the fixture panel, and the leakage test
+- [#16](https://github.com/rtrimble13/fu/issues/16) EI-7.5 Macro betas, coverage, dispersion and collinearity; `fu macro betas` and `fu macro series`
+- [#17](https://github.com/rtrimble13/fu/issues/17) EI-7.6 Predictive regressions, real-time against revised, and premia; `fu macro predict` and `fu macro premia`
+- [#18](https://github.com/rtrimble13/fu/issues/18) EI-7.7 First macro diagnostics on the warehouse, and the owner's review (`owner:operator`)
+
+EI-14 ([milestone](https://github.com/rtrimble13/fu/milestone/2)):
+
+- [#19](https://github.com/rtrimble13/fu/issues/19) EI-14.1 The Markov-switching estimator
+- [#20](https://github.com/rtrimble13/fu/issues/20) EI-14.2 The regime model kind: model files, hash and publication
+- [#21](https://github.com/rtrimble13/fu/issues/21) EI-14.3 Regime runs and artifacts: `fu regime compute` and `backfill`
+- [#22](https://github.com/rtrimble13/fu/issues/22) EI-14.4 `fu regime evaluate`, and the first version's review and publication (`owner:operator`)
+
+EI-L1 ([milestone](https://github.com/rtrimble13/fu/milestone/3)) has **no issue**. Its
+draft below stays a conditional draft: it is filed only if EI-7.7 finds that a macro
+beta adds explanatory power net of the model, and closed with EI-7.7's record otherwise.
+
+**EI-L1 A macro style factor (conditional draft; filed only if EI-7.7 finds added power)**
+
+- Goal: one macro-sensitivity factor through the add-factor skill: research
+  descriptor, evaluation, ADR, new model version.
+- Acceptance: the add-factor skill's checks (leakage, a value by hand, `fu factor
+  evaluate` net of the model); the production hash unchanged until the owner
+  publishes; any change to the engine's inputs or lookback made first, under its own
+  ADR.
+- Dependencies: EI-7.7. Milestone: EI-L1. R-IDs: EI-R6, EI-R12; R9.
+- Files: per the add-factor skill. Docs: per the add-factor skill.
+- Labels: `owner:operator` (publication and any full-history load).
+
+### Gate B decisions (2026-12-06)
+
+The owner approved Gate B on 2026-12-06: "Drop the probit; approve the rest of Gate B."
+The questions this roadmap put to Gate B, answered:
+
+1. **statsmodels**: allowed as a **test-only** dependency, an independent reference for
+   the procedures it covers (HAC, ADF, KPSS, Granger, Benjamini-Hochberg, CUSUM). The
+   runtime stays numpy and scipy (ADR 0011, decision 2). `pyproject.toml` changes with
+   EI-7.1, not before.
+2. **The regime model's first input**: the coincident composite alone, as recommended
+   (ADR 0012, decision 4).
+3. **`lag_rule` values: answered by fafnir.** fafnir's ADR 0032 (vintages and
+   availability, accepted at Gate B) settles it: a `lag_rule` row is excluded under
+   strict reads only for as-of dates before its `realtime_start`, the real first
+   vintage. From that date on it is an ordinary vintage, and reads carry a per-value
+   flag, `dated_by_rule`, true when a value is served before its `realtime_start`. fu
+   reads strict by default and keys its option and its refusals on that flag (ADR
+   0011, decision 12; ADR 0012, decision 16).
+4. **The `fu macro` command group** in place of `fu diagnose macro`: approved (ADR 0011,
+   decision 15).
+5. **The budgets**: approved as proposed; they remain estimates until measured at
+   EI-7.7 and EI-14.3.
+
+Decided for the whole operation at the same gate, and binding here:
+
+- **No recession probit.** The owner dropped it. No probit is built, in fu or anywhere
+  else; alpha-tango's `recession-indicators` reports the real-time Sahm rule, the
+  term-spread inversion history as known at `T`, the composites, the filtered regime
+  probability and a lead/lag table labelled as measured on revised data. EI-R15
+  stands: nothing in fu forecasts, and the regime model never produces a
+  forward-projected probability (ADR 0012, decision 13).
+- ADRs 0011 and 0012 move to Accepted, keeping their numbers.

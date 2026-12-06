@@ -183,7 +183,9 @@ amendment).
 
 - `ROADMAP.md` — milestones; the master roadmap is in rtrimble13/fafnir,
   `doc/plans/operation-fafnir-master-roadmap.md`.
-- `docs/adr/` — ADRs 0001–0010: package and release, the model, universe and
+- `docs/adr/` — ADRs 0001–0012: package and release, the model, universe and
   point-in-time rules, industries, the v1 factor set, data in and artifacts out, the
-  risk model, diagnostics and analysis, versioning and lifecycle, agent operability.
+  risk model, diagnostics and analysis, versioning and lifecycle, agent operability,
+  and, accepted at the Economic Indicators Gate B (2026-12-06), indicator diagnostics
+  and the business-cycle regime model (ROADMAP.md, Economic Indicators; not built).
 - `docs/methodology.md`, `docs/test-strategy.md`, `docs/performance-budgets.md`.
