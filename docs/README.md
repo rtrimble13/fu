@@ -2,7 +2,7 @@
 
 | Document | What it is | State |
 |---|---|---|
-| [`adr/`](adr/README.md) | Architecture decision records: why fu is what it is | ADRs 0001–0010 accepted |
+| [`adr/`](adr/README.md) | Architecture decision records: why fu is what it is | ADRs 0001–0010 accepted; 0011–0012 proposed |
 | [`methodology.md`](methodology.md) | The model, conventions, transformations, estimation, risk, known data limitations | planning draft; completed in M12 |
 | [`test-strategy.md`](test-strategy.md) | What is tested and what is deliberately not | current |
 | [`performance-budgets.md`](performance-budgets.md) | Time and memory budgets and the measurements behind them | current |

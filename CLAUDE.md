@@ -186,4 +186,6 @@ amendment).
 - `docs/adr/` — ADRs 0001–0010: package and release, the model, universe and
   point-in-time rules, industries, the v1 factor set, data in and artifacts out, the
   risk model, diagnostics and analysis, versioning and lifecycle, agent operability.
+  ADRs 0011–0012 are **proposed**, awaiting the owner's Gate B approval: indicator
+  diagnostics and the business-cycle regime model (ROADMAP.md, Economic Indicators).
 - `docs/methodology.md`, `docs/test-strategy.md`, `docs/performance-budgets.md`.
