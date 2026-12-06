@@ -1,16 +1,16 @@
 # ADR 0011: Indicator diagnostics in two layers, and no macro model
 
-- Status: Proposed (Operation Fafnir: Economic Indicators, Phase 1; awaiting the
-  owner's Gate B approval)
+- Status: Accepted (2026-12-06, at Gate B of Operation Fafnir: Economic Indicators;
+  the owner's decisions there are recorded in decisions 2 and 12 and at the end)
 - Date: 2026-12-06
 - Related: [ADR 0002](0002-the-model.md), [ADR 0006](0006-data-through-duk-results-as-run-artifacts.md),
   [ADR 0008](0008-diagnostics-and-analysis-library.md) (whose scope this amends),
   [ADR 0009](0009-model-versioning-factor-lifecycle-retention.md),
-  [ADR 0010](0010-agent-operability.md), [ADR 0012](0012-business-cycle-regime-model.md)
-  (proposed), [test strategy](../test-strategy.md); in rtrimble13/fafnir,
+  [ADR 0010](0010-agent-operability.md), [ADR 0012](0012-business-cycle-regime-model.md),
+  [test strategy](../test-strategy.md); in rtrimble13/fafnir,
   `doc/plans/indicators-decision-brief.md` (the Gate A decisions, Q4 and Q12) and the
-  proposed fafnir ADRs 0032 (vintages and availability) and 0033 (panels, transforms and
-  composites)
+  fafnir ADRs 0032 (vintages and availability) and 0033 (panels, transforms and
+  composites), both accepted at Gate B
 - R-IDs: EI-R3, EI-R4, EI-R6, EI-R10, EI-R15 (the economic-indicators operation); R8
   (the factor platform's diagnostics)
 
@@ -39,7 +39,8 @@ Four facts shape how.
   is usable from the session after `d` (Gate A Q8; ALFRED dates a daily spread on its
   own day, so the rule is required). Before ALFRED's coverage (2009 to 2014 for many
   core series), availability comes from a conservative per-series lag rule, flagged
-  `lag_rule`: correct in time, revised in value.
+  `lag_rule`: correct in time, revised in value until the value's real first vintage
+  (its `realtime_start`).
 - **fu's dependencies are numpy, scipy, pandas, pyarrow and jsonschema**
   (`pyproject.toml`). statsmodels is not one.
 
@@ -72,9 +73,13 @@ Four facts shape how.
    Campbell-Thompson, Clark-West, Diebold-Mariano, Harding-Pagan, Romano-Wolf or
    Bai-Perron, so it would not remove most of the work, and it would add a large
    dependency to the layer meant to be lifted out (ADR 0008 decision 2).
-   **Proposed for Gate B:** statsmodels as a *development* dependency only, imported
-   by tests as an independent reference for the procedures it does have. If the owner
-   declines, those tests use published reference values only.
+   **Decided at Gate B (2026-12-06):** statsmodels is allowed as a **test-only**
+   dependency, imported only by tests as an independent reference for the procedures
+   it covers: HAC (Newey-West) standard errors, ADF, KPSS, Granger, Benjamini-Hochberg
+   and CUSUM. The runtime stays numpy and scipy: no module under `src/` imports it, and
+   it is not a runtime requirement in `pyproject.toml`. It is added to the development
+   dependencies by the first build issue that uses it, not before. The other eight
+   procedures are tested against published reference values.
 3. **Determinism.** No function uses a global random state. A function that resamples
    (Romano-Wolf) takes a seed and the bootstrap's block length as arguments, and the
    caller records both. The same arrays and arguments give the same result, bit for
@@ -135,9 +140,19 @@ Four facts shape how.
     (fafnir's transforms on read, EI-4). fu does not difference a real-time series
     itself: the difference of two real-time values mixes two vintages and is a
     plausible, wrong number.
-12. **`lag_rule` values are excluded from real-time reads by default.** Including them
-    is an explicit option that marks every result built on them. Every result reports
-    the share of its observations by `vintage_source`.
+12. **`lag_rule` values are excluded from real-time reads by default, but only while
+    they look ahead.** fafnir answered how at Gate B, in its ADR 0032 (vintages and
+    availability, accepted): a `lag_rule` row is excluded under fafnir's strict reads
+    (`real_time=strict`, its default for as-of reads) only for as-of dates before its
+    `realtime_start`, the value's real first vintage. From that date on it is an
+    ordinary vintage, read like any other, so genuinely known back history is kept.
+    fu reads strict by default. Including a value in its window before
+    `realtime_start` (fafnir's `real_time=dated`) is an explicit option that marks
+    every result built on it; fafnir's reads carry a per-value flag, `dated_by_rule`,
+    true when a value is served before its `realtime_start`, and fu keys the option
+    and the marking on that flag, never on `vintage_source` alone. Every result
+    reports the share of its observations by `vintage_source` and the share
+    `dated_by_rule`.
 13. **Labels are never regressors.** `USREC` and `USRECM` are read only as evaluation
     labels. A statistic conditioned on them is labelled *ex post (NBER dates, known
     with hindsight)*.
@@ -149,7 +164,8 @@ Four facts shape how.
     vintage usable after the cut is perturbed, in four forms: new observations; a new
     vintage of an observation dated before the cut (the analogue of a restated
     statement); a value published on the cut date itself, which the next-session rule
-    keeps out until the session after; and `lag_rule` values. Every macro diagnostic
+    keeps out until the session after; and `lag_rule` values in their window before
+    `realtime_start`. Every macro diagnostic
     computed as of the cut must be unchanged, bit for bit, and the perturbation must be
     shown to move results after it.
 
@@ -166,7 +182,7 @@ Four facts shape how.
     lineage block, the read mode, the parameters and any seed. These are research
     outputs, not run artifacts: fafnir does not load them in v1.
 16. **Exit codes are fu's existing ones.** `3` when an input is unavailable or invalid
-    (no vintage at a required date, a `lag_rule` input without the option, too few
+    (no vintage at a required date, a value `dated_by_rule` without the option, too few
     observations, a fafnir too old); `4` when an output invariant fails. No threshold is
     judged in v1, so `5` is not used; a later threshold set would be a versioned
     diagnostics configuration (ADR 0008, amendment 2026-12-03, item 3).
@@ -192,10 +208,12 @@ Four facts shape how.
 - fu gains the inference a macro question needs, in a layer any later consumer can
   lift out, at the cost of writing and testing about fourteen procedures. Bai-Perron,
   with its dynamic programme and critical-value tables, is the largest.
-- Results are honest about time: each says its read mode, its share of `lag_rule`
-  observations and whether it is in-sample. Before 2009 to 2014, real-time reads of
-  many core series rest on lag rules and are excluded by default, so real-time results
-  on fu's history from 1999 are shorter than the factor returns.
+- Results are honest about time: each says its read mode, its share of `lag_rule` and
+  `dated_by_rule` observations and whether it is in-sample. Before 2009 to 2014, a
+  real-time read of many core series at a date falls before the values'
+  `realtime_start`, so under the strict default it is a gap, and real-time results on
+  fu's history from 1999 are shorter than the factor returns. Latest and as-of reads
+  at later dates keep that back history.
 - Results on real data wait for fafnir's EI-4 and EI-6 and for a long factor-return
   history (fu's M9 backfill). The generic layer waits for nothing.
 - `fu macro` is a new interface. Its JSON and exit codes become part of the contract
@@ -204,8 +222,8 @@ Four facts shape how.
 ## Alternatives considered
 
 - **statsmodels as a runtime dependency.** Covers less than half the catalogue, adds a
-  large dependency to the extractable layer, and leaves the rest to write anyway. Kept
-  as a candidate development-only reference.
+  large dependency to the extractable layer, and leaves the rest to write anyway.
+  Allowed at Gate B as a test-only reference (decision 2).
 - **The diagnostics in dorq.** dorq judges data quality; these judge models. Gate A Q4
   put them in fu.
 - **The diagnostics in fafnir's SQL.** Inference does not belong in the warehouse, and
@@ -219,3 +237,19 @@ Four facts shape how.
   pipeline calls.
 - **Nightly macro diagnostics in v1.** Nothing yet says which are worth a nightly
   alert; on demand first.
+
+## Gate B, 2026-12-06
+
+The owner approved this record at Gate B ("Drop the probit; approve the rest of Gate
+B"). What that settled for it:
+
+- **statsmodels**: a test-only dependency, an independent reference for HAC, ADF, KPSS,
+  Granger, Benjamini-Hochberg and CUSUM; the runtime stays numpy and scipy (decision 2).
+- **`lag_rule` values**: answered by fafnir ADR 0032, accepted; excluded under strict
+  reads only before their `realtime_start`, and flagged `dated_by_rule` per value
+  (decision 12).
+- **`fu macro`** in place of `fu diagnose macro` (decision 15), and the budgets in
+  `ROADMAP.md`, as proposed; the budgets stay estimates until measured.
+- **No recession probit** is built, here or anywhere in the operation. Nothing in this
+  record estimates one; a predictive regression here remains a test of a relationship,
+  never a forecast (decision 18, EI-R15).

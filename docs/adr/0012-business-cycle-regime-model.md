@@ -1,15 +1,16 @@
 # ADR 0012: The business-cycle regime model
 
-- Status: Proposed (Operation Fafnir: Economic Indicators, Phase 1; awaiting the
-  owner's Gate B approval)
+- Status: Accepted (2026-12-06, at Gate B of Operation Fafnir: Economic Indicators;
+  the owner's decisions there are recorded in decisions 4, 13 and 16 and at the end)
 - Date: 2026-12-06
 - Related: [ADR 0006](0006-data-through-duk-results-as-run-artifacts.md),
   [ADR 0009](0009-model-versioning-factor-lifecycle-retention.md),
   [ADR 0010](0010-agent-operability.md),
-  [ADR 0011](0011-indicator-diagnostics-in-two-layers.md) (proposed); in
+  [ADR 0011](0011-indicator-diagnostics-in-two-layers.md); in
   rtrimble13/fafnir, `doc/plans/indicators-decision-brief.md` (Gate A, Q12 regime and
-  Q9) and the proposed fafnir ADRs 0032 (vintages and availability), 0033 (panels and
-  composites) and 0036 (regime probabilities from fu's run artifacts)
+  Q9) and fafnir ADRs 0032 (vintages and availability), 0033 (panels and
+  composites) and 0036 (regime probabilities from fu's run artifacts), all accepted at
+  Gate B
 - R-IDs: EI-R3, EI-R4, EI-R6, EI-R9, EI-R10, EI-R15
 
 ## Context
@@ -32,9 +33,9 @@ What it is built on:
   series it starts between 1927 (`INDPRO`) and 2013 (`CMRMTSPL`), with `W875RX1`,
   `USPHCI` and `CFNAIMA3` from 2010 or 2011 (measured, decision brief Q2). Before a
   series' coverage, its availability comes from a lag rule, flagged `lag_rule`: right
-  in time, revised in value. Whichever of them the coincident composite uses, a
-  composite as known at a date before its last component's coverage rests partly on
-  revised values.
+  in time, revised in value until its real first vintage (`realtime_start`). Whichever
+  of them the coincident composite uses, a composite as known at a date before its last
+  component's coverage rests partly on revised values.
 - **fu already versions models** (ADR 0009): a model is identified by the hash of its
   document, a published version is immutable, the owner publishes, runs are artifacts
   with manifests and lineage, and `fu run reproduce` checks them. fu never writes a
@@ -69,11 +70,11 @@ These are proposals for the owner's review of the first version; every one is pa
 the configuration and its hash.
 
 4. **Input**: the coincident composite's monthly log change, as known at `T`,
-   computed within that vintage by fafnir. **Open for Gate B: whether the leading
-   composite enters as a second series with a common state.** Recommended: coincident
-   only in the first version, because classifying the present is what the coincident
-   composite measures, and a leading input pulls the state estimate toward an
-   anticipation of the next one.
+   computed within that vintage by fafnir, **and nothing else in the first version**
+   (decided at Gate B, 2026-12-06, as recommended). The leading composite does not
+   enter as a second series with a common state: classifying the present is what the
+   coincident composite measures, and a leading input pulls the state estimate toward
+   an anticipation of the next one. Adding it later would be a new model version.
 5. **Two states**, contraction and expansion, each with its own mean and variance, and
    a first-order Markov chain between them; no autoregressive term in the first
    version (the order is a configuration parameter). The initial state distribution is
@@ -128,10 +129,13 @@ the configuration and its hash.
     mistake for real time.
 13. **Why it is not a forecast.** It reports nothing dated after its reference month: no
     probability of next month's state, no projection through the transition matrix, no
-    expected duration turned into a date. The transition probabilities are reported as
-    estimated parameters. Because indicators are published with a lag, the reference
-    month is usually one or two months before `T`; the row says so, and "the present"
-    means the latest month the data describes.
+    expected duration turned into a date. **No forward-projected (predicted
+    next-period) probability is ever produced**, by any command, in a run artifact,
+    in `fu regime evaluate`'s report or in any other output (EI-R15, applied at Gate
+    B, 2026-12-06); a test holds every output to it (decision 22). The transition
+    probabilities are reported as estimated parameters. Because indicators are
+    published with a lag, the reference month is usually one or two months before `T`;
+    the row says so, and "the present" means the latest month the data describes.
 
 ### NBER dates, and evaluation
 
@@ -154,12 +158,16 @@ the configuration and its hash.
 
 16. **A run whose input rests on `lag_rule` values that were not yet published at `T`
     is refused by default.** A research or evaluation run may include them with an
-    explicit option, which marks every row. This needs fafnir's read to say, per value
-    and as-of date, whether the value had really been published by then, not only how
-    it is dated: a value dated by the lag rule is look-ahead only when read as of a date
-    before its vintage was actually published, and a nightly run today must keep the
-    back history that is genuinely known today. This is asked of fafnir's EI-4 (fafnir
-    ADR 0032).
+    explicit option, which marks every row. A value dated by the lag rule is
+    look-ahead only when read as of a date before its vintage was actually published,
+    and a nightly run today must keep the back history that is genuinely known today.
+    **fafnir answered this at Gate B, in its ADR 0032 (accepted):** a `lag_rule` row is
+    excluded under strict reads (`real_time=strict`, the default for as-of reads) only
+    for as-of dates before its `realtime_start`, the real first vintage; from that date
+    on it is an ordinary vintage. A read that includes the earlier window
+    (`real_time=dated`) carries a per-value flag, `dated_by_rule`, true when a value is
+    served before its `realtime_start`. fu reads strict by default, takes the option
+    only on request, and refuses or marks on `dated_by_rule`, not on `vintage_source`.
 
 ### Versions
 
@@ -184,10 +192,10 @@ the configuration and its hash.
     the run type, `T`, the model's name, version and hash, the fu version and commit,
     and the lineage block of every read (invariant 4). **The contract is fafnir's**
     (invariant 10): a new artifact kind, with its own manifest schema and contract
-    version, designed in fafnir first (fafnir ADR 0036, proposed), then vendored here
-    byte for byte under `src/fu/artifacts/schema/` with its checksum in the tests. fu
-    writes no regime artifact until that schema exists. fafnir loads it nightly through
-    a loader and table separate from the factor artifacts.
+    version, designed in fafnir first (fafnir ADR 0036, accepted at Gate B), then
+    vendored here byte for byte under `src/fu/artifacts/schema/` with its checksum in
+    the tests. fu writes no regime artifact until that schema exists. fafnir loads it
+    nightly through a loader and table separate from the factor artifacts.
 
 ### Operation
 
@@ -205,7 +213,8 @@ the configuration and its hash.
 
 22. In the same change as the code, each written to fail on the defect it names:
     - **Leakage**: every vintage usable after `T` is perturbed (new months, a revision
-      of an earlier month, a value published on `T` itself, `lag_rule` values); the row
+      of an earlier month, a value published on `T` itself, `lag_rule` values in their
+      window before `realtime_start`); the row
       for `T` is unchanged bit for bit, and the perturbation is shown to move later
       rows. A second form holds that the run at `T` equals a run on inputs truncated at
       `T`.
@@ -219,7 +228,8 @@ the configuration and its hash.
     - **Refusal**: a planted degenerate series and a planted non-convergence each exit
       4 with no artifact.
     - **Labels and output**: perturbing `USREC` changes no artifact byte; no artifact
-      holds a smoothed probability or a row dated after its reference month.
+      holds a smoothed probability, a forward-projected probability or a row dated
+      after its reference month.
     - **Contract**: the artifact validates against fafnir's vendored schema and
       example.
 
@@ -248,16 +258,33 @@ the configuration and its hash.
 - **A rolling window.** Adapts to change, but each window holds few recessions and the
   estimates become unstable. A possible later version, on evidence.
 - **A probit on NBER dates.** Supervised on labels that are announced months to a year
-  late, so its real-time history looks ahead unless dated by announcement. The term-
-  spread probit remains alpha-tango's worked example, not this model.
+  late, so its real-time history looks ahead unless dated by announcement; and a
+  term-spread probit gives the probability of a recession within the coming months,
+  which is a forecast (EI-R15). The owner dropped the probit at Gate B (2026-12-06): no
+  probit is built, in fu or anywhere else in the operation.
 - **A dynamic-factor Markov-switching model on the components.** It would rebuild the
   composite inside fu; Gate A gave the composites to fafnir.
 - **A rule (a threshold on the composite's change).** Simpler, but Gate A chose a
   statistical model; a stated rule remains available to the premia diagnostic.
-- **statsmodels' Markov-switching estimator.** Not a dependency; its starting-value
-  search and defaults are its own and may change between versions, which a
-  determinism contract cannot pin. A candidate development-only cross-check (ADR 0011,
-  decision 2).
+- **statsmodels' Markov-switching estimator.** Not a runtime dependency; its
+  starting-value search and defaults are its own and may change between versions,
+  which a determinism contract cannot pin. Gate B allowed statsmodels as a test-only
+  dependency (ADR 0011, decision 2); whether a test uses its estimator as a
+  cross-check of the likelihood is settled in EI-14.1, never in `src/`.
 - **Adding the regime model to fafnir's factor contract.** It would touch
   `model_family`, which Gate A left alone, and fill a factor manifest with fields that
   do not apply.
+
+## Gate B, 2026-12-06
+
+The owner approved this record at Gate B ("Drop the probit; approve the rest of Gate
+B"). What that settled for it:
+
+- **The first input** is the coincident composite alone (decision 4).
+- **No forward-projected probability**, ever (decision 13, EI-R15).
+- **`lag_rule` inputs**: answered by fafnir ADR 0032, accepted; excluded under strict
+  reads only before their `realtime_start`, and flagged `dated_by_rule` per value
+  (decision 16).
+- **No recession probit** is built, in fu or anywhere in the operation. The regime
+  model is the only estimated business-cycle model, and it classifies the present.
+- The budgets in `ROADMAP.md`, as proposed; they stay estimates until measured.
