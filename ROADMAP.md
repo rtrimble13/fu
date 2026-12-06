@@ -331,6 +331,30 @@ project's traceability matrix; this roadmap brought up to date.
 
 Exit criteria: every example in the guides runs in CI or against the fixture.
 
+## Downstream: norn (forecast platform)
+
+A second project, the forecast platform, adds return and volatility forecasts to
+fafnir. Its engine is a new package, `norn`, built on fu's pattern. Its milestones and
+decisions are in its own master roadmap, which this file does not number:
+[`doc/plans/operation-fafnir-forecasts-master-roadmap.md` in rtrimble13/fafnir](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-forecasts-master-roadmap.md).
+norn reads fu's published outputs as fafnir serves them, through `duk`, and never
+imports fu or reads its artifacts:
+
+- **Phase A: the delisting return.** A security's last return before it delists, as
+  fu's ADR 0003 rule imputes it: the `total_return` on a row that `return_imputed`
+  marks, in `duk factor specific`. norn uses it in realized targets whose window spans
+  a delisting. Such a target stays pending until fu's backfill (M9) is loaded; nothing
+  else in Phase A waits on fu.
+- **Phase B, after M9 is loaded: the factor model.** Exposures, specific returns,
+  specific risk and the factor covariance (`duk factor exposures`, `specific`,
+  `covariance`), for factor-based security risk and factor-implied expected returns.
+
+**No fu change is required.** Every read above already exists. A change to the meaning
+of any of these outputs is a contract change for norn as well as for fafnir, decided
+under ADR 0009 like any other: the imputation rule, the timing or units of a return,
+or how specific risk or the covariance is scaled. It is a new model version and is
+named in the release notes.
+
 ## Later
 
 Not in this project. Each would be its own ADR and, where it changes outputs, its own
