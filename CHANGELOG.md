@@ -7,6 +7,13 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- Tests: the robust Bai-Perron is checked against Bai and Perron's own published table
+  for the U.S. real rate (Table 8 of their 1998 working paper, Cahier 9807, the version
+  of their 2003a paper the session could read): the three break dates, the number of
+  breaks, every verdict at 5% and the regime means match exactly; the statistics are
+  within 2.8% of the printed ones, a gap recorded in the test (ADR 0011, amendment for
+  #25's published table). Issue #25's criterion 2. Nothing that ships changes.
+
 ## [0.12.0] - 2026-12-09
 
 The HAC-robust Bai-Perron (rtrimble13/fu#25; ADR 0011, amendment for #25). It changes

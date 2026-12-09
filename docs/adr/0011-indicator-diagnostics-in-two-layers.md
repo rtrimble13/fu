@@ -711,3 +711,38 @@ Still open after this amendment: issue criterion 2, the comparison with Bai and 
 (2003a) published robust statistics for the real rate (item 9); whether the macro layer
 needs a small-sample correction (item 8); and EI-7.7 (rtrimble13/fu#18). Nothing here
 has run on warehouse data.
+
+## Amendment 2026-12-09: Bai and Perron's published table (#25, criterion 2)
+
+Item 9 of the amendment above left open the comparison with Bai and Perron's published
+robust statistics for the real rate. With `papyrus.bib.umontreal.ca` and its successor
+host allowed (the owner's decision, 2026-12-09), the working-paper version of the paper
+was read: Bai and Perron, "Computation and Analysis of Multiple Structural-Change
+Models", Cahier 9807, Département de sciences économiques, Université de Montréal,
+September 1998 (<https://hdl.handle.net/1866/457>), Table 8. The journal version (Journal
+of Applied Econometrics 18(1), 2003) is on a host the session cannot reach, so its table
+was not read.
+
+1. **The specification is fu's.** Table 8 states `z = {1}`, `q = 1`, `p = 0`, `h = 15`,
+   `M = 5`, the quadratic-spectral kernel with Andrews' AR(1) bandwidth, residuals
+   prewhitened by a VAR(1), and the sequential tests at 5%: the options `fu macro
+   series` uses (item 11 above).
+2. **Reproduced exactly:** the three break dates (1966:4, 1972:3, 1980:3, as `T_j`, the
+   last quarter of a regime); the number of breaks the sequential tests choose (3);
+   every test's verdict at 5% (supF(1..5), UDmax, WDmax, supF(2|1) and supF(3|2)
+   significant, supF(4|3) not); and the four regime means to the printed two decimals
+   (1.82, 0.87, -1.80, 5.64).
+3. **Not reproduced exactly: the statistics.** The table prints supF(1..5) = 59.42,
+   44.17, 33.96, 24.94, 18.46, UDmax = WDmax = 59.42 and supF(2|1), (3|2), (4|3) = 34.31,
+   14.32, 0.03. fu, which equals Perron's current code (mbreaks 1.0.1) to three
+   decimals, gives 57.906, 43.014, 33.323, 24.771, 18.326, 57.906 and 33.927, 14.725,
+   0.033: between 0.7% and 2.8% from the printed values, in both directions. The cause
+   is not established; the table came from the GAUSS program of 1998, and the gap is
+   not a constant factor. The test holds every printed value and bounds each statistic
+   by the largest measured gap, so a change that moves one further from the paper
+   fails; the gap is recorded there and here, not hidden.
+4. **Criterion 2** of rtrimble13/fu#25 is met as far as this table allows: the dates and
+   the number of breaks the paper publishes are reproduced, and the statistics are not
+   to their printed digits. Whether that closes the issue, or the journal version's
+   table is still wanted, is the owner's decision.
+
