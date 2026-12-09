@@ -7,6 +7,29 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-09
+
+The indicator read (EI-7.4, rtrimble13/fu#15; ADR 0011 decisions 8 to 12). No computed
+value changes: the factor pipeline and the golden outputs are untouched.
+
+- `fu.data` reads economic indicators through fafnir's library read
+  `duk.datasource.macro.panel_indicators` (`DukSource.indicators`), and `FixtureSource`
+  computes the same answer from a file of vintages by fafnir's rules. A read states its
+  mode, real time (session or month-end grid), as of a date (native grid) or latest
+  (revised), and is refused without one (exit 2).
+- Reads are strict: a `lag_rule` value is left out as of a date on or before its
+  `realtime_start`. `include_lag_rule=True` reads it there (fafnir's `dated`); every
+  row it reaches is marked `dated_by_rule`, and the read's summary reports the share of
+  observations by `vintage_source` and `dated_by_rule`.
+- Every answer is checked on read (exit 3 otherwise): the column contract, the lineage
+  block against the request and nothing withheld, no value used on or before the day
+  it was known, and no `dated_by_rule` value in a read that did not ask for one.
+- The read needs fafnir 3.31.0 (`MIN_FAFNIR_INDICATORS`) and checks it itself; the
+  factor pipeline still needs only 3.20.0.
+- The golden fixture gains a synthetic indicator panel (vintages, a `lag_rule`
+  stretch, a same-day release, a withdrawn value), and the leakage test covers the
+  indicator reads in four perturbations, with two mutations it must catch.
+
 ## [0.8.1] - 2026-12-05
 
 Attribution refuses two inputs it used to take silently. No computed value changes for

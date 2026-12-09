@@ -59,6 +59,22 @@ Every descriptor is held to it: v1's through the golden rows, any other descript
 `fu.descriptors` automatically (`tests/test_lifecycle.py` appends each as a style), and a
 research descriptor by the test its add-factor change writes, on the same perturbation.
 
+**Indicators** ([ADR 0011](adr/0011-indicator-diagnostics-in-two-layers.md), decision
+14). The golden fixture holds a synthetic indicator panel with vintages, back history
+dated by a lag rule, and a same-day release. Every indicator read fu makes (real time on
+the session and month-end grids, as of each month's last session and the sessions
+around the cut, every transform, strict and with `lag_rule` values included) is
+computed before and after each of four perturbations: new observations after the cut;
+a revision of a pre-cut observation published after it; a value published on the cut
+date itself; and `lag_rule` values in their window before `realtime_start`. Every read
+as of the cut must be unchanged bit for bit, and later ones must move. A read that
+includes `lag_rule` values may move as of the cut only on rows it marks
+`dated_by_rule`. Two mutations show the test has teeth: the next-session rule applied a
+session early, and a change taken across vintages (its base read in a later vintage
+than its value). Each fails the test, and each is refused first by the read's own check
+(a value known on or after the session it is used for). The check lives in
+`tests/indicator_support.py`; the macro diagnostics join it when they are built.
+
 ### 4. Golden end-to-end
 
 One frozen fixture, about 50 securities by 60 days, committed to the repository with its
@@ -93,7 +109,13 @@ research factor moving the production hash or another style's exposure, a predec
 model file rewritten, a published version edited, a factor retired out of production,
 an index level that no longer follows its factor returns. One test that
 `fu.diagnostics.regression` imports nothing else from fu. One test that only `fu.data`
-imports duk.
+imports duk. The indicator read (`tests/test_indicators.py`) is tested for what could
+silently change a number: a read with no stated mode, a value used on the session it was
+known, a `dated_by_rule` value in a read that did not ask for one, a lineage block that
+does not answer the request or withholds a series, a column missing or retyped, and a
+fafnir too old for the read (which must not stop the factor pipeline). `DukSource` is
+exercised through a stand-in for duk; where duk is installed, fu's column contract is
+compared with duk's own, and CI, which has no fafnir, skips that one test.
 
 ## What fu does not write
 

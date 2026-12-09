@@ -253,3 +253,39 @@ B"). What that settled for it:
 - **No recession probit** is built, here or anywhere in the operation. Nothing in this
   record estimates one; a predictive regression here remains a test of a relationship,
   never a forecast (decision 18, EI-R15).
+
+## Amendment 2026-12-09: EI-7.4 as built (the indicator read)
+
+The read of decisions 8 to 12, against fafnir 3.31.0 as built (rtrimble13/fu#15).
+Where this record or the issue differs from fafnir's contract, fu follows fafnir and
+the difference is recorded here; each is the owner's to revisit.
+
+1. **The `lag_rule` boundary is one session stricter than decision 12's wording.**
+   Decision 12 says such a value is excluded "only for as-of dates before its
+   `realtime_start`". fafnir excludes it as of dates **on or before** it: the vintage
+   that first publishes it is usable from the next session, like every vintage
+   (fafnir ADR 0032, amendment 2026-12-07, accepted by the owner). fu reads it so, and
+   a test holds the boundary.
+2. **No "first usable session" column.** Decision 10 asks each value to carry the
+   first session it may be used. fafnir carries `available_on`, the date the value was
+   known, usable on sessions strictly after it, and on the session and month-end grids
+   the row's own `session_date` and `age_days`. fu does not compute a first session
+   (that would re-derive the rule); it refuses an answer with any value whose
+   `available_on` is on or after the session, or the as-of date, it is used for.
+3. **How the three modes map onto fafnir.** fafnir has two times, as of a date or
+   latest; real time is its session and month-end grids, each row as known on its own
+   session. fu's *real time* is one of those grids with a range (fafnir's `as_of` is
+   the range's last day); *as of `T`* is the native grid as of `T`; *latest* is
+   `latest=True` on any grid. A real-time read on the native grid, or an as-of read on
+   another grid, is refused.
+4. **The library is `duk.datasource.macro`**, not `duk.datasource.panels` (fafnir ADR
+   0033, amendment). Decision 8's "`MIN_FAFNIR` rises" is built as a separate
+   `MIN_FAFNIR_INDICATORS`, checked by this read only, as the roadmap and the issue
+   require.
+5. **Exit codes.** A read without a mode, or with arguments that do not fit together, is
+   exit 2 (usage), being an error of the call rather than of the data; everything
+   decision 16 lists (a fafnir too old, a value `dated_by_rule` without the option, an
+   answer that fails its checks, a refusal by duk) is exit 3.
+6. **Series are named.** The read takes codes, not a panel's name: a panel's members
+   as of a date are fafnir's classification records, which the fixture does not hold
+   yet. A series withheld under a `third_party` licence is refused, never dropped.

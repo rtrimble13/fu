@@ -71,8 +71,36 @@ Details and reasons: [ADR 0003](adr/0003-universe-and-point-in-time-rules.md).
 - Every fundamental value is aged by its own fiscal date: one item last reported years
   ago is not used because another item of the same statement is current
   ([ADR 0005, amendment](adr/0005-v1-factor-set-and-history-start.md#amendment-2026-12-04-the-audit-before-the-backfill)).
+- Economic indicators (read for diagnostics only, never for exposures;
+  [ADR 0011](adr/0011-indicator-diagnostics-in-two-layers.md)) are read through fafnir's
+  `panel_indicators`, which applies the availability rule and the transforms; fu checks
+  the answer and never re-derives either. Every read states its mode, and none is a
+  default:
+  - **real time**: on fafnir's session or month-end grid, each row as known on its own
+    session (the month-end grid uses the month's last session). This is the mode for
+    anything indexed by date: a value enters the row of session `s` only if fafnir
+    knew it before `s`;
+  - **as of `T`**: every observation as known before `T`, on the native grid, one
+    vintage set;
+  - **latest (revised)**: today's knowledge, labelled so; used only beside a real-time
+    result to measure what revisions add, never as a backtest's input.
+- A value known on day `d` is used from the session after `d`, never on `d` (fafnir
+  ADR 0032 section 3): ALFRED dates a daily spread on its own day. fafnir carries `d` as
+  `available_on`; fu refuses an answer with a value whose `available_on` is on or after
+  the session (or the as-of date) it is used for.
+- A change, percent change, log change or year-on-year change is fafnir's, computed
+  within one vintage set: both ends as known at the same date. fu never differences a
+  real-time series itself; that mixes vintages and is a plausible, wrong number.
+- Back history dated by fafnir's lag rule (`vintage_source` `lag_rule`) is right in time
+  but revised in value until its first real vintage (`realtime_start`). Reads are
+  strict by default: such a value is left out as of any date on or before its
+  `realtime_start` (a gap, `strict_gap`, never an older observation), and is ordinary as of
+  the sessions after it. Including it in that window is an explicit option
+  (`include_lag_rule`, fafnir's `dated`), and every row it reaches is marked
+  `dated_by_rule`. Every read reports the share of its observations by `vintage_source`
+  and the share `dated_by_rule`.
 - Changing any input dated after `t` must not change any output for `t` or earlier. This
-  is tested.
+  is tested, for the indicator reads too.
 
 ## 5. Factors
 

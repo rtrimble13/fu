@@ -13,11 +13,25 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 
+import fu.data
 from fu.data import FixtureSource
+from fu.errors import InputError
 from fu.exposures import build_exposures, first_fully_observed
 from fu.industries import load_industry_map, load_sic_map
 from fu.model import US_EQUITY_V1, V1_STYLES
 from golden_support import GOLDEN, OUTPUT_END, OUTPUT_START, golden_rows, golden_source
+from indicator_support import (
+    CAL_END,
+    CAL_START,
+    CODES,
+    FORMS,
+    breaches,
+    moved_after,
+    moved_as_of,
+    perturb,
+    perturb_all,
+    results,
+)
 
 ID = {j: 1001 + j for j in range(48)}
 
@@ -254,6 +268,9 @@ def _perturbed() -> FixtureSource:
                 delist_event_date=date(2020, 5, 15),
             )
     src.replace("universe", pa.Table.from_pylist(uni, schema=src.table("universe").schema))
+
+    # The indicator panel, in the four forms of ADR 0011, decision 14.
+    perturb_all(src, CUT)
     return src
 
 
@@ -290,3 +307,80 @@ def test_the_fixture_has_no_session_the_nyse_was_closed() -> None:
     assert prices <= set(rates)
     for closed in (date(2019, 4, 19), date(2020, 4, 10), date(2020, 5, 25)):
         assert closed not in prices and closed not in rates
+
+
+# ---------------------------------------------------------------------------
+# Point-in-time leakage of the indicator reads (ADR 0011, decision 14)
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def indicator_results() -> dict[str, pd.DataFrame]:
+    return results(golden_source())
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_an_indicator_perturbation_after_t_leaves_every_read_at_t_unchanged(
+    form: str, indicator_results: dict[str, pd.DataFrame]
+) -> None:
+    """New observations, a revision of a pre-cut observation published after the cut, a
+    value published on the cut date, and lag_rule values in their window before
+    realtime_start: every read as of the cut is unchanged, bit for bit."""
+    other = results(perturb(golden_source(), form))
+    assert breaches(indicator_results, other) == []
+    # The perturbation is real: results after the cut moved.
+    assert moved_after(indicator_results, other)
+
+
+def test_every_indicator_perturbation_at_once_leaves_every_read_at_t_unchanged(
+    indicator_results: dict[str, pd.DataFrame],
+) -> None:
+    other = results(_perturbed())
+    assert breaches(indicator_results, other) == []
+    assert set(moved_after(indicator_results, other)) == set(indicator_results)
+
+
+def test_including_lag_rule_values_moves_only_rows_it_marks(
+    indicator_results: dict[str, pd.DataFrame],
+) -> None:
+    """The option is the one way a value not yet known at the cut reaches a read as of
+    it, and every such row says so (dated_by_rule)."""
+    other = results(perturb(golden_source(), "lag_rule_before_realtime_start"))
+    for key in ("dated/real_time/session/level", "dated/as_of/level"):
+        moved = moved_as_of(indicator_results, other, key)
+        assert len(moved), key  # the option does read them
+        assert moved["dated_by_rule_a"].all() and moved["dated_by_rule_b"].all(), key
+
+
+def test_the_leakage_test_fails_if_the_next_session_rule_is_applied_a_session_early(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A value known on d used on d itself (ALFRED dates a daily spread on its own day)."""
+    monkeypatch.setattr(fu.data, "_known_before", lambda av, before: before is None or av <= before)
+    # fu's check on read refuses the answer ...
+    with pytest.raises(InputError, match="known on or after their own session"):
+        golden_source().indicators(
+            CODES, mode="real_time", grid="session", start=CAL_START, end=CAL_END
+        )
+    # ... and, with that check disabled, the leakage test fails.
+    monkeypatch.setattr(fu.data, "_validate_indicator_read", lambda *args: None)
+    base = results(golden_source())
+    other = results(perturb(golden_source(), "published_on_the_cut"))
+    caught = breaches(base, other)
+    assert "strict/real_time/session/level" in caught and "strict/as_of/level" in caught
+
+
+def test_the_leakage_test_fails_if_a_transform_is_taken_across_vintages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A change whose base is read in a later vintage than its value (here, the latest)."""
+    monkeypatch.setattr(
+        fu.data._VintageBook,
+        "base",
+        lambda self, code, obs, before, strict: self.value(code, obs, None, strict),
+    )
+    with pytest.raises(InputError, match="known on or after"):
+        golden_source().indicators(CODES, mode="as_of", as_of=CUT, transform="diff")
+    monkeypatch.setattr(fu.data, "_validate_indicator_read", lambda *args: None)
+    base = results(golden_source())
+    other = results(perturb(golden_source(), "revised_after_the_cut"))
+    caught = breaches(base, other)
+    assert "strict/as_of/diff" in caught and "strict/real_time/session/diff" in caught

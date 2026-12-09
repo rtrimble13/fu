@@ -302,3 +302,36 @@ The vendored schemas and the example manifest and registry are fafnir's v2 files
 example model's hash is `0001f1cc35eca239ca028e1ca6a2223c66be87c7a8de9ecfd514c3bbc3fe7016`
 and `fu.artifacts.registry.config_hash` reproduces it.
 
+
+## Amendment 2026-12-09: the indicator read
+
+Written when the economic indicators were first read (EI-7.4, rtrimble13/fu#15;
+[ADR 0011](0011-indicator-diagnostics-in-two-layers.md), decisions 8 to 12). R-IDs:
+EI-R3, EI-R4, EI-R10.
+
+1. **A new read, `fu.data` `indicators`,** on `DukSource` and `FixtureSource` (the
+   protocol `IndicatorSource`, apart from the exposure engine's `Source`). `DukSource`
+   calls fafnir's library read `duk.datasource.macro.panel_indicators` over the
+   database connection, never a vendor mode (`duk -S fred|bls|bea` stores nothing and
+   has no lineage). It returns the table, fafnir's lineage block unchanged, and a
+   summary of the read's mode and provenance.
+2. **The minimum fafnir for this read is 3.31.0** (`MIN_FAFNIR_INDICATORS`; the reads
+   arrived in 3.26.0 and are served from 3.31.0). It is checked when the read is
+   made, never when `DukSource` is constructed, so the factor pipeline keeps running on
+   any fafnir from `MIN_FAFNIR` (3.20.0). A fafnir too old for it is exit 3.
+3. **The column contract is checked on read**, as for every other read
+   (`CONTRACT["indicators"]`): the value, its observation and period, `vintage_source`,
+   `realtime_start`, `available_on`, `dated_by_rule`, `strict_gap`, `hindsight`,
+   `label_basis`, the session and the transform. fafnir's decimal-text twins
+   (`value_exact` and the others) are not required. The lineage block must answer the
+   request: its `read`, `as_of`, `real_time`, grid and transform, and nothing
+   `withheld`.
+4. **The fixture holds vintages, not answers.** A read's answer depends on its date,
+   grid and transform, so `indicator_vintages.parquet` holds every vintage (fafnir's
+   `panel_indicator_vintages` read latest) and `indicator_series.parquet` the registry;
+   `FixtureSource` computes `panel_indicators` from them by fafnir's rules
+   (`mart.fn_indicator_transform`, migration 0058), on the sessions of
+   `rates.parquet`. That computation is a test double: in production fafnir applies its
+   rules once, and fu checks the answer.
+5. **Not in a run manifest.** No factor run reads indicators. The macro commands
+   (ADR 0011, decision 15) record each read's lineage block in their provenance file.
