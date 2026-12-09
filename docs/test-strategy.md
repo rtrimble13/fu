@@ -155,16 +155,22 @@ against its own output (`tests/test_diagnostics_timeseries.py`, ADR 0011):
   KPSS's Table 1, Bai and Perron's critical values and the real-rate break dates,
   Benjamini and Hochberg's example, Brown, Durbin and Evans's boundary levels).
 - **Another program's output**, recorded with its source: Stata, R and gretl values on
-  statsmodels' bundled macro data.
+  statsmodels' bundled macro data, and the robust Bai-Perron statistics mbreaks prints
+  for the real rate in its vignette (Perron's code's output; Bai and Perron's 2003a
+  published robust table is not yet compared, ADR 0011, amendment for #25).
 - **statsmodels**, a test-only dependency (Gate B, 2026-12-06), as an independent
-  implementation of HAC errors, ADF, KPSS, Granger, Benjamini-Hochberg and CUSUM.
+  implementation of HAC errors, ADF, KPSS, Granger, Benjamini-Hochberg and CUSUM, and
+  of the pieces of the robust Bai-Perron's long-run covariance it covers (the
+  kernel-weighted autocovariances given the weights, the AR(1) and VAR(1) fits).
 - **The formula written out** in the test, in loops, from the paper, where neither
   exists (Hodrick, Diebold-Mariano, the Romano-Wolf step-down, every admissible
-  partition for Bai-Perron's dynamic programme).
+  partition for Bai-Perron's dynamic programme, the robust Bai-Perron's Wald
+  statistic).
 - **Seeded simulations with a known truth**: a planted effect found among nulls, a
   null rejected no more often than a binomial bound on its level allows, a bias
   removed. Each is small (a few hundred samples) and seeded, so the file runs in
-  seconds and gives the same answer every time.
+  seconds (the robust Bai-Perron's size check, about ten) and gives the same answer
+  every time.
 
 A published reference dataset may sit in a test when a published result is reproduced
 from it: the U.S. real interest rate of Garcia and Perron (1996), as distributed with the

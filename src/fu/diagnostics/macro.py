@@ -82,10 +82,28 @@ PREDICTIVE = (
     "predictive: the indicator as known at the end of month t against the log of the "
     "compounded return over months t+1 .. t+h"
 )
-BREAKS_NOT_ROBUST = (
-    "not robust: Bai-Perron's F tests here assume serially uncorrelated, homoskedastic "
-    "errors (robust=false); do not act on these break dates until the HAC-robust version "
-    "(rtrimble13/fu#25) is built"
+#: The options of the robust Bai-Perron behind every break ``fu macro series`` reports:
+#: Perron's defaults for the robust tests (mbreaks ``mdl()``: ``robust = 1``,
+#: ``prewhit = 1``, ``hetvar = 1``, ``hetdat = 1``), the ones Bai and Perron (2003a)
+#: use for the real interest rate (ADR 0011, amendment for #25).
+BREAKS_OPTIONS: dict[str, Any] = {
+    "robust": True,
+    "prewhiten": True,
+    "regime_variances": True,
+    "kernel": "quadratic-spectral",
+    "bandwidth": "andrews-ar1",
+}
+BREAKS_ROBUST = (
+    "HAC-robust (Bai and Perron 2003a): breaks in the series' mean, tested with a "
+    "long-run covariance robust to serial correlation and heteroskedasticity "
+    "(quadratic-spectral kernel, Andrews' AR(1) bandwidth, scores AR(1)-prewhitened and "
+    "recoloured, long-run variances by regime); trimming 0.15, at most five breaks, "
+    "sequential tests at 5%"
+)
+BREAKS_SECONDARY = (
+    "secondary, not robust: breaks in y[t] on a constant and y[t-1], with F tests that "
+    "assume serially uncorrelated, homoskedastic errors; beside the robust result for "
+    "comparison, never in its place"
 )
 #: The fixed specification of ``fu macro series`` and of each indicator's properties
 #: beside a predictive regression. Recorded with every result.
@@ -99,11 +117,22 @@ SERIES_SPEC: dict[str, Any] = {
     "kpss": {"trend": "c", "lags": "l4"},
     "ar1": {"constant": True},
     "bai_perron": {
-        "z": "a constant and the series' own first lag: y[t] on 1, y[t-1]",
-        "scale": "the series standardized, (y - mean) / sd, first: the break dates and F "
-        "statistics do not change",
+        "model": "a mean shift: y[t] = mu_j + u[t] in regime j",
+        "z": "a constant",
         "trim": 0.15,
-        "max_breaks": "min(5, floor(n / floor(0.15 n)) - 1)",
+        "max_breaks": "min(5, floor(n / floor(0.15 n)) - 1), n the regression's observations",
+        "alpha": 0.05,
+        **BREAKS_OPTIONS,
+        "options_from": "Perron's defaults for the robust tests (mbreaks mdl(): robust=1, "
+        "prewhit=1, hetvar=1, hetdat=1), as Bai and Perron (2003a) use for the real rate",
+        "no_own_lag": "the robust option is not for a lagged dependent variable (Perron's "
+        "documentation): serial correlation is left to the HAC covariance",
+    },
+    "bai_perron_secondary": {
+        "role": "secondary, for comparison only",
+        "z": "a constant and the series' own first lag: y[t] on 1, y[t-1]",
+        "trim": 0.15,
+        "max_breaks": "min(5, floor(n / floor(0.15 n)) - 1), n the regression's observations",
         "alpha": 0.05,
         "robust": False,
     },
@@ -989,34 +1018,17 @@ def series_properties(what: str, y: np.ndarray) -> dict[str, Any]:
     }
 
 
-def series_breaks(what: str, y: np.ndarray, dates: Sequence[Any]) -> dict[str, Any]:
-    """Bai-Perron on ``y[t]`` against a constant and ``y[t-1]`` (:data:`SERIES_SPEC`).
-    Non-robust, and every result says so.
-
-    The series is standardized first, ``(y - mean) / sd``: the break dates and the F
-    statistics are invariant to an affine change of ``y`` (every segment's SSR scales
-    by the same factor), and the generic procedure's rank check compares the lagged
-    level with the constant column, so a series far from zero in its own units (a
-    level in thousands) would otherwise be refused as rank deficient when it is not.
-    """
-    y = np.asarray(y, dtype=float)
-    sd = float(np.std(y))
-    if not np.isfinite(sd) or sd == 0.0:
-        raise InputError(f"{what}: the series is constant; it has no breaks to test")
-    y = (y - float(np.mean(y))) / sd
-    n = len(y) - 1
+def _breaks_max(n: int, what: str) -> int:
+    """At most five breaks, fewer where segments of ``floor(0.15 n)`` do not fit; a
+    segment of three observations at least (a constant and a lag; or a constant and
+    the prewhitening of its scores)."""
     h = int(math.floor(0.15 * n))
     if h <= 2:
-        raise InputError(
-            f"{what}: {len(y)} observations are too few for Bai-Perron with a 15% trimming "
-            "and two regressors"
-        )
-    m_max = max(1, min(5, n // h - 1))
-    z = np.column_stack([np.ones(n), y[:-1]])
-    bp = _call(
-        f"{what}: Bai-Perron", ts.bai_perron, y[1:], z, max_breaks=m_max, trim=0.15, alpha=0.05
-    )
-    dated = list(dates)[1:]
+        raise InputError(f"{what}: {n} observations are too few for Bai-Perron with a 15% trimming")
+    return max(1, min(5, n // h - 1))
+
+
+def _breaks_dict(bp: ts.BaiPerronResult, dated: list[Any], label: str) -> dict[str, Any]:
     return {
         "n_obs": bp.n_obs,
         "max_breaks": bp.max_breaks,
@@ -1026,10 +1038,58 @@ def series_breaks(what: str, y: np.ndarray, dates: Sequence[Any]) -> dict[str, A
         "sup_f_1": bp.sup_f[0].statistic,
         "sup_f_1_critical": bp.sup_f[0].critical_value,
         "ud_max": bp.ud_max,
+        "sequential_f": [t.statistic for t in bp.sequential],
+        "sequential_critical": [t.critical_value for t in bp.sequential],
         "robust": bool(bp.robust),
         "assumptions": bp.assumptions,
-        "label": BREAKS_NOT_ROBUST,
+        "label": label,
     }
+
+
+def series_breaks(what: str, y: np.ndarray, dates: Sequence[Any]) -> dict[str, Any]:
+    """Bai-Perron breaks of one series, by :data:`SERIES_SPEC`: the robust result, and
+    the non-robust one beside it as ``secondary``.
+
+    The result is the HAC-robust Bai-Perron of a mean shift in ``y``, with
+    :data:`BREAKS_OPTIONS`. Its regressors are a constant alone because the robust
+    option is not for a lagged dependent variable: the persistence a lag would absorb
+    is left to the HAC covariance. ``secondary`` is the 0.11.0 specification, ``y[t]``
+    on a constant and ``y[t-1]`` with non-robust tests, for comparison only. Neither
+    standardizes ``y``: the dates and F statistics do not depend on its units, and the
+    generic layer's rank check no longer does either (ADR 0011, amendment for #25).
+    """
+    y = np.asarray(y, dtype=float)
+    if np.ptp(y) == 0.0:
+        raise InputError(f"{what}: the series is constant; it has no breaks to test")
+    n = len(y)
+    m_robust = _breaks_max(n, what)
+    m_plain = _breaks_max(n - 1, what)
+    bp = _call(
+        f"{what}: Bai-Perron (robust)",
+        ts.bai_perron_robust,
+        y,
+        np.ones((n, 1)),
+        max_breaks=m_robust,
+        trim=0.15,
+        alpha=0.05,
+        prewhiten=BREAKS_OPTIONS["prewhiten"],
+        regime_variances=BREAKS_OPTIONS["regime_variances"],
+        kernel=BREAKS_OPTIONS["kernel"],
+        bandwidth=BREAKS_OPTIONS["bandwidth"],
+    )
+    plain = _call(
+        f"{what}: Bai-Perron (secondary, not robust)",
+        ts.bai_perron,
+        y[1:],
+        np.column_stack([np.ones(n - 1), y[:-1]]),
+        max_breaks=m_plain,
+        trim=0.15,
+        alpha=0.05,
+    )
+    out = _breaks_dict(bp, list(dates), BREAKS_ROBUST)
+    out["options"] = dict(BREAKS_OPTIONS)
+    out["secondary"] = _breaks_dict(plain, list(dates)[1:], BREAKS_SECONDARY)
+    return out
 
 
 def nber_concordance(what: str, values: np.ndarray, labels: np.ndarray) -> dict[str, Any]:

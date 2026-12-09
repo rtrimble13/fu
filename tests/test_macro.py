@@ -435,7 +435,7 @@ def test_macro_predict_refusals(
 
 
 # -- macro series ---------------------------------------------------------------------------
-def test_macro_series_labels_concordance_ex_post_and_breaks_not_robust(
+def test_macro_series_labels_concordance_ex_post_and_breaks_robust_with_their_options(
     fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out = tmp_path / "series"
@@ -461,15 +461,45 @@ def test_macro_series_labels_concordance_ex_post_and_breaks_not_robust(
     assert code == ExitCode.OK
     s = doc["summary"]
     assert s["concordance"]["label"] == mm.EX_POST == "ex post (NBER dates, known with hindsight)"
-    assert s["breaks"]["robust"] is False and "rtrimble13/fu#25" in s["breaks"]["label"]
+    # The breaks are the HAC-robust ones, with their options stated (#25); the
+    # non-robust result is beside them, labelled secondary.
+    breaks = s["breaks"]
+    assert breaks["robust"] is True and breaks["label"] == mm.BREAKS_ROBUST
+    assert breaks["options"] == mm.BREAKS_OPTIONS
+    assert "#25" not in breaks["label"] and "act" not in breaks["label"]
+    assert set(breaks["found"]) == {"SYN_GROWTH:level", "SYN_SPREAD:diff"}
+    for b in breaks["by_indicator"].values():
+        assert b["robust"] is True and b["options"] == mm.BREAKS_OPTIONS
+        assert b["n_breaks"] == len(b["break_dates"])
+        assert len(b["sequential_f"]) == len(b["sequential_critical"]) == b["max_breaks"]
+    assert breaks["secondary"]["robust"] is False
+    assert breaks["secondary"]["label"] == mm.BREAKS_SECONDARY
+    assert set(breaks["secondary"]["by_indicator"]) == set(breaks["found"])
+    assert s["specification"]["bai_perron"]["prewhiten"] is True
+    assert s["specification"]["bai_perron_secondary"]["robust"] is False
     conc = _read(out, "concordance")
     assert (conc["label"] == mm.EX_POST).all()
     table = _read(out, "series")
     _stated(table)
     assert {"adf_p_value", "kpss_p_value", "ar1_rho", "half_life", "n_breaks"} <= set(table.columns)
-    assert not table["breaks_robust"].any()
+    assert table["breaks_robust"].all() and not table["breaks_secondary_robust"].any()
+    assert {"breaks_options", "n_breaks_secondary", "breaks_secondary_label"} <= set(table.columns)
+    assert (table["breaks_label"] == mm.BREAKS_ROBUST).all()
+    rows = _read(out, "breaks")
+    assert list(rows.columns) == [
+        "indicator",
+        "result",
+        "break_date",
+        "n_breaks",
+        "sup_f_1",
+        "sup_f_1_critical",
+        "robust",
+        "label",
+    ]
+    assert set(rows["result"]) <= {"primary", "secondary"}
+    assert (rows["robust"] == (rows["result"] == "primary")).all()
     report = (tmp_path / "s.md").read_text()
-    assert mm.EX_POST in report and "not robust" in report
+    assert mm.EX_POST in report and "HAC-robust" in report and "secondary, not robust" in report
     # as of a date: the native grid; every value as known then
     out2 = tmp_path / "series-as-of"
     code, doc = _cli(

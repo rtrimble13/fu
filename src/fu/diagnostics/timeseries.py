@@ -41,7 +41,8 @@ Causality: :func:`granger`. Forecast evaluation: :func:`campbell_thompson`,
 :func:`clark_west`, :func:`diebold_mariano`. Cycles: :func:`concordance`. Multiple
 testing: :func:`benjamini_hochberg`, :func:`romano_wolf` (with
 :func:`stationary_bootstrap_indices` and :func:`column_means`). Breaks:
-:func:`bai_perron`, :func:`cusum`.
+:func:`bai_perron`, :func:`bai_perron_robust` (HAC-robust tests, Bai and Perron 2003a),
+:func:`cusum`.
 
 Variance inflation and the condition number are not repeated here: they stay in
 ``fu.diagnostics.regression`` and the macro layer calls them there (ADR 0011,
@@ -112,7 +113,56 @@ def _check_varying(x: FloatArray, name: str) -> None:
             )
 
 
+def _scaled_for_rank(design: FloatArray) -> FloatArray | None:
+    """``design`` with its units removed, for a rank check; None if a column is zero.
+
+    When a column is a non-zero constant, every other column is centred first (which
+    leaves the rank unchanged: ``[1, x]`` and ``[1, x - mean x]`` span the same
+    space), then every column is divided by its norm. The rank of the result does not
+    depend on the units of any column or, beside a constant, on its level: a level of
+    1e8 that moves by 1 is not mistaken for the constant (ADR 0011, amendment for #25).
+    """
+    a = np.array(design, dtype=float, copy=True)
+    constant = [j for j in range(a.shape[1]) if np.ptp(a[:, j]) == 0 and a[0, j] != 0]
+    if constant:
+        for j in range(a.shape[1]):
+            if j not in constant:
+                a[:, j] -= a[:, j].mean()
+    norms = np.linalg.norm(a, axis=0)
+    if np.any(norms == 0):
+        return None
+    return np.asarray(a / norms)
+
+
+def _check_bp_rank(z: FloatArray) -> None:
+    """Bai-Perron's check of ``z``, made on ``z`` as its SSRs are computed.
+
+    :func:`_segment_ssr` centres every other column when ``z`` holds a constant, so the
+    rank is judged on that centred design with each column scaled to unit length
+    (:func:`_scaled_for_rank`): it does not depend on a column's units or, beside the
+    constant, its level (ADR 0011, amendment for #25). The message is
+    :func:`_check_full_rank`'s.
+    """
+    scaled = _scaled_for_rank(z)
+    # A zero column (the only case without a scaled design) is rank deficient as it is.
+    rank = int(np.linalg.matrix_rank(z if scaled is None else scaled))
+    if rank < z.shape[1]:
+        raise TimeSeriesInputError(
+            f"z is rank deficient (rank {rank} of {z.shape[1]} columns): a regressor is "
+            "constant or collinear with the others"
+        )
+
+
 def _check_full_rank(design: FloatArray, what: str) -> None:
+    """Refuse a design that is rank deficient as given, at numpy's default tolerance.
+
+    Every procedure that computes on its design as given checks it as given: the
+    tolerance is relative to the largest singular value, so a level far from zero in
+    its own units can be refused, and that is kept on purpose, because those
+    computations are not centred (a scale-free check let ``ols_newey_west`` on a level
+    1e9 from zero through to a NaN standard error). Bai-Perron's dates, computed on
+    centred columns, are checked by :func:`_check_bp_rank` instead.
+    """
     rank = int(np.linalg.matrix_rank(design))
     if rank < design.shape[1]:
         raise TimeSeriesInputError(
@@ -2021,8 +2071,14 @@ def _segment_ssr(y: FloatArray, z: FloatArray, h: int) -> FloatArray:
         zz = np.cumsum(zi[:, :, None] * zi[:, None, :], axis=0)[h - 1 :]
         zy = np.cumsum(zi * yi[:, None], axis=0)[h - 1 :]
         yy = np.cumsum(yi * yi)[h - 1 :]
-        eig = np.linalg.eigvalsh(zz)
-        singular = eig[:, 0] <= 1e-10 * eig[:, -1]
+        # The check is on the moment matrices scaled to unit diagonal, so it does not
+        # depend on the units of a column (ADR 0011, amendment for #25); the solve below
+        # is on the matrices as they are.
+        diag = np.einsum("tii->ti", zz)
+        safe = np.where(diag > 0, diag, 1.0)
+        root = np.sqrt(safe)
+        eig = np.linalg.eigvalsh(zz / (root[:, :, None] * root[:, None, :]))
+        singular = (eig[:, 0] <= 1e-10 * eig[:, -1]) | np.any(diag <= 0, axis=1)
         if np.any(singular):
             end = i + h - 1 + int(np.argmax(singular))
             raise TimeSeriesInputError(
@@ -2071,7 +2127,10 @@ class BreakTest:
     For supF_T(k), ``breaks`` is ``k`` and ``break_indices`` the global minimizer with
     ``k`` breaks. For the sequential supF_T(l+1 | l), ``breaks`` is ``l + 1`` and
     ``break_indices`` the ``l`` global breaks plus the added one; ``statistic`` is None
-    when no segment is long enough (``2 h``) to hold another break.
+    when no segment is long enough (``2 h``) to hold another break. ``bandwidths`` are
+    the automatic bandwidths of the HAC long-run covariances behind a robust statistic:
+    one per regime with regime-specific variances, else one for the sample (for a
+    sequential test, for the segment it was computed on); empty when not robust.
     """
 
     breaks: int
@@ -2079,6 +2138,7 @@ class BreakTest:
     critical_value: float
     rejected: bool
     break_indices: tuple[int, ...]
+    bandwidths: tuple[float, ...]
 
 
 @dataclass(frozen=True)
@@ -2096,6 +2156,13 @@ class BaiPerronResult:
     ``l``-break partitions. ``n_breaks`` is chosen by the sequential tests at ``alpha``
     (Bai and Perron 1998, 2003a): add a break while supF_T(l+1 | l) rejects, starting
     from supF_T(1). ``break_indices`` are the global minimizer for ``n_breaks``.
+
+    ``robust`` says how the F statistics were formed. False (:func:`bai_perron`): errors
+    serially uncorrelated and homoskedastic, one variance across regimes. True
+    (:func:`bai_perron_robust`): a HAC long-run covariance of the scores, with
+    ``prewhiten``, ``regime_variances``, ``kernel`` and ``bandwidth_rule`` recording the
+    caller's options. The break dates do not depend on it: they are the global SSR
+    minimizers either way.
     """
 
     n_obs: int
@@ -2117,19 +2184,243 @@ class BaiPerronResult:
     break_indices: tuple[int, ...]
     distribution: str
     assumptions: str
-    #: Always False in this version: the F statistics assume serially uncorrelated,
+    #: False from :func:`bai_perron`: the F statistics assume serially uncorrelated,
     #: homoskedastic errors, so on autocorrelated macro series they find too many
-    #: breaks. A caller reports this beside every break date (ADR 0011, amendment of
-    #: 2026-12-09, accepted by the owner); a HAC-robust version is a later issue.
+    #: breaks, and a caller reports this beside every break date (ADR 0011, amendment
+    #: of 2026-12-09, accepted by the owner). True from :func:`bai_perron_robust`.
     robust: bool
+    #: AR(1) prewhitening of the scores before the kernel estimate; None when not robust.
+    prewhiten: bool | None
+    #: Error variances (long-run covariances, when robust) estimated regime by regime;
+    #: False for one across regimes, which is always the case when not robust.
+    regime_variances: bool
+    #: The HAC kernel and the bandwidth rule; None when not robust.
+    kernel: str | None
+    bandwidth_rule: str | None
+
+
+# --------------------------------------------------------------------------------------
+# The HAC long-run covariance behind the robust Bai-Perron (rtrimble13/fu#25)
+
+Kernel = Literal["quadratic-spectral"]
+BandwidthRule = Literal["andrews-ar1"]
+
+#: Andrews (1991): the quadratic-spectral kernel's constant in the AR(1) plug-in
+#: bandwidth ``1.3221 (alpha(2) T)^(1/5)``, as in Perron's ``bandw``.
+_QS_BANDWIDTH_CONSTANT = 1.3221
+#: An AR(1) or VAR(1) root this close to 1 leaves the bandwidth or the recolouring
+#: undefined to working precision: refused, not computed.
+_UNIT_ROOT_TOLERANCE = 1e-8
+
+
+def _qs_kernel(x: FloatArray) -> FloatArray:
+    """The quadratic-spectral kernel at ``x > 0`` (Andrews 1991).
+
+    ``k(x) = 25 / (12 pi^2 x^2) (sin(6 pi x/5) / (6 pi x/5) - cos(6 pi x/5))``, written
+    with ``d = 6 pi x / 5`` as ``3 (sin d / d - cos d) / d^2`` (Perron's ``kern``). Below
+    ``d = 1e-3`` its Taylor series ``1 - d^2/10 + d^4/280`` is used instead: the two
+    agree to rounding there, and the closed form loses digits to cancellation.
+    """
+    d = 6.0 * math.pi * np.asarray(x, dtype=float) / 5.0
+    out = np.empty_like(d)
+    small = d < 1e-3
+    ds = d[small]
+    out[small] = 1.0 - ds * ds / 10.0 + ds**4 / 280.0
+    dl = d[~small]
+    out[~small] = 3.0 * (np.sin(dl) / dl - np.cos(dl)) / (dl * dl)
+    return out
+
+
+def _andrews_ar1_bandwidth(v: FloatArray) -> float:
+    """Andrews' (1991) AR(1) plug-in bandwidth for the quadratic-spectral kernel.
+
+    Each column of ``v`` (``T`` rows) is fitted as an AR(1) without a constant,
+    ``rho_a`` with innovation variance ``sigma_a^2 = SSR / (T - 1)``; then
+    ``alpha(2) = sum 4 rho_a^2 sigma_a^4 / (1 - rho_a)^8 / sum sigma_a^4 / (1 - rho_a)^4``
+    with every column weighted equally, and the bandwidth is
+    ``1.3221 (alpha(2) T)^(1/5)``. Equal weights, no constant in the AR(1) and the
+    ``T - 1`` divisor follow Perron's ``bandw`` (mbreaks, ``Utilities.R``).
+    """
+    n, d = v.shape
+    num = 0.0
+    den = 0.0
+    for a in range(d):
+        current, lagged = v[1:, a], v[:-1, a]
+        sxx = float(lagged @ lagged)
+        if sxx == 0.0:
+            raise TimeSeriesInputError(
+                "a column of the scores is zero; its AR(1) bandwidth is undefined"
+            )
+        rho = float(lagged @ current) / sxx
+        if abs(1.0 - rho) <= _UNIT_ROOT_TOLERANCE:
+            raise TimeSeriesInputError(
+                f"a column of the scores has an AR(1) coefficient of {rho:.10g}, a unit "
+                "root: Andrews' bandwidth is undefined"
+            )
+        e = current - rho * lagged
+        s2 = float(e @ e) / (n - 1)
+        num += 4.0 * rho * rho * s2 * s2 / (1.0 - rho) ** 8
+        den += s2 * s2 / (1.0 - rho) ** 4
+    if den <= 0.0:
+        raise TimeSeriesInputError("the scores have no variation; their bandwidth is undefined")
+    bandwidth = float(_QS_BANDWIDTH_CONSTANT * (num / den * n) ** 0.2)
+    if not math.isfinite(bandwidth):
+        raise TimeSeriesInputError("the scores' AR(1) bandwidth is not finite")
+    return bandwidth
+
+
+def _kernel_long_run(v: FloatArray) -> tuple[FloatArray, float]:
+    """``(sum_t v_t v_t' + sum_j k(j/S) (Gamma_j + Gamma_j')) / (T - d)`` and ``S``.
+
+    ``Gamma_j = sum_t v_{t+j} v_t'`` over every lag ``j = 1 .. T - 1`` (the
+    quadratic-spectral kernel has no truncation), ``k`` the quadratic-spectral kernel,
+    ``S`` Andrews' AR(1) plug-in bandwidth, and the divisor ``T - d`` (``d`` columns)
+    Perron's small-sample correction (``jhatpr``). A bandwidth of exactly zero (every
+    column's AR(1) coefficient zero) weights every lag by the kernel's limit, zero.
+    """
+    n, d = v.shape
+    if n - d < 1:
+        raise TimeSeriesInputError(
+            f"{n} scores are too few for a long-run covariance of {d} columns"
+        )
+    bandwidth = _andrews_ar1_bandwidth(v)
+    lags = np.arange(1, n, dtype=float)
+    weights = np.zeros(n - 1) if bandwidth == 0.0 else _qs_kernel(lags / bandwidth)
+    out = v.T @ v
+    for lag in range(1, n):
+        gamma = v[lag:].T @ v[:-lag]
+        out = out + weights[lag - 1] * (gamma + gamma.T)
+    return np.asarray(out / (n - d)), bandwidth
+
+
+def _hac(scores: FloatArray, prewhiten: bool) -> tuple[FloatArray, float]:
+    """The long-run covariance of ``scores`` (``z_t u_t``), and the bandwidth used.
+
+    Without prewhitening, :func:`_kernel_long_run` of the scores. With it (Andrews and
+    Monahan 1992): a VAR(1) without a constant, ``v_t = B v_{t-1} + v*_t``, fitted
+    equation by equation by OLS; the kernel estimate ``J*`` of its residuals (bandwidth
+    from them); recoloured, ``(I - B)^-1 J* (I - B)^-1'``. As Perron's ``correct``: no
+    constant in the VAR and no bound on ``B``'s eigenvalues (Andrews and Monahan's
+    0.97 adjustment is not applied); an eigenvalue within 1e-8 of 1 is refused.
+    """
+    if not prewhiten:
+        return _kernel_long_run(scores)
+    d = scores.shape[1]
+    lagged, current = scores[:-1], scores[1:]
+    scaled = _scaled_for_rank(lagged)
+    if lagged.shape[0] <= d or scaled is None or int(np.linalg.matrix_rank(scaled)) < d:
+        raise TimeSeriesInputError(
+            "the scores cannot be prewhitened: their lagged values are rank deficient"
+        )
+    # Column a holds equation a's coefficients; by least squares rather than Perron's
+    # normal equations, which agree to rounding and lose less of it.
+    coef = np.linalg.lstsq(lagged, current, rcond=None)[0]
+    b = coef.T
+    if np.min(np.abs(1.0 - np.linalg.eigvals(b))) <= _UNIT_ROOT_TOLERANCE:
+        raise TimeSeriesInputError(
+            "the prewhitening VAR(1) of the scores has a unit root; it cannot be recoloured"
+        )
+    inner, bandwidth = _kernel_long_run(current - lagged @ coef)
+    recolour = np.linalg.inv(np.eye(d) - b)
+    return np.asarray(recolour @ inner @ recolour.T), bandwidth
+
+
+@dataclass(frozen=True)
+class _RobustOptions:
+    prewhiten: bool
+    regime_variances: bool
+
+
+def _robust_f(
+    y: FloatArray, z: FloatArray, breaks: tuple[int, ...], opts: _RobustOptions
+) -> tuple[float, tuple[float, ...]]:
+    """The HAC-robust F statistic for ``breaks`` against none, and its bandwidths.
+
+    Bai and Perron (1998, 2003a), as Perron's ``pftest`` and ``pvdel`` with ``p = 0``
+    (pure structural change), ``robust = 1`` and ``hetdat = 1``: with ``delta`` the
+    regimes' OLS coefficients, ``R`` their successive differences and
+    ``V = (Zbar'Zbar)^-1 H (Zbar'Zbar)^-1``, ``H`` block diagonal with
+    ``T_j Omega_j`` for regime ``j`` of ``T_j`` observations,
+    ``F = (T - (k + 1) q) / (T k) delta' R' (R V R')^-1 R delta``. ``Omega_j`` is the
+    HAC long-run covariance of ``z_t u_t`` over regime ``j`` (regime-specific variances,
+    ``hetvar = 1``) or over the whole sample (``hetvar = 0``), ``u_t`` the residuals of
+    the regimes' fits. Divided by ``k`` as the non-robust supF(k), so the same tables
+    apply (ADR 0011, amendment item 12).
+    """
+    n, q = z.shape
+    k = len(breaks)
+    bounds = (0, *breaks, n)
+    segments = list(zip(bounds[:-1], bounds[1:], strict=True))
+    deltas: list[FloatArray] = []
+    inverses: list[FloatArray] = []
+    resid = np.empty(n)
+    for a, e in segments:
+        beta, res, xtx_inv = _ols_fit(y[a:e], z[a:e])
+        deltas.append(beta)
+        inverses.append(xtx_inv)
+        resid[a:e] = res
+    middles: list[FloatArray] = []
+    bandwidths: list[float] = []
+    if opts.regime_variances:
+        for a, e in segments:
+            if not np.any(resid[a:e]):
+                raise TimeSeriesInputError(
+                    f"the regime of observations {a}..{e - 1} is fitted exactly (y is "
+                    "constant in it, or z fits it); its long-run variance is undefined, so "
+                    "the robust F statistic is too"
+                )
+            omega, bw = _hac(z[a:e] * resid[a:e, None], opts.prewhiten)
+            middles.append((e - a) * omega)
+            bandwidths.append(bw)
+    else:
+        omega, bw = _hac(z * resid[:, None], opts.prewhiten)
+        middles = [(e - a) * omega for a, e in segments]
+        bandwidths.append(bw)
+    dim = (k + 1) * q
+    v = np.zeros((dim, dim))
+    for j, (inv, mid) in enumerate(zip(inverses, middles, strict=True)):
+        v[j * q : (j + 1) * q, j * q : (j + 1) * q] = inv @ mid @ inv
+    rsub = np.zeros((k, k + 1))
+    for j in range(k):
+        rsub[j, j] = -1.0
+        rsub[j, j + 1] = 1.0
+    r = np.kron(rsub, np.eye(q))
+    diff = r @ np.concatenate(deltas)
+    try:
+        wald = float(diff @ np.linalg.solve(r @ v @ r.T, diff))
+    except np.linalg.LinAlgError as exc:
+        raise TimeSeriesInputError(
+            "the HAC covariance of the coefficient differences is singular; the robust F "
+            "statistic is undefined"
+        ) from exc
+    if not math.isfinite(wald) or wald < 0.0:
+        raise TimeSeriesInputError(
+            "the HAC covariance of the coefficient differences is not positive definite; "
+            "the robust F statistic is undefined"
+        )
+    return (n - (k + 1) * q) / (n * k) * wald, tuple(bandwidths)
+
+
+# --------------------------------------------------------------------------------------
+# Bai-Perron: the dates, the tests, and the two ways of forming the F statistics
 
 
 def _sequential_f(
-    s: FloatArray, breaks: tuple[int, ...], n: int, h: int, q: int
-) -> tuple[float | None, int | None]:
-    """supF_T(l+1 | l): the largest one-break supF over the segments of a partition."""
+    s: FloatArray,
+    breaks: tuple[int, ...],
+    n: int,
+    h: int,
+    q: int,
+    f_at: Callable[[int, int, int, float, float], tuple[float, tuple[float, ...]]],
+) -> tuple[float | None, int | None, tuple[float, ...]]:
+    """supF_T(l+1 | l): the largest one-break F over the segments of a partition.
+
+    In each segment at least ``2 h`` long the added break is the segment's one-break
+    SSR minimizer, and ``f_at(a, e, c, ssr0, ssr1)`` forms the F statistic for a break
+    at ``c`` in ``[a, e)``, as Perron's ``spflp1``.
+    """
     bounds = (0, *breaks, n)
-    best: tuple[float, int] | None = None
+    best: tuple[float, int, tuple[float, ...]] | None = None
     for a, e in zip(bounds[:-1], bounds[1:], strict=True):
         length = e - a
         if length < 2 * h:
@@ -2141,36 +2432,23 @@ def _sequential_f(
         ssr0 = float(s[a, e - 1])
         if ssr1 <= 0:
             raise TimeSeriesInputError("a segment fits exactly; its F statistic is undefined")
-        f = (ssr0 - ssr1) / (ssr1 / (length - 2 * q))
+        f, bandwidths = f_at(a, e, int(cand[pick]), ssr0, ssr1)
         if best is None or f > best[0]:
-            best = (f, int(cand[pick]))
+            best = (f, int(cand[pick]), bandwidths)
     if best is None:
-        return None, None
+        return None, None, ()
     return best
 
 
-def bai_perron(
-    y: object, z: object, *, max_breaks: int, trim: float, alpha: float
+def _bai_perron(
+    y: object,
+    z: object,
+    *,
+    max_breaks: int,
+    trim: float,
+    alpha: float,
+    robust: _RobustOptions | None,
 ) -> BaiPerronResult:
-    """Bai and Perron's (1998, 2003a) multiple structural break tests and estimates.
-
-    ``z`` is the full ``(n, q)`` design whose coefficients may change (a column of ones
-    alone is a mean-shift model); there are no regressors with constant coefficients.
-    The minimum segment is ``h = floor(trim n)`` observations, as in Perron's code.
-    Break dates minimize the total SSR globally, by dynamic programming over the SSR
-    of every admissible segment.
-
-    The tests assume errors that are serially uncorrelated and homoskedastic with one
-    variance across regimes: ``sigma^2`` is estimated from the alternative's residuals,
-    and supF_T(k) = ``((SSR_0 - SSR_k) / k) / (SSR_k / (n - (k + 1) q))``. A persistent
-    series meets this only with its own lags in ``z`` (Bai and Perron allow lagged
-    dependent variables when errors are uncorrelated). A version robust to serial
-    correlation and heteroskedasticity is not built here.
-
-    Raises for a trimming, ``q``, ``alpha`` or number of breaks the tables do not
-    cover, for ``h <= q``, for a sample too short for ``max_breaks + 1`` segments of
-    ``h``, and for a design rank deficient on any segment of ``h`` observations.
-    """
     yv = _series(y, "y")
     n = len(yv)
     zv = _regressors(z, n, "z")
@@ -2192,11 +2470,20 @@ def bai_perron(
         raise TimeSeriesInputError(
             f"the minimum segment floor({key} x {n}) = {h} must exceed the {q} regressors"
         )
+    if robust is not None and robust.prewhiten and h < q + 2:
+        raise TimeSeriesInputError(
+            f"the minimum segment floor({key} x {n}) = {h} must exceed the {q} regressors "
+            "by two to prewhiten a regime's scores"
+        )
     if (m_max + 1) * h > n:
         raise TimeSeriesInputError(
             f"{n} observations cannot hold {m_max + 1} segments of {h} (trimming {key})"
         )
-    _check_full_rank(zv, "z")
+    _check_bp_rank(zv)
+    if robust is not None:
+        # The HAC sandwich is computed on z as given (Perron's bandwidth is defined on
+        # those scores), so z is also checked as given, as every such procedure is.
+        _check_full_rank(zv, "z as given, on which the robust statistics are computed")
     s = _segment_ssr(yv, zv, h)
     ssr0 = float(s[0, n - 1])
     if ssr0 <= 0:
@@ -2206,9 +2493,13 @@ def bai_perron(
     for k, (ssr_k, cut) in enumerate(parts, start=1):
         if ssr_k <= 0:
             raise TimeSeriesInputError(f"y is fitted exactly with {k} breaks; F is undefined")
-        f = ((ssr0 - ssr_k) / k) / (ssr_k / (n - (k + 1) * q))
+        bandwidths: tuple[float, ...] = ()
+        if robust is None:
+            f = ((ssr0 - ssr_k) / k) / (ssr_k / (n - (k + 1) * q))
+        else:
+            f, bandwidths = _robust_f(yv, zv, cut, robust)
         cv = float(_BP_CV["sup_f"][key][level, q - 1, k - 1])
-        sup_f.append(BreakTest(k, f, cv, f > cv, cut))
+        sup_f.append(BreakTest(k, f, cv, f > cv, cut, bandwidths))
     m_dmax = _BP_DOUBLE_MAX_M[key]
     ud = ud_cv = wd = wd_cv = None
     if m_max >= m_dmax:
@@ -2218,17 +2509,43 @@ def bai_perron(
         wd = float(np.max(cvs[0] / cvs * fs))
         ud_cv = float(_BP_CV["double_max"][key][level, q - 1, 0])
         wd_cv = float(_BP_CV["double_max"][key][level, q - 1, 1])
+
+    def f_at(a: int, e: int, c: int, s0: float, s1: float) -> tuple[float, tuple[float, ...]]:
+        if robust is None:
+            return (s0 - s1) / (s1 / (e - a - 2 * q)), ()
+        return _robust_f(yv[a:e], zv[a:e], (c - a,), robust)
+
     sequential: list[BreakTest] = [sup_f[0]]
     for ell in range(1, m_max):
-        stat, new = _sequential_f(s, parts[ell - 1][1], n, h, q)
+        stat, new, bws = _sequential_f(s, parts[ell - 1][1], n, h, q, f_at)
         cv = float(_BP_CV["sequential"][key][level, q - 1, ell])
         cut = parts[ell - 1][1] if new is None else tuple(sorted((*parts[ell - 1][1], new)))
-        sequential.append(BreakTest(ell + 1, stat, cv, stat is not None and stat > cv, cut))
+        sequential.append(BreakTest(ell + 1, stat, cv, stat is not None and stat > cv, cut, bws))
     n_breaks = 0
     for test in sequential:
         if not test.rejected:
             break
         n_breaks += 1
+    if robust is None:
+        assumptions = "errors serially uncorrelated and homoskedastic, one variance across regimes"
+    else:
+        assumptions = (
+            "errors may be serially correlated and heteroskedastic: F statistics from a HAC "
+            "long-run covariance of z_t u_t (quadratic-spectral kernel, Andrews' AR(1) "
+            "plug-in bandwidth, "
+            + (
+                "the scores prewhitened by a VAR(1) and recoloured"
+                if robust.prewhiten
+                else "no prewhitening"
+            )
+            + "), "
+            + (
+                "regime-specific long-run covariances"
+                if robust.regime_variances
+                else "one long-run covariance across regimes"
+            )
+            + ", regime-specific moment matrices of z; no lagged dependent variable in z"
+        )
     return BaiPerronResult(
         n_obs=n,
         n_regressors=q,
@@ -2251,8 +2568,101 @@ def bai_perron(
             "Bai-Perron (1998) non-standard limits; asymptotic critical values from Bai and "
             f"Perron (2003b), trimming {key}, q = {q}"
         ),
-        assumptions="errors serially uncorrelated and homoskedastic, one variance across regimes",
-        robust=False,
+        assumptions=assumptions,
+        robust=robust is not None,
+        prewhiten=None if robust is None else robust.prewhiten,
+        regime_variances=False if robust is None else robust.regime_variances,
+        kernel=None if robust is None else "quadratic-spectral",
+        bandwidth_rule=None if robust is None else "andrews-ar1",
+    )
+
+
+def bai_perron(
+    y: object, z: object, *, max_breaks: int, trim: float, alpha: float
+) -> BaiPerronResult:
+    """Bai and Perron's (1998, 2003a) multiple structural break tests and estimates.
+
+    ``z`` is the full ``(n, q)`` design whose coefficients may change (a column of ones
+    alone is a mean-shift model); there are no regressors with constant coefficients.
+    The minimum segment is ``h = floor(trim n)`` observations, as in Perron's code.
+    Break dates minimize the total SSR globally, by dynamic programming over the SSR
+    of every admissible segment.
+
+    The tests assume errors that are serially uncorrelated and homoskedastic with one
+    variance across regimes: ``sigma^2`` is estimated from the alternative's residuals,
+    and supF_T(k) = ``((SSR_0 - SSR_k) / k) / (SSR_k / (n - (k + 1) q))``. A persistent
+    series meets this only with its own lags in ``z`` (Bai and Perron allow lagged
+    dependent variables when errors are uncorrelated). :func:`bai_perron_robust` is the
+    version robust to serial correlation and heteroskedasticity.
+
+    Raises for a trimming, ``q``, ``alpha`` or number of breaks the tables do not
+    cover, for ``h <= q``, for a sample too short for ``max_breaks + 1`` segments of
+    ``h``, and for a design rank deficient on any segment of ``h`` observations.
+    """
+    return _bai_perron(y, z, max_breaks=max_breaks, trim=trim, alpha=alpha, robust=None)
+
+
+def bai_perron_robust(
+    y: object,
+    z: object,
+    *,
+    max_breaks: int,
+    trim: float,
+    alpha: float,
+    prewhiten: bool,
+    regime_variances: bool,
+    kernel: Kernel,
+    bandwidth: BandwidthRule,
+) -> BaiPerronResult:
+    """Bai and Perron's tests robust to serially correlated, heteroskedastic errors.
+
+    Bai and Perron's (2003a) ``robust`` option, as Perron's code (mbreaks, ``pftest``,
+    ``spflp1``, ``pvdel``, ``correct``) computes it for a pure structural change model.
+    The break dates, the minimum segment, the partitions and the sequential procedure
+    are :func:`bai_perron`'s, from the same global SSR minimizers; only the F
+    statistics change. Each is a Wald statistic on the differences of the regimes'
+    coefficients, evaluated at those dates, with a HAC covariance (:func:`_robust_f`),
+    scaled by ``(T - (k + 1) q) / (T k)`` so Bai and Perron's tables apply unchanged.
+
+    Every option is stated: ``prewhiten`` (an AR(1), here a VAR(1) of the scores,
+    before the kernel estimate, then recoloured; Andrews and Monahan 1992),
+    ``regime_variances`` (a long-run covariance per regime, Perron's ``hetvar = 1``,
+    or one for the whole sample), ``kernel`` (``"quadratic-spectral"``, the only one
+    built) and ``bandwidth`` (``"andrews-ar1"``, Andrews' 1991 AR(1) plug-in, the only
+    rule built). The moment matrices of ``z`` are always regime-specific (Perron's
+    ``hetdat = 1``, the only value his code allows with ``robust = 1``).
+
+    ``z`` must not hold a lagged dependent variable: with serially correlated errors
+    its OLS coefficient is inconsistent, and Perron's documentation says not to use
+    the robust option with one. The statistics are invariant to an affine change of
+    ``y`` when ``z`` holds a constant, but not to a linear change of ``z``'s columns,
+    because Andrews' bandwidth weights each column of the scores equally.
+
+    Raises where :func:`bai_perron` does, for an option that is not stated or not
+    built, for a minimum segment too short to prewhiten (``h < q + 2``), and where a
+    long-run covariance is undefined (a unit root in the scores' AR(1) or VAR(1), a
+    singular covariance of the coefficient differences).
+    """
+    for name, value in (("prewhiten", prewhiten), ("regime_variances", regime_variances)):
+        if not isinstance(value, bool):
+            raise TimeSeriesInputError(f"{name} must be stated, True or False, not {value!r}")
+    if kernel != "quadratic-spectral":
+        raise TimeSeriesInputError(
+            f"kernel {kernel!r} is not built; state 'quadratic-spectral' (Andrews 1991, the "
+            "kernel of Bai and Perron's robust tests)"
+        )
+    if bandwidth != "andrews-ar1":
+        raise TimeSeriesInputError(
+            f"bandwidth rule {bandwidth!r} is not built; state 'andrews-ar1' (Andrews' 1991 "
+            "AR(1) plug-in)"
+        )
+    return _bai_perron(
+        y,
+        z,
+        max_breaks=max_breaks,
+        trim=trim,
+        alpha=alpha,
+        robust=_RobustOptions(prewhiten=prewhiten, regime_variances=regime_variances),
     )
 
 

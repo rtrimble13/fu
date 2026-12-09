@@ -478,14 +478,58 @@ def test_a_strict_gap_is_refused_naming_the_option() -> None:
 
 
 def test_break_dates_do_not_depend_on_the_series_units() -> None:
-    """Bai-Perron's dates and F statistics are invariant to an affine change of the
-    series; ``series_breaks`` standardizes, so a level far from zero in its own units
-    is tested, not refused as rank deficient."""
+    """Bai-Perron's dates and F statistics, robust or not, are invariant to an affine
+    change of the series, and ``series_breaks`` no longer standardizes it: a level far
+    from zero in its own units (1e8 moving by 40) is tested as it is (ADR 0011,
+    amendment for #25)."""
     rng = np.random.default_rng(51)
     y = np.r_[rng.normal(0.0, 1.0, 60), rng.normal(3.0, 1.0, 60)]
     dates = _months(120)
     a = mm.series_breaks("y", y, dates)
-    b = mm.series_breaks("y", 2.5e5 + 40.0 * y, dates)
-    assert a["n_breaks"] >= 1 and a["break_dates"] == b["break_dates"]
-    assert b["sup_f_1"] == pytest.approx(a["sup_f_1"], rel=1e-8)
-    assert a["robust"] is False and a["label"] == mm.BREAKS_NOT_ROBUST
+    for other in (2.5e5 + 40.0 * y, 1e8 + 40.0 * y):
+        b = mm.series_breaks("y", other, dates)
+        assert a["n_breaks"] >= 1 and a["break_dates"] == b["break_dates"]
+        assert b["sup_f_1"] == pytest.approx(a["sup_f_1"], rel=1e-8)
+        assert b["secondary"]["break_dates"] == a["secondary"]["break_dates"]
+        assert b["secondary"]["sup_f_1"] == pytest.approx(a["secondary"]["sup_f_1"], rel=1e-6)
+    assert a["robust"] is True and a["label"] == mm.BREAKS_ROBUST
+    assert a["options"] == mm.BREAKS_OPTIONS
+    assert a["secondary"]["robust"] is False and a["secondary"]["label"] == mm.BREAKS_SECONDARY
+
+
+def test_series_breaks_report_the_robust_mean_shift_with_perrons_options() -> None:
+    """The reported breaks are the generic layer's robust Bai-Perron of a mean shift,
+    with Perron's defaults for the robust tests (prewhitened, regime-specific
+    variances); the secondary result is the non-robust one on a constant and the own
+    lag, its dates one month later in the sample (the lag uses the first month)."""
+    rng = np.random.default_rng(52)
+    y = np.r_[rng.normal(0.0, 1.0, 50), rng.normal(2.5, 1.0, 70)]
+    dates = _months(120)
+    got = mm.series_breaks("y", y, dates)
+    assert mm.BREAKS_OPTIONS == {
+        "robust": True,
+        "prewhiten": True,
+        "regime_variances": True,
+        "kernel": "quadratic-spectral",
+        "bandwidth": "andrews-ar1",
+    }
+    ref = ts.bai_perron_robust(
+        y,
+        np.ones((120, 1)),
+        max_breaks=5,
+        trim=0.15,
+        alpha=0.05,
+        prewhiten=True,
+        regime_variances=True,
+        kernel="quadratic-spectral",
+        bandwidth="andrews-ar1",
+    )
+    assert got["sup_f_1"] == ref.sup_f[0].statistic
+    assert got["sequential_f"] == [t.statistic for t in ref.sequential]
+    assert got["break_dates"] == [dates[i] for i in ref.break_indices]
+    assert "serially correlated" in got["assumptions"]
+    plain = ts.bai_perron(
+        y[1:], np.column_stack([np.ones(119), y[:-1]]), max_breaks=5, trim=0.15, alpha=0.05
+    )
+    assert got["secondary"]["break_dates"] == [dates[1:][i] for i in plain.break_indices]
+    assert got["secondary"]["sup_f_1"] == plain.sup_f[0].statistic
