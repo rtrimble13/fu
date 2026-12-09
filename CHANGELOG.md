@@ -7,29 +7,35 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
-EI-7.5: the macro betas and series properties, and the commands `fu macro series` and
-`fu macro betas` (ADR 0011, amendment for EI-7.5; ADR 0010, amendment of 2026-12-09;
-issue #16). They write research outputs, never a run artifact: no computed value of the
-model changes, no model hash moves, and the golden outputs are unchanged.
+EI-7.5 and 7.6: the macro diagnostics and the `fu macro` commands (ADR 0011, amendment
+for EI-7.5 and 7.6; ADR 0010, amendment of 2026-12-09; issues #16 and #17). They write
+research outputs, never a run artifact: no computed value of the model changes, no model
+hash moves, and the golden outputs are unchanged.
 
 - `fu.diagnostics.macro`: factor betas on indicators, rolling and over the whole sample,
   raw and shrunk toward zero across factors (Vasicek's form, the weight reported);
   candidate security betas over the ESTU, shrunk toward their cap-weighted mean, with
   coverage (names and cap), dispersion against sampling error, and collinearity against
-  the model's styles; collinearity among indicators; and each indicator's ADF, KPSS,
-  half-life, Bai-Perron breaks (not robust, and labelled so until #25) and NBER
-  concordance (ex post). Every tested grid reports its family size and
-  Benjamini-Hochberg and Romano-Wolf adjusted p-values. Every result states its read
-  mode, whether `lag_rule` values were included, that it is in-sample, and its shares by
-  `vintage_source` and `dated_by_rule`.
-- `fu macro series` and `fu macro betas`. Outputs are Parquet tables, `summary.json`,
+  the model's styles; collinearity among indicators; predictive regressions of the
+  compounded log return over the next `h` months (Newey-West or Hodrick errors,
+  Stambaugh at one month, an expanding-window out-of-sample R² with Clark-West); the
+  real-time against revised comparison; premia by state with a HAC difference test; and
+  each indicator's ADF, KPSS, half-life, Bai-Perron breaks (not robust, and labelled so
+  until #25) and NBER concordance (ex post). Every tested grid reports its family size
+  and Benjamini-Hochberg and Romano-Wolf adjusted p-values. Every result states its read
+  mode, whether `lag_rule` values were included, in-sample or out-of-sample, and its
+  shares by `vintage_source` and `dated_by_rule`.
+- `fu macro series`, `fu macro betas`, `fu macro predict` (`--compare-revised`) and
+  `fu macro premia` (`--label-rule`, `--nber USREC|USRECM`; `--regime-artifact` is
+  planned for EI-14 and exits 1). Outputs are Parquet tables, `summary.json`,
   `provenance.json` (version, commit, every read's lineage, the mode, every parameter
   and the bootstrap's seed) and Markdown with `--report`, in an empty `--out`, written
   in place only at the end; `--dry-run` writes nothing. Every indicator states its
-  transform; the lags, window, and the bootstrap's `--seed`, `--block-length` and
-  `--n-boot` are required. A recession label in `--indicators` exits 2; a strict read
-  that withholds `lag_rule` values in the range, a gap inside a sample, and factor
-  returns from two model versions or overlapping runs exit 3.
+  transform; the lags, window, horizons, error method, first out-of-sample window, and
+  the bootstrap's `--seed`, `--block-length` and `--n-boot` are required. A recession
+  label in `--indicators` exits 2; a strict read that withholds `lag_rule` values in the
+  range, a gap inside a sample, and factor returns from two model versions or
+  overlapping runs exit 3.
 - Factor returns come from run artifacts (`--artifact`) or, new in `fu.data`, from
   fafnir's stored returns through `duk.datasource.factors.factor_returns`
   (`--model NAME@VERSION`; fafnir 3.22.2 or later, checked for this read only), with a

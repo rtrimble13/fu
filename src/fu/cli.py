@@ -9,9 +9,9 @@ Built: ``fu --version`` and ``fu manifest validate`` (M1); ``fu compute``,
 and ``fu factor evaluate`` (M8); the factor lifecycle, ``fu factor add``,
 ``fu factor retire``, ``fu model new``, ``fu model publish`` and ``fu index rebuild``
 (M10; ADR 0009, amendment). Every command that writes takes ``--dry-run``. The
-``fu macro`` group, ``series`` and ``betas`` (ADR 0011, amendment for EI-7.5),
-writes research outputs to an empty ``--out`` directory; it never writes a run
-artifact.
+``fu macro`` group, ``series``, ``betas``, ``predict`` and ``premia`` (ADR 0011,
+amendment for EI-7.5 and 7.6), writes research outputs to an empty ``--out``
+directory; it never writes a run artifact.
 
 The computing commands read the warehouse through duk over a database connection
 (``--dsn``), or a directory of Parquet files in the same schemas (``--fixture``), and
@@ -512,7 +512,7 @@ def _index_rebuild(args: argparse.Namespace) -> Result:
 
 
 # ---------------------------------------------------------------------------
-# fu macro (ADR 0011, amendment EI-7.5): the math is fu.diagnostics.macro,
+# fu macro (ADR 0011, amendment EI-7.5 and 7.6): the math is fu.diagnostics.macro,
 # the reads and outputs fu.macro; nothing here computes.
 # ---------------------------------------------------------------------------
 def _macro_common(args: argparse.Namespace) -> dict[str, Any]:
@@ -564,6 +564,40 @@ def _macro_betas(args: argparse.Namespace) -> Result:
         specs,
         window=args.window,
         securities=args.securities,
+        **common,
+        **_macro_returns(args),
+    )
+
+
+def _macro_predict(args: argparse.Namespace) -> Result:
+    from fu import macro
+
+    common = _macro_common(args)
+    specs = common.pop("specs")
+    if args.min_window < 3:
+        raise UsageError("--min-window is at least 3 months")
+    return macro.predict(
+        _source(args),
+        specs,
+        horizons=macro.parse_horizons(args.horizons),
+        se_method=args.se,
+        min_window=args.min_window,
+        compare_revised=args.compare_revised,
+        **common,
+        **_macro_returns(args),
+    )
+
+
+def _macro_premia(args: argparse.Namespace) -> Result:
+    from fu import macro
+
+    common = _macro_common(args)
+    common.pop("specs")
+    return macro.premia(
+        _source(args),
+        label_rule=args.label_rule,
+        regime_artifacts=args.regime_artifact,
+        nber=args.nber,
         **common,
         **_macro_returns(args),
     )
@@ -843,6 +877,46 @@ def build_parser() -> argparse.ArgumentParser:
         help="also security-level betas over the ESTU (needs --artifact)",
     )
     mbetas.set_defaults(handler=_macro_betas, name="macro betas")
+
+    mpredict = group("macro", macro_help).add_parser(
+        "predict", help="Predictive regressions of factor returns, in and out of sample"
+    )
+    macro_args(mpredict)
+    returns_args(mpredict)
+    mpredict.add_argument("--horizons", required=True, help="months ahead, like 1,3,12")
+    mpredict.add_argument(
+        "--se", required=True, choices=("newey-west", "hodrick"), help="standard errors"
+    )
+    mpredict.add_argument(
+        "--min-window",
+        type=int,
+        required=True,
+        help="months in the first expanding-window fit out of sample",
+    )
+    mpredict.add_argument(
+        "--compare-revised",
+        action="store_true",
+        help="rerun on latest (revised) values and report the differences",
+    )
+    mpredict.set_defaults(handler=_macro_predict, name="macro predict")
+
+    mpremia = group("macro", macro_help).add_parser(
+        "premia", help="Mean factor returns by state, with a difference test"
+    )
+    macro_args(mpremia, indicators=False)
+    returns_args(mpremia)
+    mpremia.add_argument(
+        "--label-rule", help="a TOML rule: name, code, transform, comparison, threshold"
+    )
+    mpremia.add_argument(
+        "--regime-artifact",
+        nargs="+",
+        help="the regime model's runs (EI-14; not built: exit 1, not_implemented)",
+    )
+    mpremia.add_argument(
+        "--nber", choices=("USREC", "USRECM"), help="NBER recession months (ex post)"
+    )
+    mpremia.set_defaults(handler=_macro_premia, name="macro premia")
 
     return parser
 

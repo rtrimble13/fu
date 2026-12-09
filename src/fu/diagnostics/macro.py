@@ -25,10 +25,16 @@ Alignment, fixed here and held by tests:
 - **Betas** (:func:`factor_betas`, :func:`security_betas_at`): the return over month
   ``m`` against the indicator as known at the end of month ``m``. Contemporaneous
   co-movement, labelled so: not a forecast.
+- **Predictive regressions** (:func:`predictive_regressions`): the indicator as known at
+  the end of month ``t`` against the factor's return over months ``t+1 .. t+h``, in log
+  form, ``y_h[t] = sum_{i=1..h} ln(1 + R[t+i])``, the log of the compounded gross
+  return. ``y_h[t]`` is realized after ``x[t]`` is known, the generic layer's alignment.
+- **Premia** (:func:`premia`): the return over month ``m`` in the state of month ``m``.
+  Contemporaneous, labelled so.
 
 What every result states (ADR 0011, decisions 6, 7 and 12)
 ----------------------------------------------------------
-Its read mode, that it is in-sample, the share of its indicator
+Its read mode, whether it is in-sample or out-of-sample, the share of its indicator
 observations by ``vintage_source`` (and the ``lag_rule`` share among them), the share
 ``dated_by_rule``, and whether ``lag_rule`` values were included before their
 ``realtime_start``. A grid of tests reports its family size and Benjamini-Hochberg and
@@ -67,16 +73,22 @@ LABEL_CODES = ("USREC", "USRECM")
 #: How every result conditioned on an NBER label is labelled (decision 13).
 EX_POST = "ex post (NBER dates, known with hindsight)"
 IN_SAMPLE = "in-sample"
+OUT_OF_SAMPLE = "out-of-sample"
 CONTEMPORANEOUS = (
     "contemporaneous: the return over month m against the indicator as known at the end "
     "of month m; co-movement, not a forecast"
+)
+PREDICTIVE = (
+    "predictive: the indicator as known at the end of month t against the log of the "
+    "compounded return over months t+1 .. t+h"
 )
 BREAKS_NOT_ROBUST = (
     "not robust: Bai-Perron's F tests here assume serially uncorrelated, homoskedastic "
     "errors (robust=false); do not act on these break dates until the HAC-robust version "
     "(rtrimble13/fu#25) is built"
 )
-#: The fixed specification of ``fu macro series``. Recorded with every result.
+#: The fixed specification of ``fu macro series`` and of each indicator's properties
+#: beside a predictive regression. Recorded with every result.
 SERIES_SPEC: dict[str, Any] = {
     "adf": {
         "trend": "c",
@@ -324,7 +336,7 @@ def refuse_strict_gaps(gaps: Mapping[str, Sequence[Any]]) -> None:
     read withholds it (fafnir's ``strict_gap``). Starting the sample after those months,
     or skipping them, would be fu deciding which data the result rests on, so it is
     refused (exit 3): the caller either includes them, marked ``dated_by_rule``, or
-    narrows the range (ADR 0011, decision 12 and its amendment for EI-7.5).
+    narrows the range (ADR 0011, decision 12 and its amendment for EI-7.5 and 7.6).
     """
     if not gaps:
         return
@@ -364,7 +376,7 @@ def observation_shares(
 
 def contiguous_sample(observed: pd.Series, what: str) -> list[Any]:
     """The months from the first to the last where ``observed`` holds, refusing a missing
-    month between them: the HAC errors and the AR(1) take
+    month between them: the HAC errors, the AR(1) and the out-of-sample walk all take
     consecutive rows to be consecutive months."""
     idx = [m for m, ok in observed.items() if ok]
     if not idx:
@@ -945,7 +957,7 @@ def _style_collinearity(
 
 
 # ---------------------------------------------------------------------------
-# An indicator's own properties (macro series)
+# An indicator's own properties (macro series; beside every predictive regression)
 # ---------------------------------------------------------------------------
 def _adf_max_lags(n: int) -> int:
     return max(0, min(int(math.floor(12.0 * (n / 100.0) ** 0.25)), n // 2 - 2))
@@ -1044,3 +1056,463 @@ def nber_concordance(what: str, values: np.ndarray, labels: np.ndarray) -> dict[
         "lags": c.lags,
         "label": EX_POST,
     }
+
+
+# ---------------------------------------------------------------------------
+# Predictive regressions, out of sample, and real time against revised (EI-7.6)
+# ---------------------------------------------------------------------------
+SE_METHODS = ("newey-west", "hodrick")
+
+
+@dataclass
+class PredictResult:
+    in_sample: pd.DataFrame
+    out_of_sample: pd.DataFrame
+    forecasts: pd.DataFrame
+    indicator_properties: pd.DataFrame
+    summary: dict[str, Any]
+
+
+def _horizon_lags(lags: int | str, n: int, h: int) -> tuple[int, str]:
+    base, rule = resolve_lags(lags, n)
+    if base < h - 1:
+        return h - 1, f"{rule}, raised to h - 1 = {h - 1} for the overlap"
+    return base, rule
+
+
+def oos_forecasts(
+    y: np.ndarray, x: np.ndarray, h: int, min_window: int
+) -> tuple[int, np.ndarray, np.ndarray]:
+    """Expanding-window forecasts of ``y[t]`` (an ``h``-month return) made at ``t``.
+
+    At ``t`` the pairs realized by then are ``(x[s], y[s])`` with ``s + h <= t``. Once
+    there are ``min_window`` of them, the OLS fit on them gives ``f[t] = a + b x[t]``,
+    and the benchmark is their mean of ``y`` (Campbell and Thompson's expanding
+    historical mean, restricted to what is realized at ``t``). Returns the first
+    forecast index and both series (NaN before it).
+    """
+    n = len(y)
+    t0 = min_window + h - 1
+    f = np.full(n, np.nan)
+    bench = np.full(n, np.nan)
+    for t in range(t0, n):
+        ys, xs = y[: t - h + 1], x[: t - h + 1]
+        xc = xs - xs.mean()
+        sxx = float(xc @ xc)
+        if sxx == 0.0:
+            raise InputError(
+                f"the indicator is constant over the {len(xs)} months realized by forecast "
+                f"{t}: its slope is not identified"
+            )
+        b = float(xc @ (ys - ys.mean())) / sxx
+        f[t] = ys.mean() + b * (x[t] - xs.mean())
+        bench[t] = ys.mean()
+    return t0, f, bench
+
+
+def predictive_regressions(
+    returns: pd.DataFrame,
+    indicators: MonthlyIndicators,
+    *,
+    horizons: Sequence[int],
+    se_method: str,
+    lags: int | str,
+    min_window: int,
+    bootstrap: Bootstrap,
+    sample: Sequence[Any] | None = None,
+) -> PredictResult:
+    """Predictive regressions of factor returns on lagged indicators (decisions 5 to 7).
+
+    The sample is the contiguous months where every factor and indicator is observed
+    (or ``sample``, given by the real-time against revised comparison). With ``T``
+    months and ``H`` the longest horizon, every regression uses the same ``n = T - H``
+    forecast months ``t``, so every horizon of the family shares its dates. For each
+    factor, indicator and horizon: in-sample, the slope of ``y_h[t]`` on ``x[t]`` with
+    Newey-West errors (lag ``max(L, h - 1)``) or Hodrick's (1992) 1B errors; for
+    ``h = 1`` Stambaugh's correction beside it; out of sample, the expanding-window
+    forecasts of :func:`oos_forecasts`, Campbell and Thompson's R-squared and the
+    Clark-West test (lag ``h - 1``). The family (factors x indicators x horizons) gets
+    Benjamini-Hochberg adjusted p-values from the stated errors and Romano-Wolf adjusted
+    p-values from a stationary bootstrap of the forecast months, each resample
+    studentized by Newey-West at the same lags (Hodrick's errors need the one-month
+    series a resample of pairs does not keep).
+    """
+    if se_method not in SE_METHODS:
+        raise UsageError(f"--se is one of {', '.join(SE_METHODS)}, not {se_method!r}")
+    hs = sorted(set(int(h) for h in horizons))
+    if not hs or hs[0] < 1:
+        raise UsageError("--horizons are positive whole months")
+    if min_window < 3:
+        raise UsageError("--min-window is at least 3 months")
+    keys = indicators.keys
+    factors = list(returns.columns)
+    xv = indicators.values.loc[list(returns.index), keys]
+    if sample is None:
+        observed = returns[factors].notna().all(axis=1) & xv.notna().all(axis=1)
+        sample = contiguous_sample(observed, "the predictive regressions")
+    sample = list(sample)
+    t_all = len(sample)
+    hmax = hs[-1]
+    n = t_all - hmax
+    if n < min_window + hmax + 2:
+        raise InputError(
+            f"the predictive regressions: {t_all} months leave {n} forecast months, too few "
+            f"for a first window of {min_window} months and three forecasts at horizon {hmax}"
+        )
+    big_r = returns.loc[sample, factors].to_numpy(dtype=float)
+    if np.any(big_r <= -1.0):
+        raise InputError("a monthly factor return of -100% or less has no log")
+    log_r = np.log1p(big_r)
+    x_all = xv.loc[sample].to_numpy(dtype=float)
+    r1 = log_r[1:]  # r1[t] = ln(1 + R[t+1]), realized after x[t]
+    csum = np.vstack([np.zeros((1, len(factors))), np.cumsum(r1, axis=0)])
+
+    def y_h(c: int, h: int) -> np.ndarray:
+        return np.asarray(csum[h : h + n, c] - csum[:n, c])
+
+    shares = {
+        k: observation_shares(indicators.vintage_source, indicators.dated_by_rule, sample[:n], [k])
+        for k in keys
+    }
+    in_rows: list[dict[str, Any]] = []
+    oos_rows: list[dict[str, Any]] = []
+    fc_frames: list[pd.DataFrame] = []
+    family: list[tuple[int, int, int]] = []
+    p_values: list[float] = []
+    for c, f in enumerate(factors):
+        for j, k in enumerate(keys):
+            x = x_all[:n, j]
+            for h in hs:
+                y = y_h(c, h)
+                what = f"predictive regression of {f} on {k} at {h} months"
+                n_lags, lag_rule = _horizon_lags(lags, n, h)
+                if se_method == "newey-west":
+                    fit = _call(what, ts.ols_newey_west, y, x, lags=n_lags)
+                else:
+                    fit = _call(
+                        what, ts.ols_hodrick, r1[: n + h - 1, c], x_all[: n + h - 1, j], horizon=h
+                    )
+                st = _call(what, ts.stambaugh, y, x) if h == 1 else None
+                family.append((c, j, h))
+                p_values.append(float(fit.p_values[1]))
+                in_rows.append(
+                    {
+                        "factor_code": f,
+                        "indicator": k,
+                        "horizon": h,
+                        "slope": float(fit.coefficients[1]),
+                        "std_error": float(fit.std_errors[1]),
+                        "t_stat": float(fit.t_stats[1]),
+                        "p_value": float(fit.p_values[1]),
+                        "se_method": fit.se_method,
+                        "distribution": fit.distribution,
+                        "lags": int(fit.lags),
+                        "lag_rule": fit.lag_rule if se_method == "hodrick" else lag_rule,
+                        "r_squared": float(fit.r_squared),
+                        "stambaugh_slope": None if st is None else st.slope_corrected,
+                        "stambaugh_bias": None if st is None else st.bias,
+                        "stambaugh_note": (
+                            "corrected for the predictor's persistence (Stambaugh 1999)"
+                            if st is not None
+                            else "not computed: Stambaugh's correction is a one-month result"
+                        ),
+                        "n_obs": int(fit.n_obs),
+                        "sample_start": sample[0],
+                        "sample_end": sample[n - 1],
+                    }
+                )
+                t0, fc, bench = oos_forecasts(y, x, h, min_window)
+                if n - t0 < 3:
+                    raise InputError(f"{what}: fewer than three out-of-sample forecasts")
+                if h == 1:
+                    ct = _call(what, ts.campbell_thompson, y, fc, first=t0, lags=0)
+                    r2, cw = ct.r2_oos, ct.clark_west
+                else:
+                    ye, fe, be = y[t0:], fc[t0:], bench[t0:]
+                    sse_m = float(np.sum((ye - fe) ** 2))
+                    sse_b = float(np.sum((ye - be) ** 2))
+                    if sse_b == 0.0:
+                        raise InputError(f"{what}: the benchmark fits exactly")
+                    r2 = 1.0 - sse_m / sse_b
+                    cw = _call(what, ts.clark_west, ye, be, fe, lags=h - 1)
+                oos_rows.append(
+                    {
+                        "factor_code": f,
+                        "indicator": k,
+                        "horizon": h,
+                        "r2_oos": float(r2),
+                        "clark_west_statistic": float(cw.statistic),
+                        "clark_west_p_value": float(cw.p_value),
+                        "clark_west_lags": int(cw.lags),
+                        "forecasts": int(n - t0),
+                        "first_forecast": sample[t0],
+                        "min_window": min_window,
+                        "benchmark": "expanding mean of the h-month returns realized by t",
+                    }
+                )
+                fc_frames.append(
+                    pd.DataFrame(
+                        {
+                            "factor_code": f,
+                            "indicator": k,
+                            "horizon": h,
+                            "month": sample[t0:n],
+                            "realized_month": sample[t0 + h : n + h],
+                            "forecast": fc[t0:],
+                            "benchmark": bench[t0:],
+                            "actual": y[t0:],
+                        }
+                    )
+                )
+
+    def statistic(rows_: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        # one vectorized fit per indicator and horizon, over every factor
+        est_ = np.empty(len(family))
+        se_ = np.empty(len(family))
+        for (j_, h_), members in groups.items():
+            cols = [ycol[(c_, h_)] for c_, _ in members]
+            b, s = nw_slopes(rows_[:, cols], rows_[:, xcol[j_]], _horizon_lags(lags, n, h_)[0])
+            for i_, (_, pos_) in enumerate(members):
+                est_[pos_] = b[0, i_]
+                se_[pos_] = s[0, i_]
+        return est_, se_
+
+    groups: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for pos, (c, j, h) in enumerate(family):
+        groups.setdefault((j, h), []).append((c, pos))
+
+    columns: list[np.ndarray] = []
+    ycol: dict[tuple[int, int], int] = {}
+    xcol: dict[int, int] = {}
+    for c in range(len(factors)):
+        for h in hs:
+            ycol[(c, h)] = len(columns)
+            columns.append(y_h(c, h))
+    for j in range(len(keys)):
+        xcol[j] = len(columns)
+        columns.append(x_all[:n, j])
+    adj = adjusted_p_values(
+        "the predictive regressions",
+        np.array(p_values),
+        np.column_stack(columns),
+        statistic,
+        bootstrap,
+    )
+    ins = pd.DataFrame(in_rows)
+    ins["bh_adjusted_p"] = adj["bh"]
+    ins["rw_adjusted_p"] = adj["rw"]
+    ins["rw_bootstrap_p"] = adj["rw_single"]
+    ins["family_size"] = adj["family_size"]
+    for col_name in (
+        "indicator_observations",
+        "vintage_source_share",
+        "lag_rule_share",
+        "dated_by_rule_share",
+    ):
+        ins[col_name] = [
+            json.dumps(shares[k][col_name], sort_keys=True)
+            if col_name == "vintage_source_share"
+            else shares[k][col_name]
+            for k in ins["indicator"]
+        ]
+    _stamp(ins, indicators, IN_SAMPLE)
+    oos = pd.DataFrame(oos_rows)
+    for col_name in ("indicator_observations", "lag_rule_share", "dated_by_rule_share"):
+        oos[col_name] = [shares[k][col_name] for k in oos["indicator"]]
+    oos["vintage_source_share"] = [
+        json.dumps(shares[k]["vintage_source_share"], sort_keys=True) for k in oos["indicator"]
+    ]
+    _stamp(oos, indicators, OUT_OF_SAMPLE)
+    forecasts = pd.concat(fc_frames, ignore_index=True)
+    _stamp(forecasts, indicators, OUT_OF_SAMPLE)
+    props = []
+    for j, k in enumerate(keys):
+        props.append(
+            {
+                "indicator": k,
+                **series_properties(f"{k} over the predictive sample", x_all[:, j]),
+                "sample_start": sample[0],
+                "sample_end": sample[-1],
+            }
+        )
+    properties = _stamp(pd.DataFrame(props), indicators, IN_SAMPLE)
+    summary = {
+        "alignment": PREDICTIVE,
+        "read_mode": indicators.label,
+        "lag_rule_included": indicators.include_lag_rule,
+        "horizons": hs,
+        "se_method": se_method,
+        "factors": factors,
+        "indicators": keys,
+        "sample_start": sample[0],
+        "sample_end": sample[-1],
+        "months": t_all,
+        "forecast_months": n,
+        "family_size": adj["family_size"],
+        "romano_wolf": {
+            **bootstrap.as_dict(),
+            "distribution": adj["rw_distribution"],
+            "studentized_by": "Newey-West at lag max(L, h - 1), on the resampled forecast months",
+        },
+        "out_of_sample": {
+            "min_window": min_window,
+            "rule": (
+                "expanding window: the forecast at t uses only the pairs (x[s], y_h[s]) with "
+                "s + h <= t; the benchmark is their mean"
+            ),
+        },
+        "note": "a test of a relationship, never a forecast served to anyone (EI-R15)",
+    }
+    return PredictResult(ins, oos, forecasts, properties, summary)
+
+
+def compare_revised(real_time: PredictResult, latest: PredictResult) -> pd.DataFrame:
+    """The same grid in real time and on latest (revised) data, over the same sample:
+    the difference (latest minus real time) in slope, t-statistic and out-of-sample
+    R-squared is the size of the revision look-ahead the revised result carries."""
+    key = ["factor_code", "indicator", "horizon"]
+    a = real_time.in_sample.set_index(key)
+    b = latest.in_sample.set_index(key)
+    oa = real_time.out_of_sample.set_index(key)
+    ob = latest.out_of_sample.set_index(key)
+    out = pd.DataFrame(index=a.index)
+    out["slope_real_time"] = a["slope"]
+    out["slope_latest"] = b["slope"]
+    out["slope_difference"] = b["slope"] - a["slope"]
+    out["t_stat_real_time"] = a["t_stat"]
+    out["t_stat_latest"] = b["t_stat"]
+    out["t_stat_difference"] = b["t_stat"] - a["t_stat"]
+    out["r2_oos_real_time"] = oa["r2_oos"]
+    out["r2_oos_latest"] = ob["r2_oos"]
+    out["r2_oos_difference"] = ob["r2_oos"] - oa["r2_oos"]
+    out["bh_adjusted_p_real_time"] = a["bh_adjusted_p"]
+    out["bh_adjusted_p_latest"] = b["bh_adjusted_p"]
+    out["rw_adjusted_p_real_time"] = a["rw_adjusted_p"]
+    out["rw_adjusted_p_latest"] = b["rw_adjusted_p"]
+    out["family_size"] = a["family_size"]
+    out["lag_rule_share_real_time"] = a["lag_rule_share"]
+    out["lag_rule_share_latest"] = b["lag_rule_share"]
+    out["dated_by_rule_share_real_time"] = a["dated_by_rule_share"]
+    out["sample_start"] = a["sample_start"]
+    out["sample_end"] = a["sample_end"]
+    out["read_mode_real_time"] = a["read_mode"]
+    out["read_mode_latest"] = b["read_mode"]
+    return out.reset_index()
+
+
+# ---------------------------------------------------------------------------
+# Regime-conditional premia (EI-7.6)
+# ---------------------------------------------------------------------------
+@dataclass
+class PremiaResult:
+    table: pd.DataFrame
+    states: pd.DataFrame
+    summary: dict[str, Any]
+
+
+def premia(
+    returns: pd.DataFrame,
+    states: pd.Series,
+    *,
+    label_kind: str,
+    lags: int | str,
+    bootstrap: Bootstrap,
+    shares: dict[str, Any],
+    read_mode: str,
+    lag_rule_included: bool,
+) -> PremiaResult:
+    """Mean factor returns by state, with Newey-West errors and a test of the difference.
+
+    ``states`` is 1 or 0 per month (NaN where the label is unknown). The sample is the
+    contiguous months where every factor and the state are observed; each state needs at
+    least two months. Per factor, the return regressed on a constant and the state:
+    the constant is the mean in state 0, the slope the difference (state 1 minus state
+    0), with its Newey-West t-statistic; the mean in state 1 is their sum, with its
+    error from their covariance. The family is the differences, one per factor.
+    ``label_kind`` says what the label is (a rule on real-time data, or NBER's dates,
+    ex post).
+    """
+    factors = list(returns.columns)
+    st = states.reindex(returns.index)
+    bad = st.dropna()
+    if not bad.isin([0.0, 1.0]).all():
+        raise InputError("a state label holds a value other than 0 or 1")
+    observed = returns[factors].notna().all(axis=1) & st.notna()
+    sample = contiguous_sample(observed, "the premia")
+    d = st.loc[sample].to_numpy(dtype=float)
+    counts = {0: int((d == 0).sum()), 1: int((d == 1).sum())}
+    if min(counts.values()) < 2:
+        raise InputError(
+            f"the premia: each state needs at least two months; the sample has {counts[1]} "
+            f"in state 1 and {counts[0]} in state 0"
+        )
+    r = returns.loc[sample, factors].to_numpy(dtype=float)
+    n_lags, lag_rule = resolve_lags(lags, len(sample))
+    rows = []
+    fits = []
+    for c, f in enumerate(factors):
+        fit = _call(f"premia of {f}", ts.ols_newey_west, r[:, c], d, lags=n_lags)
+        fits.append(fit)
+        cov = np.asarray(fit.covariance)
+        rows.append(
+            {
+                "factor_code": f,
+                "mean_state_0": float(fit.coefficients[0]),
+                "std_error_state_0": float(fit.std_errors[0]),
+                "mean_state_1": float(fit.coefficients[0] + fit.coefficients[1]),
+                "std_error_state_1": math.sqrt(float(cov[0, 0] + cov[1, 1] + 2 * cov[0, 1])),
+                "difference": float(fit.coefficients[1]),
+                "difference_std_error": float(fit.std_errors[1]),
+                "t_stat": float(fit.t_stats[1]),
+                "p_value": float(fit.p_values[1]),
+                "months_state_0": counts[0],
+                "months_state_1": counts[1],
+                "lags": int(fit.lags),
+                "distribution": fit.distribution,
+            }
+        )
+
+    def statistic(rows_: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        b, s = nw_slopes(rows_[:, :-1], rows_[:, -1], n_lags)
+        return b[0], s[0]
+
+    adj = adjusted_p_values(
+        "the premia",
+        np.array([fit.p_values[1] for fit in fits]),
+        np.column_stack([r, d]),
+        statistic,
+        bootstrap,
+    )
+    table = pd.DataFrame(rows)
+    table["bh_adjusted_p"] = adj["bh"]
+    table["rw_adjusted_p"] = adj["rw"]
+    table["rw_bootstrap_p"] = adj["rw_single"]
+    table["family_size"] = adj["family_size"]
+    table["label_kind"] = label_kind
+    table["sample_start"] = sample[0]
+    table["sample_end"] = sample[-1]
+    _shares_columns(table, shares)
+    table["read_mode"] = read_mode
+    table["lag_rule_included"] = lag_rule_included
+    table["sample"] = IN_SAMPLE
+    state_frame = pd.DataFrame({"month": list(st.index), "state": st.to_numpy()})
+    summary = {
+        "alignment": (
+            "contemporaneous: the return over month m in the state of month m; not a "
+            "conditioning known in advance"
+        ),
+        "label_kind": label_kind,
+        "read_mode": read_mode,
+        "lag_rule_included": lag_rule_included,
+        "factors": factors,
+        "sample_start": sample[0],
+        "sample_end": sample[-1],
+        "months": len(sample),
+        "months_by_state": {"0": counts[0], "1": counts[1]},
+        "lags": n_lags,
+        "lag_rule": lag_rule,
+        "family_size": adj["family_size"],
+        "romano_wolf": {**bootstrap.as_dict(), "distribution": adj["rw_distribution"]},
+        **shares,
+    }
+    return PremiaResult(table, state_frame, summary)

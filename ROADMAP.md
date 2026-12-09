@@ -20,8 +20,8 @@ scaffolding; R15 skills.
 
 A second operation, Economic Indicators, has its own milestones (EI-7, EI-14, EI-L1),
 **approved at Gate B on 2026-12-06; EI-7's indicator read built in 0.9.0, its generic
-time-series layer in 0.10.0 and its macro betas and series (`fu macro series|betas`) in
-0.11.0; EI-7.6, the robust Bai-Perron (#25), EI-7.7 and EI-14 are open**: see
+time-series layer in 0.10.0 and its macro layer and `fu macro` commands in 0.11.0; the
+robust Bai-Perron (#25), EI-7.7 and EI-14 are open**: see
 [Operation Fafnir: Economic Indicators](#operation-fafnir-economic-indicators) at the
 end of this file. It changes none of the milestones below.
 
@@ -384,8 +384,8 @@ model version.
 ## Operation Fafnir: Economic Indicators
 
 **Status: approved at Gate B, 2026-12-06; EI-7's indicator read (EI-7.4) built in 0.9.0,
-its generic time-series layer (EI-7.1 to 7.3) in 0.10.0, and its macro betas and series
-(EI-7.5) in 0.11.0; EI-7.6, EI-7.7, #25 and EI-14 are open.** The owner's words: "Drop the probit;
+its generic time-series layer (EI-7.1 to 7.3) in 0.10.0, and its macro layer and the
+`fu macro` commands (EI-7.5, 7.6) in 0.11.0; EI-7.7, #25 and EI-14 are open.** The owner's words: "Drop the probit;
 approve the rest of Gate B." The decisions are recorded
 [below](#gate-b-decisions-2026-12-06). The GitHub milestones and issues exist (see
 [Issues](#issues)). Milestone and requirement ids are the operation's
@@ -417,7 +417,7 @@ skills; EI-R15 scope boundaries (no forecasting models, no paid data).
 
 | ID | Milestone | Depends on | Status |
 |---|---|---|---|
-| [EI-7](https://github.com/rtrimble13/fu/milestone/1) | Indicator diagnostics: `fu.diagnostics.timeseries` and `fu.diagnostics.macro`, the `fu macro` commands, the leakage test extended to indicators | generic layer: nothing (Gate B approved). Macro layer: fafnir EI-4, EI-6. Real data: fafnir EI-8, fu M9 | indicator read built (0.9.0, #15); generic layer built (0.10.0, #12 to #14); macro betas and series built (0.11.0, #16); predictive regressions and premia (EI-7.6, #17), robust Bai-Perron (#25) and the warehouse run (EI-7.7, #18) open |
+| [EI-7](https://github.com/rtrimble13/fu/milestone/1) | Indicator diagnostics: `fu.diagnostics.timeseries` and `fu.diagnostics.macro`, the `fu macro` commands, the leakage test extended to indicators | generic layer: nothing (Gate B approved). Macro layer: fafnir EI-4, EI-6. Real data: fafnir EI-8, fu M9 | indicator read built (0.9.0, #15); generic layer built (0.10.0, #12 to #14); macro layer and `fu macro` built (0.11.0, #16, #17); robust Bai-Perron (#25) and the warehouse run (EI-7.7, #18) open |
 | [EI-14](https://github.com/rtrimble13/fu/milestone/2) | The regime model, fu's part: a new model kind, the estimator, the run artifact, `fu regime` commands, evaluation and the owner's first publication | EI-7's generic layer; fafnir EI-4, EI-6, EI-13, fafnir ADR 0036 and its regime contract | approved at Gate B; not started |
 | [EI-L1](https://github.com/rtrimble13/fu/milestone/3) | Optional, later: a macro style factor through the add-factor workflow, in a new model version | EI-7's evidence, reviewed by the owner (EI-7.7) | named, not scheduled; no issue unless EI-7.7 finds added power |
 
@@ -437,14 +437,12 @@ its [amendment of 2026-12-09](docs/adr/0011-indicator-diagnostics-in-two-layers.
 Each procedure is matched to a published or independently computed reference value, and
 to statsmodels (test-only) where it covers it. Deliverables 4 and 5, the indicator read
 and the leakage test, were built in 0.9.0 (EI-7.4, #15; ADR 0011's EI-7.4 amendment).
-Deliverables 3 and 6, the macro layer and `fu macro`, are built in part in 0.11.0: the
-betas, the series properties and `fu macro series|betas` (EI-7.5, #16), with every choice
-and open item in ADR 0011's [amendment for
-it](docs/adr/0011-indicator-diagnostics-in-two-layers.md#amendment-2026-12-09-ei-75-as-built)
-and the commands as built in ADR 0010's amendment of 2026-12-09. Still open: predictive
-regressions and premia (EI-7.6, #17), a HAC-robust Bai-Perron (#25), which comes before
-any break date is acted on, and EI-7.7 (#18), the first run on the warehouse and the
-owner's review.
+Deliverables 3 and 6, the macro layer and `fu macro`, were built in 0.11.0 (EI-7.5 and
+7.6, #16 and #17), with every choice and open item in ADR 0011's
+[amendment for them](docs/adr/0011-indicator-diagnostics-in-two-layers.md#amendment-2026-12-09-ei-75-and-76-as-built)
+and the commands as built in ADR 0010's amendment of 2026-12-09. Still open: a
+HAC-robust Bai-Perron (#25), which comes before any break date is acted on, and EI-7.7
+(#18), the first run on the warehouse and the owner's review.
 
 R-IDs: EI-R3, EI-R4, EI-R6, EI-R8, EI-R9, EI-R10. Decision:
 [ADR 0011](docs/adr/0011-indicator-diagnostics-in-two-layers.md) (amends ADR 0008's
@@ -501,10 +499,12 @@ Command surface (approved at Gate B; non-interactive, `--format json`, ADR 0010)
 | `fu --format json macro predict --indicators ID,... --horizons 1,3,12 --from D --to D ... [--compare-revised] [--seed N] --out DIR` | Predictive regressions in real time, out-of-sample evaluation, multiple-testing control; `--compare-revised` reruns on latest data and reports the difference |
 | `fu --format json macro premia (--label-rule F \| --regime-artifact RUN ... \| --nber) --from D --to D ... --out DIR` | Mean factor returns by state, with the label's kind stated (`--nber` is ex post) |
 
-As built for `series` and `betas` (0.11.0; ADR 0010's amendment of 2026-12-09), every
-indicator is `CODE:TRANSFORM` with no default transform, `--lags` is required, `--seed`,
-`--block-length` and `--n-boot` are required wherever Romano-Wolf runs, `--nber` takes
-the label's code (`USREC` or `USRECM`), and every command takes `--dry-run`.
+As built (0.11.0; ADR 0010's amendment of 2026-12-09), every indicator is
+`CODE:TRANSFORM` with no default transform, `--lags` is required, `--seed`,
+`--block-length` and `--n-boot` are required wherever Romano-Wolf runs, `predict`
+requires `--se` and `--min-window`, `--nber` takes the label's code (`USREC` or
+`USRECM`), and every command takes `--dry-run`; `--regime-artifact` is planned for EI-14
+(exit 1, `not_implemented`).
 
 Every command also takes `--include-lag-rule` (off by default; includes values
 `dated_by_rule`, that is `lag_rule` values before their `realtime_start`, and marks every

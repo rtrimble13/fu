@@ -1,6 +1,6 @@
 """The ``fu macro`` commands: inputs read, diagnostics called, research outputs written.
 
-ADR 0011 (decisions 8 to 16, and its amendment for EI-7.5). This module is the
+ADR 0011 (decisions 8 to 16, and its amendment for EI-7.5 and 7.6). This module is the
 glue between the reads and the macro layer, as :mod:`fu.run` is for a run: it reads the
 indicators through :mod:`fu.data` (on fafnir's month-end grid, in the mode the command
 states), the calendar (the rates read, the sessions the model estimates on) and the
@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import json
 import math
+import operator
 import shutil
-from collections.abc import Sequence
+import tomllib
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -33,6 +35,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from fu._planned import planned
 from fu.artifacts.reader import RunArtifact
 from fu.artifacts.writer import ROW_GROUP, write_parquet
 from fu.data import INDICATOR_TRANSFORMS, parse_model_spec
@@ -56,6 +59,12 @@ _NOT_STYLES = {
     "specific_risk_structural",
     "covered",
     "run_id",
+}
+_COMPARISONS: dict[str, Callable[[Any, Any], Any]] = {
+    "<": operator.lt,
+    "<=": operator.le,
+    ">": operator.gt,
+    ">=": operator.ge,
 }
 
 
@@ -82,6 +91,16 @@ def bootstrap(seed: int, block_length: float, n_boot: int) -> mm.Bootstrap:
     if n_boot < 99:
         raise UsageError("--n-boot is at least 99 resamples")
     return mm.Bootstrap(seed=seed, block_length=float(block_length), n_boot=n_boot)
+
+
+def parse_horizons(text: str) -> list[int]:
+    try:
+        hs = [int(h) for h in text.split(",") if h.strip()]
+    except ValueError as exc:
+        raise UsageError(f"--horizons {text!r}: expected whole months like 1,3,12") from exc
+    if not hs or min(hs) < 1 or len(set(hs)) != len(hs):
+        raise UsageError(f"--horizons {text!r}: distinct positive whole months, like 1,3,12")
+    return sorted(hs)
 
 
 def indicators(text: str) -> tuple[mm.IndicatorSpec, ...]:
@@ -875,6 +894,299 @@ def betas(
             "indicator",
             "raw_beta",
             "shrunk_beta",
+            "t_stat",
+            "bh_adjusted_p",
+            "rw_adjusted_p",
+        ],
+    )
+    files = write_outputs(target, tables, summary, prov, report, "\n".join(lines) + "\n", dry_run)
+    return _result(target, files, summary, report, dry_run)
+
+
+# ---------------------------------------------------------------------------
+# fu macro predict
+# ---------------------------------------------------------------------------
+def predict(
+    source: Any,
+    specs: Sequence[mm.IndicatorSpec],
+    *,
+    start: date,
+    end: date,
+    horizons: Sequence[int],
+    se_method: str,
+    lags: int | str,
+    min_window: int,
+    artifacts: Sequence[str] | None,
+    model: str | None,
+    factors: Sequence[str] | None,
+    compare_revised: bool,
+    include_lag_rule: bool,
+    boot: mm.Bootstrap,
+    out: str,
+    report: str | None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    target = prepare_out(out)
+    months = months_in(start, end)
+    calendar = read_calendar(source, start, end)
+    fr = factor_returns_input(source, artifacts, model, start, end, factors)
+    monthly, completeness = monthly_returns(fr, calendar, months)
+    panel = read_indicators(
+        source, specs, "real_time", start, end, include_lag_rule, months, calendar.last_sessions
+    )
+    _check_include(include_lag_rule, panel)
+    kw = {
+        "horizons": horizons,
+        "se_method": se_method,
+        "lags": lags,
+        "min_window": min_window,
+        "bootstrap": boot,
+    }
+    result = mm.predictive_regressions(monthly, panel, **kw)  # type: ignore[arg-type]
+    tables = {
+        "predictive": result.in_sample,
+        "out_of_sample": result.out_of_sample,
+        "oos_forecasts": result.forecasts,
+        "indicator_properties": result.indicator_properties,
+        "monthly_factor_returns": monthly.reset_index(),
+        "factor_return_months": completeness,
+    }
+    summary: dict[str, Any] = {**result.summary}
+    reads: dict[str, Any] = {
+        "indicators": panel.summaries,
+        "factor_returns": fr.provenance,
+        "calendar": calendar.lineage,
+    }
+    if compare_revised:
+        latest = read_indicators(
+            source, specs, "latest", start, end, False, months, calendar.last_sessions
+        )
+        factors_ = list(monthly.columns)
+        observed = (
+            monthly[factors_].notna().all(axis=1)
+            & panel.values.notna().all(axis=1)
+            & latest.values.notna().all(axis=1)
+        )
+        sample = mm.contiguous_sample(observed, "the real-time against revised comparison")
+        rt = mm.predictive_regressions(monthly, panel, sample=sample, **kw)  # type: ignore[arg-type]
+        lt = mm.predictive_regressions(monthly, latest, sample=sample, **kw)  # type: ignore[arg-type]
+        tables["compare_revised"] = mm.compare_revised(rt, lt)
+        tables["predictive_latest"] = lt.in_sample
+        tables["out_of_sample_latest"] = lt.out_of_sample
+        summary["compare_revised"] = {
+            "sample_start": sample[0],
+            "sample_end": sample[-1],
+            "real_time": panel.label,
+            "latest": latest.label,
+            "difference": "latest minus real time, in slope, t-statistic and out-of-sample R2: "
+            "the revision look-ahead a revised result carries",
+            "family_size_latest": lt.summary["family_size"],
+        }
+        reads["indicators_latest"] = latest.summaries
+    parameters = {
+        "indicators": [s.key for s in specs],
+        "from": start,
+        "to": end,
+        "horizons": list(horizons),
+        "se": se_method,
+        "lags": lags,
+        "min_window": min_window,
+        "artifacts": list(artifacts or []),
+        "model": model,
+        "factors": list(factors or []),
+        "compare_revised": compare_revised,
+        "include_lag_rule": include_lag_rule,
+        "bootstrap": boot.as_dict(),
+    }
+    prov = _provenance("predict", parameters, **reads)
+    lines = _header("Predictive regressions of factor returns", summary)
+    lines += [
+        f"- In-sample {_fmt(summary['sample_start'])} to {_fmt(summary['sample_end'])}; "
+        f"family size {summary['family_size']}; {summary['note']}",
+        "",
+    ]
+    lines += _md_table(
+        result.in_sample,
+        [
+            "factor_code",
+            "indicator",
+            "horizon",
+            "slope",
+            "t_stat",
+            "bh_adjusted_p",
+            "rw_adjusted_p",
+        ],
+    )
+    lines += ["", "## Out of sample", ""]
+    lines += _md_table(
+        result.out_of_sample,
+        ["factor_code", "indicator", "horizon", "r2_oos", "clark_west_p_value", "forecasts"],
+    )
+    if compare_revised:
+        lines += ["", "## Real time against latest (revised)", ""]
+        lines += _md_table(
+            tables["compare_revised"],
+            [
+                "factor_code",
+                "indicator",
+                "horizon",
+                "slope_difference",
+                "t_stat_difference",
+                "r2_oos_difference",
+            ],
+        )
+    files = write_outputs(target, tables, summary, prov, report, "\n".join(lines) + "\n", dry_run)
+    return _result(target, files, summary, report, dry_run)
+
+
+# ---------------------------------------------------------------------------
+# fu macro premia
+# ---------------------------------------------------------------------------
+_RULE_KEYS = {"name", "code", "transform", "comparison", "threshold"}
+
+
+def load_label_rule(path: str) -> dict[str, Any]:
+    """A label rule: one real-time indicator, its transform, a comparison and a
+    threshold. Every key is required; nothing is defaulted."""
+    try:
+        doc = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise InputError(f"cannot read the label rule {path}: {exc}") from exc
+    missing = sorted(_RULE_KEYS - set(doc))
+    extra = sorted(set(doc) - _RULE_KEYS)
+    problems = [f"missing {k}" for k in missing] + [f"unknown key {k}" for k in extra]
+    if not problems:
+        if doc["comparison"] not in _COMPARISONS:
+            problems.append(f"comparison is one of {', '.join(_COMPARISONS)}")
+        if doc["transform"] not in INDICATOR_TRANSFORMS:
+            problems.append(f"transform is one of {', '.join(INDICATOR_TRANSFORMS)}")
+        th = doc["threshold"]
+        if isinstance(th, bool) or not isinstance(th, int | float) or not math.isfinite(th):
+            problems.append("threshold is a finite number")
+        if not isinstance(doc["code"], str) or not doc["code"]:
+            problems.append("code is a series code")
+        if not isinstance(doc["name"], str) or not doc["name"]:
+            problems.append("name is the label's name")
+    if problems:
+        raise InputError(
+            f"the label rule {path} is not valid: " + "; ".join(problems), problems=problems
+        )
+    if doc["code"] in mm.LABEL_CODES:
+        raise UsageError(
+            f"{doc['code']} is an NBER label: use --nber, whose results are labelled ex post"
+        )
+    return dict(doc)
+
+
+def premia(
+    source: Any,
+    *,
+    label_rule: str | None,
+    regime_artifacts: Sequence[str] | None,
+    nber: str | None,
+    start: date,
+    end: date,
+    lags: int | str,
+    artifacts: Sequence[str] | None,
+    model: str | None,
+    factors: Sequence[str] | None,
+    include_lag_rule: bool,
+    boot: mm.Bootstrap,
+    out: str,
+    report: str | None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    if sum(bool(x) for x in (label_rule, regime_artifacts, nber)) != 1:
+        raise UsageError("give one label: --label-rule F, --regime-artifact RUN ... or --nber")
+    if regime_artifacts:
+        planned(
+            "EI-14",
+            "Premia by the regime model's real-time probabilities (--regime-artifact)",
+        )
+    target = prepare_out(out)
+    months = months_in(start, end)
+    calendar = read_calendar(source, start, end)
+    fr = factor_returns_input(source, artifacts, model, start, end, factors)
+    monthly, completeness = monthly_returns(fr, calendar, months)
+    rule: dict[str, Any] | None = None
+    if label_rule:
+        rule = load_label_rule(label_rule)
+        spec = mm.IndicatorSpec(rule["code"], rule["transform"])
+        panel = read_indicators(
+            source,
+            [spec],
+            "real_time",
+            start,
+            end,
+            include_lag_rule,
+            months,
+            calendar.last_sessions,
+        )
+        values = panel.values[spec.key]
+        cmp = _COMPARISONS[rule["comparison"]]
+        states = values.map(
+            lambda v: np.nan if not np.isfinite(v) else float(bool(cmp(v, rule["threshold"])))
+        )
+        kind = (
+            f"rule on real-time data: {rule['name']} = {rule['code']}:{rule['transform']} "
+            f"{rule['comparison']} {rule['threshold']} (state 1 when it holds)"
+        )
+    else:
+        assert nber
+        if include_lag_rule:
+            raise UsageError("--include-lag-rule does not apply to --nber, a latest read")
+        panel = read_label(source, nber, start, end, months, calendar.last_sessions)
+        states = panel.values.iloc[:, 0]
+        kind = f"NBER recession months from {nber} (state 1 in recession), {mm.EX_POST}"
+    observed = monthly.notna().all(axis=1) & states.notna()
+    sample = mm.contiguous_sample(observed, "the premia")
+    shares = mm.observation_shares(panel.vintage_source, panel.dated_by_rule, sample, panel.keys)
+    result = mm.premia(
+        monthly,
+        states,
+        label_kind=kind,
+        lags=lags,
+        bootstrap=boot,
+        shares=shares,
+        read_mode=panel.label,
+        lag_rule_included=panel.include_lag_rule,
+    )
+    tables = {
+        "premia": result.table,
+        "states": result.states,
+        "monthly_factor_returns": monthly.reset_index(),
+        "factor_return_months": completeness,
+    }
+    parameters = {
+        "label_rule": rule,
+        "label_rule_file": label_rule,
+        "nber": nber,
+        "from": start,
+        "to": end,
+        "lags": lags,
+        "artifacts": list(artifacts or []),
+        "model": model,
+        "factors": list(factors or []),
+        "include_lag_rule": include_lag_rule,
+        "bootstrap": boot.as_dict(),
+    }
+    prov = _provenance(
+        "premia",
+        parameters,
+        label=panel.summaries,
+        factor_returns=fr.provenance,
+        calendar=calendar.lineage,
+    )
+    summary = result.summary
+    lines = _header("Factor premia by state", summary)
+    lines += [f"- Label: {kind}", f"- Family size {summary['family_size']}", ""]
+    lines += _md_table(
+        result.table,
+        [
+            "factor_code",
+            "mean_state_0",
+            "mean_state_1",
+            "difference",
             "t_stat",
             "bh_adjusted_p",
             "rw_adjusted_p",

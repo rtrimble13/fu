@@ -84,6 +84,8 @@ COMMANDS = (
     ("index", "rebuild"),
     ("macro", "series"),
     ("macro", "betas"),
+    ("macro", "predict"),
+    ("macro", "premia"),
 )
 
 

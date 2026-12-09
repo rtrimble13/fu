@@ -134,9 +134,9 @@ R-IDs: R9, R10, R11, R15.
 
 ## Amendment 2026-12-09: the `fu macro` commands
 
-R-IDs: EI-R3, EI-R4, EI-R8, EI-R9. Issue rtrimble13/fu#16 (EI-7.5); the decisions
-behind it are [ADR 0011](0011-indicator-diagnostics-in-two-layers.md)'s, with its
-amendment for EI-7.5.
+R-IDs: EI-R3, EI-R4, EI-R8, EI-R9. Issues rtrimble13/fu#16 and #17 (EI-7.5, 7.6); the
+decisions behind them are [ADR 0011](0011-indicator-diagnostics-in-two-layers.md)'s,
+with its amendment for EI-7.5 and 7.6.
 
 1. **Built**: a `macro` command group, beside `fu diagnose` rather than under it (ADR
    0011, decision 15). Every command reads through `--fixture DIR` or `--dsn DSN`, takes
@@ -148,20 +148,25 @@ amendment for EI-7.5.
    |---|---|
    | `fu macro series --indicators C:T,... (--real-time \| --latest \| --as-of D) [--nber USREC\|USRECM]` | the indicators' own properties: ADF, KPSS, AR(1) half-life, Bai-Perron breaks (not robust, and labelled so), NBER concordance (ex post) |
    | `fu macro betas --indicators C:T,... (--artifact RUN ... \| --model NAME@VERSION) [--factors F,...] --lags L --window M [--securities] --seed N --block-length B --n-boot K` | factor betas, rolling and whole-sample, raw and shrunk; with `--securities` (artifacts only) candidate security betas with coverage, dispersion and collinearity |
+   | `fu macro predict --indicators C:T,... (--artifact ... \| --model ...) --horizons H,... --se newey-west\|hodrick --lags L --min-window M [--compare-revised] --seed N --block-length B --n-boot K` | predictive regressions, in and out of sample; with `--compare-revised`, the same on latest values and the differences |
+   | `fu macro premia (--label-rule F \| --nber USREC\|USRECM \| --regime-artifact RUN ...) (--artifact ... \| --model ...) --lags L --seed N --block-length B --n-boot K` | mean factor returns by state and their difference |
 
 2. **Nothing that changes a number has a default**: the transform of every indicator,
-   the read mode of `series`, the lags and the window are stated on every call. The issue's
+   the read mode of `series`, the lags, the window, the horizons, the error method, the
+   first out-of-sample window and the label are stated on every call. The issue's
    `[--seed N]` became required, with `--block-length` and `--n-boot`, on every command
    that runs the Romano-Wolf bootstrap; a missing one exits 2.
 3. **Exit codes**: `0`; `2` for a call that does not fit together (a recession label in
    `--indicators`, an indicator without its transform, both or neither of `--artifact`
    and `--model`, `--securities` without artifacts, `--nber` with `--as-of`, an `--out`
-   that holds files); `3` for an input unavailable or invalid
+   that holds files, a label rule on a label); `3` for an input unavailable or invalid
    (a `TimeSeriesInputError`, too few months, a gap inside a sample, a strict read that
    withholds `lag_rule` values in the range, artifacts of two model versions or with
    overlapping ranges, a factor-return read that is not the one asked for, a fafnir too
    old for it); `4` only for a result key that would overwrite the envelope. `5` is never
-   used: no threshold is judged (ADR 0011, decision 16).
+   used: no threshold is judged (ADR 0011, decision 16). `fu macro premia
+   --regime-artifact` is planned for EI-14 and exits `1` with the code
+   `not_implemented`, as every planned stub does.
 4. **The JSON result** is `out`, `files` (the names written, or those a dry run would
    write), `report`, `dry_run` and `summary`, the same document as `summary.json`.
    Outputs are written beside `--out` and renamed into place at the end, so a refused

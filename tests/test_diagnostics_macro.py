@@ -1,8 +1,8 @@
-"""The macro diagnostics (``fu.diagnostics.macro``; ADR 0011, amendment for EI-7.5).
+"""The macro diagnostics (``fu.diagnostics.macro``; ADR 0011, amendment for EI-7.5 and 7.6).
 
 Everything here is planted on synthetic series, so the answer is known. Each reference
 value is computed independently in the test: a closed form on the planted series (a
-least-squares solve, a cap-weighted mean, the Vasicek weight written out), or statsmodels where
+least-squares solve, a group mean, the Vasicek weight written out), or statsmodels where
 it covers the procedure (Newey-West errors, ``use_correction=True`` as fu's convention;
 Benjamini-Hochberg through ``multipletests``; weighted R-squared through WLS).
 statsmodels is a test-only reference (ADR 0011, decision 2).
@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.api as sm
+from scipy import stats
 from statsmodels.stats.multitest import multipletests
 
 from fu.data import INDICATOR_TRANSFORMS
@@ -220,6 +221,203 @@ def test_security_betas_recover_planted_and_shrink_toward_the_cap_weighted_mean(
     styles = cs.set_index("security_id").loc[have, ["size", "value"]].to_numpy()
     wls = sm.WLS(rows["shrunk_beta"].to_numpy(), sm.add_constant(styles), weights=np.sqrt(w))
     assert c["vif_against_styles"] == pytest.approx(1 / (1 - wls.fit().rsquared), rel=1e-8)
+
+
+# -- predictive regressions --------------------------------------------------------------
+def _predictive(seed: int, slope: float, n: int = 180, k: int = 3, j: int = 2):
+    rng = np.random.default_rng(seed)
+    months = _months(n)
+    x = rng.normal(size=(n, j))
+    logr = rng.normal(0.0, 0.02, size=(n, k))
+    logr[1:, 0] += slope * x[:-1, 0]  # factor 0's return over m+1 on indicator 0 at m
+    returns = pd.DataFrame(
+        np.expm1(logr), index=pd.Index(months, name="month"), columns=[f"F{c}" for c in range(k)]
+    )
+    keys = [f"X{i}:level" for i in range(j)]
+    return returns, _panel(x, months, keys)
+
+
+def test_a_planted_predictive_relation_is_found() -> None:
+    returns, panel = _predictive(seed=11, slope=0.008)
+    res = mm.predictive_regressions(
+        returns,
+        panel,
+        horizons=[1],
+        se_method="newey-west",
+        lags=2,
+        min_window=60,
+        bootstrap=BOOT,
+    )
+    ins = res.in_sample.set_index(["factor_code", "indicator"])
+    planted = ins.loc[("F0", "X0:level")]
+    assert planted["slope"] == pytest.approx(0.008, abs=4 * planted["std_error"])
+    assert planted["bh_adjusted_p"] <= 0.05 and planted["rw_adjusted_p"] <= 0.05
+    oos = res.out_of_sample.set_index(["factor_code", "indicator"]).loc[("F0", "X0:level")]
+    assert oos["r2_oos"] > 0 and oos["clark_west_p_value"] <= 0.05
+    # in-sample slope and errors against an independent fit: log return over m+1 on x at m
+    y = np.log1p(returns["F0"].to_numpy())[1 : 1 + 179]
+    ref = _hac(y, panel.values["X0:level"].to_numpy()[:179], 2)
+    assert planted["slope"] == pytest.approx(ref.params[1], rel=1e-10)
+    assert planted["std_error"] == pytest.approx(ref.bse[1], rel=1e-10)
+
+
+def test_nulls_are_not_found_beyond_the_controlled_rate() -> None:
+    """Seeded families with nothing planted: the share with any rejection at 5% after
+    either adjustment stays within a binomial tolerance of 5% (the 99.9% quantile)."""
+    m = 40
+    any_bh = any_rw = 0
+    for seed in range(m):
+        returns, panel = _predictive(seed=1000 + seed, slope=0.0)
+        res = mm.predictive_regressions(
+            returns,
+            panel,
+            horizons=[1],
+            se_method="newey-west",
+            lags=2,
+            min_window=60,
+            bootstrap=mm.Bootstrap(seed=seed, block_length=4.0, n_boot=99),
+        )
+        any_bh += bool((res.in_sample["bh_adjusted_p"] <= 0.05).any())
+        any_rw += bool((res.in_sample["rw_adjusted_p"] <= 0.05).any())
+        assert set(res.in_sample["family_size"]) == {6}
+    bound = stats.binom.ppf(0.999, m, 0.05)
+    assert any_bh <= bound and any_rw <= bound, (any_bh, any_rw, bound)
+
+
+def test_every_predictive_grid_reports_family_size_and_both_adjustments() -> None:
+    returns, panel = _predictive(seed=12, slope=0.004)
+    for se in ("newey-west", "hodrick"):
+        res = mm.predictive_regressions(
+            returns,
+            panel,
+            horizons=[1, 3, 6],
+            se_method=se,
+            lags="nw1994",
+            min_window=48,
+            bootstrap=BOOT,
+        )
+        ins = res.in_sample
+        assert len(ins) == 3 * 2 * 3 and set(ins["family_size"]) == {18}
+        assert ins["bh_adjusted_p"].between(0, 1).all() and ins["rw_adjusted_p"].between(0, 1).all()
+        np.testing.assert_allclose(
+            ins["bh_adjusted_p"], multipletests(ins["p_value"], method="fdr_bh")[1], rtol=1e-12
+        )
+        assert res.summary["family_size"] == 18
+        # every horizon on the same forecast months
+        assert ins.groupby("horizon")["n_obs"].nunique().eq(1).all()
+        assert ins["n_obs"].nunique() == 1
+
+
+def test_out_of_sample_forecasts_use_only_what_is_known_at_each_date() -> None:
+    """A leakage-style test: change every pair realized after t and the indicator after
+    t; every forecast made at or before t is unchanged. The same check catches a
+    forecaster that uses the pair realized at t (a mutation)."""
+    rng = np.random.default_rng(21)
+    n, t = 120, 80
+    x = rng.normal(size=n)
+    y = 0.3 * x + rng.normal(size=n)
+    for h in (1, 3):
+        _, f, b = mm.oos_forecasts(y, x, h, 30)
+        y2, x2 = y.copy(), x.copy()
+        y2[t - h + 1 :] += 5.0  # pairs realized after t (y[s] is realized at s + h)
+        x2[t + 1 :] -= 3.0
+        _, f2, b2 = mm.oos_forecasts(y2, x2, h, 30)
+        np.testing.assert_array_equal(f[: t + 1], f2[: t + 1])
+        np.testing.assert_array_equal(b[: t + 1], b2[: t + 1])
+        assert not np.allclose(f[t + 1 :], f2[t + 1 :])  # it tested something
+
+        def leaky(yv: np.ndarray, xv: np.ndarray, h: int = h) -> np.ndarray:
+            out = np.full(n, np.nan)
+            for s in range(30 + h - 1, n):
+                c = np.polyfit(xv[: s - h + 2], yv[: s - h + 2], 1)  # one pair too many
+                out[s] = c[0] * xv[s] + c[1]
+            return out
+
+        assert not np.array_equal(leaky(y, x)[: t + 1], leaky(y2, x2)[: t + 1])
+    # each forecast against a closed form on its window, and the h = 1 R-squared
+    _, f, b = mm.oos_forecasts(y, x, 1, 30)
+    for s in (30, 77, 119):
+        c = np.polyfit(x[:s], y[:s], 1)
+        assert f[s] == pytest.approx(c[0] * x[s] + c[1], rel=1e-10)
+        assert b[s] == pytest.approx(np.mean(y[:s]), rel=1e-12)
+    r2 = 1 - np.sum((y[30:] - f[30:]) ** 2) / np.sum((y[30:] - b[30:]) ** 2)
+    ct = ts.campbell_thompson(y, f, first=30, lags=0)
+    assert ct.r2_oos == pytest.approx(r2, rel=1e-12)
+
+
+def test_a_planted_revision_look_ahead_shows_in_the_comparison() -> None:
+    """Only the revised value predicts: the real-time grid has the first print, an
+    independent draw. Rerun on the revised values, the comparison reports the slope and
+    t-statistic the revision brings."""
+    rng = np.random.default_rng(31)
+    n = 180
+    months = _months(n)
+    truth, first = rng.normal(size=n), rng.normal(size=n)
+    logr = rng.normal(0, 0.01, size=(n, 2))
+    logr[1:, 0] += 0.006 * truth[:-1]
+    returns = pd.DataFrame(
+        np.expm1(logr), index=pd.Index(months, name="month"), columns=["FREV", "FNULL"]
+    )
+    kw = dict(horizons=[1], se_method="newey-west", lags=2, min_window=60, bootstrap=BOOT)
+    rt = mm.predictive_regressions(returns, _panel(first[:, None], months, ["R:level"]), **kw)
+    lt = mm.predictive_regressions(returns, _panel(truth[:, None], months, ["R:level"]), **kw)
+    cmp = mm.compare_revised(rt, lt).set_index("factor_code")
+    rev = cmp.loc["FREV"]
+    assert rev["slope_difference"] == pytest.approx(
+        lt.in_sample.set_index("factor_code").loc["FREV", "slope"]
+        - rt.in_sample.set_index("factor_code").loc["FREV", "slope"],
+        rel=1e-12,
+    )
+    assert rev["slope_difference"] > 0.004 and rev["t_stat_difference"] > 4
+    assert rev["r2_oos_difference"] > 0
+    assert abs(cmp.loc["FNULL", "t_stat_difference"]) < 4
+
+
+# -- premia ------------------------------------------------------------------------------
+def test_premia_are_the_means_by_state_with_a_hac_difference_test() -> None:
+    rng = np.random.default_rng(41)
+    n = 200
+    months = _months(n)
+    state = (rng.uniform(size=n) < 0.2).astype(float)
+    r = rng.normal(0.005, 0.02, size=(n, 2))
+    r[:, 0] -= 0.02 * state
+    returns = pd.DataFrame(r, index=pd.Index(months, name="month"), columns=["FREC", "FNULL"])
+    shares = {
+        "indicator_observations": n,
+        "vintage_source_share": {"alfred": 1.0},
+        "lag_rule_share": 0.0,
+        "dated_by_rule_share": 0.0,
+    }
+    res = mm.premia(
+        returns,
+        pd.Series(state, index=months),
+        label_kind="a test label",
+        lags=3,
+        bootstrap=BOOT,
+        shares=shares,
+        read_mode="real time",
+        lag_rule_included=False,
+    )
+    t = res.table.set_index("factor_code")
+    for f in ("FREC", "FNULL"):
+        means = returns[f].groupby(state).mean()
+        assert t.loc[f, "mean_state_0"] == pytest.approx(means[0.0], rel=1e-10)
+        assert t.loc[f, "mean_state_1"] == pytest.approx(means[1.0], rel=1e-10)
+        ref = _hac(returns[f].to_numpy(), state, 3)
+        assert t.loc[f, "t_stat"] == pytest.approx(ref.tvalues[1], rel=1e-10)
+    assert t.loc["FREC", "rw_adjusted_p"] <= 0.05 and t.loc["FNULL", "bh_adjusted_p"] > 0.05
+    assert set(t["family_size"]) == {2}
+    with pytest.raises(InputError, match="at least two months"):
+        mm.premia(
+            returns,
+            pd.Series(np.r_[1.0, np.zeros(n - 1)], index=months),
+            label_kind="x",
+            lags=3,
+            bootstrap=BOOT,
+            shares=shares,
+            read_mode="real time",
+            lag_rule_included=False,
+        )
 
 
 # -- labels, months, refusals ------------------------------------------------------------

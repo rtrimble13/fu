@@ -1,9 +1,10 @@
 """The ``fu macro`` commands on the long synthetic fixture (``tests/macro_support.py``).
 
-Interface tests for ``series`` and ``betas`` (the JSON envelope, the files, exit codes 0,
-2 and 3), the acceptance criteria that need the reads (the read mode and shares every
-result states, NBER concordance labelled ex post), determinism, the factor-return read,
-and the leakage test extended to the macro outputs (test strategy, section 3).
+Interface tests for the four commands (the JSON envelope, the files, exit codes 0, 2, 3
+and the planned stub's 1), the acceptance criteria that need the reads (the read mode
+and shares every result states, NBER concordance labelled ex post, a planted revision
+look-ahead found by ``--compare-revised``), determinism, the factor-return read, and the
+leakage test extended to the macro outputs (test strategy, section 3).
 
 Every reference value is planted: the fixture builds its factor returns from known
 parameters on the values the month-end grid serves.
@@ -289,6 +290,150 @@ def test_artifacts_of_two_models_or_overlapping_ranges_are_refused(
     assert code == ExitCode.INPUT and "overlap" in doc["error"]["message"]
 
 
+# -- macro predict --------------------------------------------------------------------------
+def test_macro_predict_finds_the_planted_relation_and_the_revision_look_ahead(
+    fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "predict"
+    code, doc = _cli(
+        capsys,
+        "predict",
+        "--fixture",
+        str(fixture),
+        "--indicators",
+        "SYN_GROWTH:level,SYN_REV:level",
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--model",
+        ms.MODEL_SPEC,
+        "--lags",
+        "2",
+        *BOOT,
+        "--horizons",
+        "1,3",
+        "--se",
+        "newey-west",
+        "--min-window",
+        "60",
+        "--compare-revised",
+        "--out",
+        str(out),
+    )
+    assert code == ExitCode.OK
+    s = doc["summary"]
+    assert s["family_size"] == 5 * 2 * 2 and s["read_mode"] == "real time"
+    assert s["compare_revised"]["latest"] == "latest (revised)"
+    ins = _read(out, "predictive").set_index(["factor_code", "indicator", "horizon"])
+    planted = ins.loc[("F_PRED", "SYN_GROWTH:level", 1)]
+    assert abs(planted["slope"] - ms.PRED_SLOPE) < 4 * planted["std_error"]
+    assert planted["rw_adjusted_p"] <= 0.05 and planted["bh_adjusted_p"] <= 0.05
+    assert {"bh_adjusted_p", "rw_adjusted_p", "family_size"} <= set(ins.columns)
+    oos = _read(out, "out_of_sample")
+    assert (oos["sample"] == mm.OUT_OF_SAMPLE).all() and (ins["sample"] == mm.IN_SAMPLE).all()
+    _stated(_read(out, "predictive"))
+    _stated(oos)
+    _stated(_read(out, "oos_forecasts"), shares=False)
+    cmp = _read(out, "compare_revised").set_index(["factor_code", "indicator", "horizon"])
+    # SYN_REV is revised to the truth F_REV is planted on: the revised read finds it
+    look = cmp.loc[("F_REV", "SYN_REV:level", 1)]
+    assert abs(look["slope_difference"] - ms.REV_SLOPE) < 0.003 and look["t_stat_difference"] > 4
+    # SYN_GROWTH is never revised: real time and latest agree exactly
+    growth = cmp.xs("SYN_GROWTH:level", level="indicator")
+    assert (growth[["slope_difference", "t_stat_difference", "r2_oos_difference"]] == 0).all().all()
+    latest = _read(out, "predictive_latest")
+    assert (latest["read_mode"] == "latest (revised)").all()
+
+
+def test_macro_predict_refusals(
+    fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = [
+        "predict",
+        "--fixture",
+        str(fixture),
+        "--model",
+        ms.MODEL_SPEC,
+        "--lags",
+        "2",
+        *BOOT,
+        "--se",
+        "newey-west",
+    ]
+    code, doc = _cli(
+        capsys,
+        *base,
+        "--indicators",
+        "USRECM:level",
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--horizons",
+        "1",
+        "--min-window",
+        "36",
+        "--out",
+        str(tmp_path / "1"),
+    )
+    assert code == ExitCode.USAGE and "never as regressors" in doc["error"]["message"]
+    code, doc = _cli(
+        capsys,
+        *base,
+        "--indicators",
+        "SYN_GROWTH:level",
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--horizons",
+        "0,1",
+        "--min-window",
+        "36",
+        "--out",
+        str(tmp_path / "2"),
+    )
+    assert code == ExitCode.USAGE
+    code, doc = _cli(
+        capsys,
+        *base,
+        "--indicators",
+        "SYN_GROWTH:level",
+        "--from",
+        "2019-01-02",
+        "--to",
+        TO,
+        "--horizons",
+        "1",
+        "--min-window",
+        "36",
+        "--out",
+        str(tmp_path / "3"),
+    )
+    assert code == ExitCode.INPUT and "too few" in doc["error"]["message"]
+    with pytest.raises(SystemExit) as caught:  # --min-window is required
+        main(
+            [
+                "--format",
+                "json",
+                "macro",
+                *base,
+                "--indicators",
+                "SYN_GROWTH:level",
+                "--from",
+                FROM,
+                "--to",
+                TO,
+                "--horizons",
+                "1",
+                "--out",
+                str(tmp_path / "4"),
+            ]
+        )
+    assert caught.value.code == ExitCode.USAGE
+
+
 # -- macro series ---------------------------------------------------------------------------
 def test_macro_series_labels_concordance_ex_post_and_breaks_not_robust(
     fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -419,6 +564,76 @@ def test_macro_series_labels_concordance_ex_post_and_breaks_not_robust(
     assert code == ExitCode.INPUT and "strict_gap" in doc["error"]["message"]
 
 
+# -- macro premia ---------------------------------------------------------------------------
+def test_macro_premia_by_nber_and_by_a_rule(
+    fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = [
+        "premia",
+        "--fixture",
+        str(fixture),
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--model",
+        ms.MODEL_SPEC,
+        "--lags",
+        "3",
+        *BOOT,
+    ]
+    out = tmp_path / "nber"
+    code, doc = _cli(capsys, *base, "--nber", "USREC", "--out", str(out))
+    assert code == ExitCode.OK
+    assert mm.EX_POST in doc["summary"]["label_kind"] and mm.EX_POST in doc["summary"]["read_mode"]
+    t = _read(out, "premia").set_index("factor_code")
+    _stated(t)
+    b = t.loc["F_B"]
+    assert abs(b["difference"] - ms.RECESSION_B) < 4 * b["difference_std_error"]
+    assert b["rw_adjusted_p"] <= 0.05 and set(t["family_size"]) == {5}
+    rule = tmp_path / "rule.toml"
+    rule.write_text(
+        'name = "growth below zero"\ncode = "SYN_GROWTH"\ntransform = "level"\n'
+        'comparison = "<"\nthreshold = 0.0\n'
+    )
+    code, doc = _cli(capsys, *base, "--label-rule", str(rule), "--out", str(tmp_path / "rule"))
+    assert code == ExitCode.OK and doc["summary"]["read_mode"] == "real time"
+    states = _read(tmp_path / "rule", "states").dropna()
+    assert set(states["state"]) == {0.0, 1.0}
+    # a rule on a recession label is refused: labels are --nber, ex post
+    bad = tmp_path / "bad.toml"
+    bad.write_text(rule.read_text().replace("SYN_GROWTH", "USREC"))
+    code, doc = _cli(capsys, *base, "--label-rule", str(bad), "--out", str(tmp_path / "b1"))
+    assert code == ExitCode.USAGE
+    missing = tmp_path / "missing.toml"
+    missing.write_text('name = "x"\ncode = "SYN_GROWTH"\ntransform = "level"\n')
+    code, doc = _cli(capsys, *base, "--label-rule", str(missing), "--out", str(tmp_path / "b2"))
+    assert code == ExitCode.INPUT and "missing comparison" in doc["error"]["message"]
+    code, doc = _cli(capsys, *base, "--out", str(tmp_path / "b3"))
+    assert code == ExitCode.USAGE  # no label at all
+    # a dry run computes everything and writes nothing
+    dry = tmp_path / "dry"
+    code, doc = _cli(
+        capsys,
+        *base,
+        "--nber",
+        "USREC",
+        "--out",
+        str(dry),
+        "--dry-run",
+        "--report",
+        str(tmp_path / "dry.md"),
+    )
+    assert code == ExitCode.OK and doc["dry_run"] is True and "premia.parquet" in doc["files"]
+    assert doc["summary"] == json.loads((out / "summary.json").read_text())
+    assert not dry.exists() and not (tmp_path / "dry.md").exists()
+    assert not list(tmp_path.glob(".*.partial"))
+    # the regime model's probabilities: planned, EI-14 (exit 1, not_implemented)
+    code, doc = _cli(capsys, *base, "--regime-artifact", "RUN", "--out", str(tmp_path / "b4"))
+    assert code == ExitCode.ERROR and doc["error"]["code"] == "not_implemented"
+    assert "EI-14" in doc["error"]["message"]
+
+
 # -- determinism ----------------------------------------------------------------------------
 def test_the_same_inputs_and_seed_give_the_same_bytes(
     fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -446,15 +661,38 @@ def test_the_same_inputs_and_seed_give_the_same_bytes(
         "24",
         "--securities",
     ]
-    first = run(betas, tmp_path / "betas-1")
-    assert first == run(betas, tmp_path / "betas-2")
+    predict = [
+        "predict",
+        "--fixture",
+        str(fixture),
+        "--indicators",
+        "SYN_GROWTH:level",
+        "--from",
+        "2012-01-02",
+        "--to",
+        TO,
+        "--model",
+        ms.MODEL_SPEC,
+        "--lags",
+        "2",
+        *BOOT,
+        "--horizons",
+        "1,2",
+        "--se",
+        "hodrick",
+        "--min-window",
+        "24",
+    ]
+    for cmd in (betas, predict):
+        first = run(cmd, tmp_path / f"{cmd[0]}-1")
+        assert first == run(cmd, tmp_path / f"{cmd[0]}-2")
     # another seed moves the Romano-Wolf p-values and nothing estimated
-    other = [*betas]
+    other = [*predict]
     other[other.index("--seed") + 1] = "4"
     run(other, tmp_path / "seed-4")
-    a = _read(tmp_path / "betas-1", "factor_betas")
-    b = _read(tmp_path / "seed-4", "factor_betas")
-    assert a["raw_beta"].equals(b["raw_beta"]) and not a["rw_adjusted_p"].equals(b["rw_adjusted_p"])
+    a = _read(tmp_path / "predict-1", "predictive")
+    b = _read(tmp_path / "seed-4", "predictive")
+    assert a["slope"].equals(b["slope"]) and not a["rw_adjusted_p"].equals(b["rw_adjusted_p"])
 
 
 # -- the factor-return read through duk -----------------------------------------------------
@@ -552,6 +790,11 @@ def _macro_outputs(source: FixtureSource, end: date, tmp: Path) -> dict[str, dic
     summary, and the provenance's parameters."""
     strict = macro.indicators("SYN_PAYROLL:diff,SYN_SPREAD:level")
     boot = macro.bootstrap(3, 4.0, 99)
+    rule = tmp / "rule.toml"
+    rule.write_text(
+        'name = "slow payrolls"\ncode = "SYN_PAYROLL"\ntransform = "diff"\n'
+        'comparison = "<"\nthreshold = 150\n'
+    )
     fr = {
         "model": ms.MODEL_SPEC,
         "artifacts": None,
@@ -608,6 +851,32 @@ def _macro_outputs(source: FixtureSource, end: date, tmp: Path) -> dict[str, dic
             report=None,
             **fr,
         ),
+        "predict": lambda out: macro.predict(
+            source,
+            strict,
+            start=LEAK_FROM,
+            end=end,
+            horizons=[1, 3],
+            se_method="newey-west",
+            min_window=36,
+            compare_revised=False,
+            include_lag_rule=False,
+            out=out,
+            report=None,
+            **fr,
+        ),
+        "premia_rule": lambda out: macro.premia(
+            source,
+            label_rule=str(rule),
+            regime_artifacts=None,
+            nber=None,
+            start=LEAK_FROM,
+            end=end,
+            include_lag_rule=False,
+            out=out,
+            report=None,
+            **fr,
+        ),
     }
     results: dict[str, dict[str, Any]] = {}
     for name, fn in runs.items():
@@ -647,8 +916,8 @@ def test_macro_results_as_of_the_cut_ignore_what_comes_after_it(
     """ADR 0011, decision 14, on the macro outputs; and factor returns changed after
     the cut. Results as of the cut are unchanged bit for bit, but for a dated read
     (``--include-lag-rule``) that may move only where it marks ``dated_by_rule``; the
-    rolling estimates dated on or before the cut are unchanged inside a run that goes
-    past it; and something after the cut moves."""
+    rolling estimates and out-of-sample forecasts dated on or before the cut are
+    unchanged inside a run that goes past it; and something after the cut moves."""
     source = FixtureSource(fixture)
     if form == "factor_returns_after_the_cut":
         _perturb_factor_returns(source)
@@ -679,4 +948,17 @@ def test_macro_results_as_of_the_cut_ignore_what_comes_after_it(
                 assert _equal(
                     a[before].reset_index(drop=True), b[b["month"] <= CUT].reset_index(drop=True)
                 ), (name, form)
+        if name == "predict":
+            # a forecast made at t, and its benchmark, use only what is known at t; the
+            # outcome it is scored against is known once its months are over
+            a, b = files["oos_forecasts"], full[name]["oos_forecasts"]
+            made = ["factor_code", "indicator", "horizon", "month", "forecast", "benchmark"]
+            assert _equal(
+                a.loc[a["month"] <= CUT, made].reset_index(drop=True),
+                b.loc[b["month"] <= CUT, made].reset_index(drop=True),
+            ), form
+            assert _equal(
+                a[a["realized_month"] <= CUT].reset_index(drop=True),
+                b[b["realized_month"] <= CUT].reset_index(drop=True),
+            ), form
     assert moved_after, f"{form} moved nothing after the cut: it tested nothing"

@@ -28,7 +28,7 @@ fafnir's rules, for the tests.
 
 The factor returns fafnir stored from fu's runs are read by
 :meth:`DukSource.factor_returns`, through ``duk.datasource.factors.factor_returns``
-(fafnir ADRs 0024 and 0026; fu ADR 0011, amendment EI-7.5), for the macro
+(fafnir ADRs 0024 and 0026; fu ADR 0011, amendment EI-7.5 and 7.6), for the macro
 diagnostics. It names one model version (``NAME@VERSION``, never "the production
 one"), needs :data:`MIN_FAFNIR_FACTOR_RETURNS` and checks that version itself, and is
 checked on arrival (:func:`check_factor_returns_read`). :class:`FixtureSource` serves
@@ -596,7 +596,7 @@ class IndicatorSource(Protocol):
 
 
 # ---------------------------------------------------------------------------
-# Factor returns stored by fafnir (ADR 0011, amendment EI-7.5)
+# Factor returns stored by fafnir (ADR 0011, amendment EI-7.5 and 7.6)
 # ---------------------------------------------------------------------------
 def parse_model_spec(text: str | None) -> tuple[str, str]:
     """``NAME@VERSION``, both parts present. fafnir also accepts a bare name for "the

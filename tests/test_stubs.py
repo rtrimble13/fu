@@ -8,19 +8,42 @@ from pathlib import Path
 
 import pytest
 
+#: The stubs still planned, each by its file and milestone: ``fu macro premia
+#: --regime-artifact`` waits on the regime model (EI-14; ADR 0011, amendment for EI-7.5
+#: and 7.6). Nothing else may call ``planned``.
+STILL_PLANNED = {("macro.py", "EI-14")}
+
+
+def _planned_calls(path: Path) -> list[str]:
+    """The milestone of every ``planned(...)`` call in a file."""
+    found = []
+    for node in ast.walk(ast.parse(path.read_text())):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "planned"
+        ):
+            first = node.args[0] if node.args else None
+            found.append(first.value if isinstance(first, ast.Constant) else repr(first))
+    return found
+
 
 def test_no_library_module_still_holds_a_planned_stub() -> None:
-    """Every module and command is built (M1 to M10).
+    """Every module and command is built (M1 to M10, EI-7), but for what
+    ``STILL_PLANNED`` names.
 
     A module that is not built raises through ``fu._planned.planned`` naming its
     milestone; once built, nothing in the package may still call it.
     """
     root = Path(importlib.import_module("fu").__file__).parent  # type: ignore[arg-type]
+    seen = set()
     for path in root.rglob("*.py"):
         if path.name == "_planned.py":
             continue
-        text = path.read_text()
-        assert "planned(" not in text, path
+        for milestone in _planned_calls(path):
+            assert (path.name, milestone) in STILL_PLANNED, (path, milestone)
+            seen.add((path.name, milestone))
+    assert seen == STILL_PLANNED  # an entry built since is taken off the list
 
 
 def test_a_planned_stub_raises_naming_its_milestone() -> None:
