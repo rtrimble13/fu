@@ -291,13 +291,57 @@ forecast `f[t]` of `y[t]` uses only data usable before it.
 | `benjamini_hochberg` | step-up adjusted p-values `min_{j >= i} m p_(j) / j` | — |
 | `romano_wolf` | step-down adjusted p-values (Romano and Wolf 2005, 2016) over a stationary bootstrap (Politis and Romano 1994) of the rows, from `numpy.random.default_rng(seed)`; p-values `(1 + count)/(1 + B)` | the bootstrap |
 | `bai_perron` | global SSR minimizers for 1..M breaks by dynamic programming, minimum segment `floor(eps n)`; supF(k), UDmax, WDmax, sequential supF(l+1 \| l); the number of breaks by the sequential tests | Bai and Perron (2003) critical values for `eps` in 0.05..0.25, `q <= 10` |
+| `bai_perron_robust` | `bai_perron`'s dates, partitions and sequential procedure; each F a Wald statistic on the regimes' coefficient differences with a HAC covariance (below), the options stated | the same tables |
 | `cusum` | cumulative recursive residuals over their standard deviation, against `a (sqrt(N) + 2j/sqrt(N))` | Brownian-motion crossing, `a` = 0.850, 0.948, 1.143 at 10%, 5%, 1% |
 
-Two assumptions are the caller's to meet. Bai-Perron's tests here assume errors that
-are serially uncorrelated and homoskedastic, one variance across regimes; a persistent
-series meets that only with its own lags among the regressors. And a multiple-testing
-family is the caller's to define: ADR 0011 decision 6 has every macro grid report its
-size and both adjusted p-values.
+Two assumptions are the caller's to meet. `bai_perron`'s tests assume errors that are
+serially uncorrelated and homoskedastic, one variance across regimes; a persistent series
+meets that only with its own lags among the regressors, and `bai_perron_robust` does not
+need it. And a multiple-testing family is the caller's to define: ADR 0011 decision 6 has
+every macro grid report its size and both adjusted p-values.
+
+**The robust Bai-Perron** (`bai_perron_robust`, fu 0.12.0; Bai and Perron's 2003a
+`robust` option, as Perron's code computes it for a pure structural change model;
+[ADR 0011, amendment for #25](adr/0011-indicator-diagnostics-in-two-layers.md#amendment-2026-12-09-the-robust-bai-perron-25)).
+The dates are `bai_perron`'s, the global SSR minimizers; only the F statistics change.
+At a partition with `k` breaks, `delta` the regimes' OLS coefficients and `R` their
+successive differences,
+
+    F = (T - (k + 1) q) / (T k) (R delta)' (R V R')^-1 (R delta)
+    V = (Zbar'Zbar)^-1 H (Zbar'Zbar)^-1,   H = diag(T_1 Omega_1, .., T_{k+1} Omega_{k+1})
+
+divided by `k`, as the non-robust supF(k), so Bai and Perron's tables apply unchanged.
+`Omega_j` is the long-run covariance of the scores `v_t = z_t u_t` (`u` the residuals of
+the regimes' fits) over regime `j` (`regime_variances=True`, Perron's `hetvar = 1`) or
+over the whole sample (`False`); the moment matrices `Z_j'Z_j` are always the regime's
+own (`hetdat = 1`, the only value Perron's code allows with `robust = 1`):
+
+    Omega = (sum_t v_t v_t' + sum_{j=1}^{T-1} k(j/S) (Gamma_j + Gamma_j')) / (T - q),
+    Gamma_j = sum_t v_{t+j} v_t'
+
+with the quadratic-spectral kernel over every lag,
+`k(x) = 25 / (12 pi^2 x^2) (sin(6 pi x/5) / (6 pi x/5) - cos(6 pi x/5))`, and Andrews'
+(1991) AR(1) plug-in bandwidth `S = 1.3221 (alpha(2) T)^(1/5)`,
+`alpha(2) = sum_a 4 rho_a^2 sigma_a^4 / (1 - rho_a)^8 / sum_a sigma_a^4 / (1 - rho_a)^4`,
+each column `a` of the scores fitted as an AR(1) without a constant,
+`sigma_a^2 = SSR / (T - 1)`, every column weighted equally. With `prewhiten=True`
+(Andrews and Monahan 1992) the scores are first filtered by a VAR(1) without a constant,
+`v_t = B v_{t-1} + v*_t`; the kernel estimate `J*` of `v*` (its own bandwidth, `T - 1`
+rows, divisor `T - 1 - q`) is recoloured, `Omega = (I - B)^-1 J* (I - B)^-1'`, with no
+bound on `B`'s eigenvalues; one within 1e-8 of 1 is refused. The sequential
+supF(l+1 | l) adds, in each segment at least `2h` long, that segment's one-break SSR
+minimizer, and forms the same F on the segment alone. The kernel and the bandwidth rule
+are arguments (one of each is built) and, with `prewhiten` and `regime_variances`, are
+stated by the caller and recorded with the result.
+
+`z` must not hold a lagged dependent variable: with serially correlated errors its OLS
+coefficient is inconsistent, and Perron's documentation rules it out. The statistics are
+invariant to an affine change of `y` when `z` holds a constant, not to a linear change
+of `z`'s columns, because the bandwidth weights each score column equally. In
+simulation (a stationary AR(1), `rho = 0.5`, no break, 5%, prewhitened, regime-specific
+variances) supF(1) rejected 7.4% of 1000 seeded series at `T = 360`, 7.0% of 600 at
+`T = 480` and 13.7% of 1000 at `T = 120`, against 50% and more for the non-robust test:
+it is oversized in short samples, though far less than the test it replaces.
 
 ### Macro diagnostics (`fu macro`)
 

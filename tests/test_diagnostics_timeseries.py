@@ -18,17 +18,20 @@ from __future__ import annotations
 import itertools
 import math
 import warnings
+from collections.abc import Callable
 
 import numpy as np
 import pytest
-from scipy import stats
+from scipy import signal, stats
 
 from fu.diagnostics import timeseries as ts
 
 sm = pytest.importorskip("statsmodels.api")
 from statsmodels.datasets import macrodata  # noqa: E402
+from statsmodels.stats import sandwich_covariance  # noqa: E402
 from statsmodels.stats.diagnostic import recursive_olsresiduals  # noqa: E402
 from statsmodels.stats.multitest import multipletests  # noqa: E402
+from statsmodels.tsa.api import VAR  # noqa: E402
 from statsmodels.tsa.stattools import adfuller, grangercausalitytests, kpss  # noqa: E402
 
 
@@ -799,13 +802,296 @@ def test_bai_perron_finds_no_break_in_a_stable_series_beyond_its_level() -> None
     assert found <= _binomial_upper(reps, 0.05)
 
 
+# --------------------------------------------------------------------------------------
+# The HAC-robust Bai-Perron (rtrimble13/fu#25)
+
+_QS_AR1 = {"kernel": "quadratic-spectral", "bandwidth": "andrews-ar1"}
+
+
+def _robust(
+    y: np.ndarray,
+    z: np.ndarray,
+    *,
+    max_breaks: int,
+    trim: float = 0.15,
+    prewhiten: bool = True,
+    regime_variances: bool = True,
+) -> ts.BaiPerronResult:
+    return ts.bai_perron_robust(
+        y,
+        z,
+        max_breaks=max_breaks,
+        trim=trim,
+        alpha=0.05,
+        prewhiten=prewhiten,
+        regime_variances=regime_variances,
+        kernel="quadratic-spectral",
+        bandwidth="andrews-ar1",
+    )
+
+
+# mbreaks 1.0.1's vignette (vignette.html, as rendered with the package):
+# ``mdl('rate', data=real, eps1=0.15)``, whose defaults are m = 5, robust = 1,
+# prewhit = 1, hetdat = 1 and hetvar = 1 (``mdl.R``). "Sup F" and "Seq supF" as printed,
+# three decimals; supF(5|4) is printed 0.000 because no segment of the four-break
+# partition can hold another (Perron's ``spflp1`` returns 0 there). This is Perron's
+# code's output, not Bai and Perron's (2003a) published table, which this test does not
+# hold (ADR 0011, amendment for #25, item 9).
+_MBREAKS_REAL_RATE_SUP_F = (57.906, 43.014, 33.323, 24.771, 18.326)
+_MBREAKS_REAL_RATE_SEQUENTIAL = (57.906, 33.927, 14.725, 0.033)
+
+
+def test_robust_bai_perron_reproduces_perrons_code_on_the_real_rate() -> None:
+    """The real rate's mean-shift model with Perron's defaults for the robust tests
+    (prewhitened, regime-specific variances), against mbreaks' printed output: every
+    supF(k) and supF(l+1 | l) to its three decimals, and UDmax the largest supF."""
+    y = np.array([float(v) for v in _REAL_RATE.split()])
+    r = _robust(y, np.ones((103, 1)), max_breaks=5)
+    assert [round(t.statistic, 3) for t in r.sup_f if t.statistic is not None] == list(
+        _MBREAKS_REAL_RATE_SUP_F
+    )
+    seq = [t.statistic for t in r.sequential]
+    assert [round(s, 3) for s in seq[:4] if s is not None] == list(_MBREAKS_REAL_RATE_SEQUENTIAL)
+    assert seq[4] is None
+    assert r.ud_max == pytest.approx(57.906, abs=5e-4)
+    # The dates are the global SSR minimizers, the non-robust ones.
+    assert (
+        r.partitions
+        == ts.bai_perron(y, np.ones((103, 1)), max_breaks=5, trim=0.15, alpha=0.05).partitions
+    )
+    assert r.robust is True and r.prewhiten is True and r.regime_variances is True
+    assert (r.kernel, r.bandwidth_rule) == ("quadratic-spectral", "andrews-ar1")
+    assert "serially correlated" in r.assumptions
+    assert len(r.sup_f[1].bandwidths) == 3  # one per regime
+    assert all(b > 0 for b in r.sup_f[1].bandwidths)
+
+
+def test_robust_bai_perron_holds_its_size_where_the_plain_one_over_rejects() -> None:
+    """Issue #25, criterion 3. 300 seeded series of n = 360 from a stationary AR(1),
+    rho = 0.5, with no break (a mean-shift model, trimming 0.15). supF(1) at 5% with
+    Perron's defaults (prewhitened, regime-specific variances) rejects no more often than
+    a Binomial(300, 0.05) count exceeds with probability 0.001 (28); the non-robust
+    supF(1) on the same series rejects far beyond it.
+
+    Measured beside this test, not in it: other seeds gave 16 and 18 robust rejections of
+    300 (this one 25), and 1000 replications at n = 360 gave 7.4%, at n = 480 7.0% (600
+    replications), at n = 120 13.7%; with independent errors at n = 120, 9.9%. The
+    robust test is oversized in samples of this length, if far less than the non-robust
+    one (50% and more): ADR 0011, amendment for #25, item 8."""
+    rng = np.random.default_rng(2003)
+    n, reps, rho = 360, 300, 0.5
+    ones = np.ones((n, 1))
+    robust = plain = 0
+    for _ in range(reps):
+        y = signal.lfilter([1.0], [1.0, -rho], rng.normal(size=n + 100))[100:]
+        robust += _robust(y, ones, max_breaks=1).sup_f[0].rejected
+        plain += ts.bai_perron(y, ones, max_breaks=1, trim=0.15, alpha=0.05).sup_f[0].rejected
+    bound = _binomial_upper(reps, 0.05)
+    assert robust <= bound
+    assert plain > 4 * bound
+
+
+@pytest.mark.parametrize(("prewhiten", "regime_variances"), [(False, False), (True, True)])
+def test_robust_f_approaches_the_plain_f_without_serial_correlation(
+    prewhiten: bool, regime_variances: bool
+) -> None:
+    """With independent, homoskedastic errors every option estimates the same variance,
+    so the robust F at a break approaches the non-robust F as n grows. Checked at the
+    planted break (the statistic's own function, without the search for dates, so the
+    largest n stays fast), over 12 seeded series per n: the mean of |F_robust / F - 1|
+    falls from n = 100 to 1600 to 6400, and is below 0.03 at 6400 (measured: about 0.15,
+    0.03, 0.015; it shrinks like 1/sqrt(n))."""
+
+    def gap(n: int, seed: int) -> float:
+        rng = np.random.default_rng(seed)
+        y = rng.normal(size=n)
+        c = n // 2
+        y[c:] += 0.5
+        f, _ = ts._robust_f(
+            y, np.ones((n, 1)), (c,), ts._RobustOptions(prewhiten, regime_variances)
+        )
+        ssr0 = float(np.sum((y - y.mean()) ** 2))
+        ssr1 = float(np.sum((y[:c] - y[:c].mean()) ** 2) + np.sum((y[c:] - y[c:].mean()) ** 2))
+        return abs(f / ((ssr0 - ssr1) / (ssr1 / (n - 2))) - 1.0)
+
+    means = [float(np.mean([gap(n, s) for s in range(12)])) for n in (100, 1600, 6400)]
+    assert means[0] > means[1] > means[2]
+    assert means[2] < 0.03
+
+
+def test_robust_dates_are_the_global_ssr_minimizers() -> None:
+    """The robust option changes the tests, never the dates: the partitions and their
+    SSRs are the non-robust ones bit for bit, and the chosen breaks are the global
+    minimizer for the number chosen; in a mean shift and in a regression with a slope."""
+    rng = np.random.default_rng(25)
+    n = 150
+    x = rng.normal(size=n)
+    for z in (np.ones((n, 1)), np.column_stack([np.ones(n), x])):
+        y = signal.lfilter([1.0], [1.0, -0.4], rng.normal(size=n)) + 0.5 * x
+        y[60:] += 1.5
+        plain = ts.bai_perron(y, z, max_breaks=4, trim=0.15, alpha=0.05)
+        for pw, rv in itertools.product((True, False), repeat=2):
+            r = _robust(y, z, max_breaks=4, prewhiten=pw, regime_variances=rv)
+            assert r.partitions == plain.partitions
+            assert r.ssr == plain.ssr
+            assert r.break_indices == (r.partitions[r.n_breaks - 1] if r.n_breaks else ())
+
+
+@pytest.mark.parametrize(("prewhiten", "regime_variances"), [(True, True), (False, False)])
+def test_robust_statistics_do_not_depend_on_the_units_of_y(
+    prewhiten: bool, regime_variances: bool
+) -> None:
+    """With a constant in z, every robust statistic is unchanged when y is rescaled and
+    shifted: the residuals scale, the long-run variances scale by the square, and the
+    AR(1) coefficients and bandwidths do not move."""
+    rng = np.random.default_rng(26)
+    n = 120
+    x = rng.normal(size=n)
+    y = signal.lfilter([1.0], [1.0, -0.3], rng.normal(size=n))
+    y[70:] += 1.0
+    for z in (np.ones((n, 1)), np.column_stack([np.ones(n), x])):
+        a = _robust(y, z, max_breaks=5, prewhiten=prewhiten, regime_variances=regime_variances)
+        b = _robust(
+            250.0 - 4.0e3 * y,
+            z,
+            max_breaks=5,
+            prewhiten=prewhiten,
+            regime_variances=regime_variances,
+        )
+        stats_a = [t.statistic for t in (*a.sup_f, *a.sequential)]
+        stats_b = [t.statistic for t in (*b.sup_f, *b.sequential)]
+        assert [s is None for s in stats_b] == [s is None for s in stats_a]
+        assert [s for s in stats_b if s is not None] == pytest.approx(
+            [s for s in stats_a if s is not None], rel=1e-9
+        )
+        assert b.wd_max == pytest.approx(a.wd_max, rel=1e-9)
+        assert [w for t in b.sup_f for w in t.bandwidths] == pytest.approx(
+            [w for t in a.sup_f for w in t.bandwidths], rel=1e-9
+        )
+        assert (b.n_breaks, b.break_indices) == (a.n_breaks, a.break_indices)
+
+
+def _qs_weights_andrews(bandwidth: float) -> Callable[[int], np.ndarray]:
+    """Andrews' (1991) quadratic-spectral kernel as he writes it,
+    25 / (12 pi^2 x^2) (sin(6 pi x / 5) / (6 pi x / 5) - cos(6 pi x / 5)), as weights for
+    statsmodels' S_hac_simple (lag 0 first)."""
+
+    def weights(nlags: int) -> np.ndarray:
+        x = np.arange(1, nlags + 1) / bandwidth
+        a = 6.0 * np.pi * x / 5.0
+        w = 25.0 / (12.0 * np.pi**2 * x**2) * (np.sin(a) / a - np.cos(a))
+        return np.r_[1.0, w]
+
+    return weights
+
+
+def _andrews_bandwidth_by_statsmodels(v: np.ndarray) -> float:
+    """Andrews' (1991) AR(1) plug-in for the QS kernel, each column's AR(1) without a
+    constant fitted by statsmodels' OLS, innovation variance SSR / (T - 1), equal
+    weights: 1.3221 (alpha(2) T)^(1/5)."""
+    t = v.shape[0]
+    num = den = 0.0
+    for a in range(v.shape[1]):
+        fit = sm.OLS(v[1:, a], v[:-1, a]).fit()
+        rho, s2 = float(fit.params[0]), float(fit.ssr) / (t - 1)
+        num += 4.0 * rho**2 * s2**2 / (1.0 - rho) ** 8
+        den += s2**2 / (1.0 - rho) ** 4
+    return 1.3221 * (num / den * t) ** 0.2
+
+
+def _hac_by_statsmodels(v: np.ndarray, prewhiten: bool) -> np.ndarray:
+    """The long-run covariance rebuilt from statsmodels: the kernel sum by S_hac_simple
+    (every lag, Andrews' QS weights), the VAR(1) prewhitening by statsmodels' VAR without
+    a trend, recoloured by (I - B)^-1; divided by T - d as Perron's jhatpr."""
+    d = v.shape[1]
+    if prewhiten:
+        if d == 1:  # statsmodels' VAR needs two series; one is an AR(1) by OLS
+            ar = sm.OLS(v[1:, 0], v[:-1, 0]).fit()
+            b, e = np.asarray(ar.params).reshape(1, 1), np.asarray(ar.resid)[:, None]
+        else:
+            fit = VAR(v).fit(1, trend="n")
+            b, e = fit.coefs[0], np.asarray(fit.resid)
+        inner = sandwich_covariance.S_hac_simple(
+            e,
+            nlags=len(e) - 1,
+            weights_func=_qs_weights_andrews(_andrews_bandwidth_by_statsmodels(e)),
+        ) / (len(e) - d)
+        recolour = np.linalg.inv(np.eye(d) - b)
+        return np.asarray(recolour @ inner @ recolour.T)
+    bw = _andrews_bandwidth_by_statsmodels(v)
+    return np.asarray(
+        sandwich_covariance.S_hac_simple(v, nlags=len(v) - 1, weights_func=_qs_weights_andrews(bw))
+        / (len(v) - d)
+    )
+
+
+@pytest.mark.parametrize("prewhiten", [False, True])
+def test_hac_long_run_covariance_matches_statsmodels_where_it_reaches(prewhiten: bool) -> None:
+    """statsmodels has no quadratic-spectral kernel, no Andrews bandwidth and no
+    recolouring, so it is the reference for what it does cover: the kernel-weighted sum
+    of autocovariances (S_hac_simple, with Andrews' QS weights written out here), the
+    AR(1) fits behind the bandwidth (OLS) and the prewhitening VAR(1) (VAR, no trend;
+    OLS for one column).
+    Two- and one-column scores, autocorrelated, as z_t u_t would be."""
+    rng = np.random.default_rng(27)
+    n = 140
+    e = signal.lfilter([1.0], [1.0, -0.6], rng.normal(size=n))
+    x = signal.lfilter([1.0], [1.0, -0.3], rng.normal(size=n))
+    for v in (e[:, None], np.column_stack([e, x * e])):
+        got, bw = ts._hac(v, prewhiten)
+        assert got == pytest.approx(_hac_by_statsmodels(v, prewhiten), rel=1e-10)
+        if not prewhiten:
+            assert bw == pytest.approx(_andrews_bandwidth_by_statsmodels(v), rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("prewhiten", "regime_variances"), list(itertools.product((True, False), repeat=2))
+)
+def test_robust_f_is_the_wald_statistic_written_out(
+    prewhiten: bool, regime_variances: bool
+) -> None:
+    """Bai and Perron's robust F with two breaks in a regression with a slope (q = 2),
+    written out as Perron's pftest and pvdel form it: OLS on the block-diagonal design
+    Zbar, R the successive differences, V = (Zbar'Zbar)^-1 H (Zbar'Zbar)^-1 with H block
+    diagonal in T_j Omega_j (Omega_j from statsmodels, by regime or over the sample),
+    F = (T - (k+1) q) / (T k) (R delta)' (R V R')^-1 (R delta)."""
+    rng = np.random.default_rng(28)
+    n, q, breaks = 120, 2, (40, 85)
+    x = rng.normal(size=n)
+    z = np.column_stack([np.ones(n), x])
+    y = signal.lfilter([1.0], [1.0, -0.4], rng.normal(size=n)) + 0.3 * x
+    y[40:] += 1.0
+    bounds = (0, *breaks, n)
+    zbar = np.zeros((n, 3 * q))
+    for j, (a, e) in enumerate(itertools.pairwise(bounds)):
+        zbar[a:e, j * q : (j + 1) * q] = z[a:e]
+    delta, *_ = np.linalg.lstsq(zbar, y, rcond=None)
+    u = y - zbar @ delta
+    blocks = []
+    for a, e in itertools.pairwise(bounds):
+        scores = z[a:e] * u[a:e, None] if regime_variances else z * u[:, None]
+        blocks.append((e - a) * _hac_by_statsmodels(scores, prewhiten))
+    h = np.zeros((3 * q, 3 * q))
+    for j, blk in enumerate(blocks):
+        h[j * q : (j + 1) * q, j * q : (j + 1) * q] = blk
+    inv = np.linalg.inv(zbar.T @ zbar)
+    v = inv @ h @ inv
+    r = np.kron(np.array([[-1.0, 1.0, 0.0], [0.0, -1.0, 1.0]]), np.eye(q))
+    rd = r @ delta
+    expected = (n - 3 * q) / (n * 2) * float(rd @ np.linalg.solve(r @ v @ r.T, rd))
+    got, bws = ts._robust_f(y, z, breaks, ts._RobustOptions(prewhiten, regime_variances))
+    assert got == pytest.approx(expected, rel=1e-9)
+    assert len(bws) == (3 if regime_variances else 1)
+
+
 def test_the_bai_perron_rank_check_does_not_depend_on_units() -> None:
     """ADR 0011, amendment for #25. Bai-Perron's dates are computed on centred columns,
     so its rank check is made there, scale-free: a lagged level 1e8 from zero, or in
     units of 1e-9, gives the same dates and statistics as the level itself (before,
     the first was refused as rank deficient). Procedures that compute on their design as
     given keep the check as given: ols_newey_west still refuses a regressor 1e9 from
-    zero, which a scale-free check let through to a NaN standard error."""
+    zero, which a scale-free check let through to a NaN standard error, and so does the
+    robust Bai-Perron, whose HAC sandwich is computed on z as given."""
     rng = np.random.default_rng(51)
     y = np.r_[rng.normal(0.0, 1.0, 60), rng.normal(3.0, 1.0, 60)]
     base = ts.bai_perron(
@@ -822,6 +1108,71 @@ def test_the_bai_perron_rank_check_does_not_depend_on_units() -> None:
     x = rng.normal(size=120)
     with pytest.raises(ts.TimeSeriesInputError, match="rank deficient"):
         ts.ols_newey_west(0.3 * x + rng.normal(size=120), 1e9 + x, lags=2)
+    with pytest.raises(ts.TimeSeriesInputError, match="as given"):
+        _robust(y[1:], np.column_stack([np.ones(119), 1e8 + y[:-1]]), max_breaks=2)
+
+
+def test_robust_bai_perron_refuses_unstated_options_and_undefined_variances() -> None:
+    y = np.random.default_rng(29).normal(size=100)
+    ones = np.ones((100, 1))
+    base = {"max_breaks": 2, "trim": 0.15, "alpha": 0.05, **_QS_AR1}
+    with pytest.raises(ts.TimeSeriesInputError, match="prewhiten must be stated"):
+        ts.bai_perron_robust(y, ones, prewhiten=None, regime_variances=True, **base)  # type: ignore[arg-type]
+    with pytest.raises(ts.TimeSeriesInputError, match="regime_variances must be stated"):
+        ts.bai_perron_robust(y, ones, prewhiten=True, regime_variances=1, **base)  # type: ignore[arg-type]
+    with pytest.raises(ts.TimeSeriesInputError, match="kernel 'bartlett' is not built"):
+        ts.bai_perron_robust(
+            y,
+            ones,
+            max_breaks=2,
+            trim=0.15,
+            alpha=0.05,
+            prewhiten=True,
+            regime_variances=True,
+            kernel="bartlett",
+            bandwidth="andrews-ar1",  # type: ignore[arg-type]
+        )
+    with pytest.raises(ts.TimeSeriesInputError, match="bandwidth rule 'nw1994' is not built"):
+        ts.bai_perron_robust(
+            y,
+            ones,
+            max_breaks=2,
+            trim=0.15,
+            alpha=0.05,
+            prewhiten=True,
+            regime_variances=True,
+            kernel="quadratic-spectral",
+            bandwidth="nw1994",  # type: ignore[arg-type]
+        )
+    bad = y.copy()
+    bad[10] = np.nan
+    with pytest.raises(ts.TimeSeriesInputError, match="NaN"):
+        _robust(bad, ones, max_breaks=2)
+    with pytest.raises(ts.TimeSeriesInputError, match="trim"):
+        _robust(y, ones, max_breaks=2, trim=0.12)
+    # A result says what it is (ADR 0011, decision 4) and cannot be changed.
+    r = _robust(y, ones, max_breaks=2, prewhiten=False, regime_variances=False)
+    assert r.distribution and r.n_obs == 100 and r.sup_f[0].critical_value == 8.58
+    assert (r.robust, r.prewhiten, r.regime_variances) == (True, False, False)
+    assert all(len(t.bandwidths) == 1 for t in r.sup_f)
+    with pytest.raises(AttributeError):
+        r.robust = False  # type: ignore[misc]
+    plain = ts.bai_perron(y, ones, max_breaks=2, trim=0.15, alpha=0.05)
+    assert (plain.robust, plain.prewhiten, plain.kernel, plain.bandwidth_rule) == (
+        False,
+        None,
+        None,
+        None,
+    )
+    assert plain.regime_variances is False and plain.sup_f[0].bandwidths == ()
+    with pytest.raises(ts.TimeSeriesInputError, match="by two to prewhiten"):
+        _robust(y[:20], np.ones((20, 1)), max_breaks=1, trim=0.10)
+    # A unit root in the scores' AR(1) or prewhitening VAR(1) leaves the bandwidth or
+    # the recolouring undefined.
+    with pytest.raises(ts.TimeSeriesInputError, match="unit root"):
+        ts._andrews_ar1_bandwidth(np.ones((30, 1)))
+    with pytest.raises(ts.TimeSeriesInputError, match="unit root"):
+        ts._hac(np.ones((30, 1)), True)
 
 
 # --------------------------------------------------------------------------------------
