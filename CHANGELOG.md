@@ -7,6 +7,48 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-09
+
+EI-7.1 to 7.3: the generic time-series diagnostics layer (ADR 0011, amendment of
+2026-12-09; issues #12, #13 and #14). It is a library module that nothing in a run calls
+yet. No computed value of the model changes, no model hash moves, and the golden outputs
+are unchanged.
+
+- `fu.diagnostics.timeseries`, on numpy and scipy alone, importing nothing else from fu
+  (a test holds it to that, as it does `fu.diagnostics.regression`). Every result is a
+  frozen dataclass stating its statistic, p-value or critical value, the distribution
+  it was read from, the observations and the lags. An input that breaks a procedure's
+  assumptions (missing values, a constant or collinear regressor, too short a sample,
+  an exact fit, a negative long-run variance) raises `TimeSeriesInputError` instead of
+  returning a number.
+- Inference, stationarity, persistence and causality (#12): `ols_newey_west` (Bartlett
+  weights, a stated lag or the Newey-West 1994 rule from `newey_west_lags`, t with
+  n − k degrees of freedom as in Stata's `newey`); `ols_hodrick` (Hodrick 1992 1B
+  standard errors for overlapping long-horizon returns); `adf` (a stated lag or AIC or
+  BIC on a common sample, MacKinnon 1994 p-values and MacKinnon 2010 finite-sample
+  critical values, both tables in the module with their sources);
+  `kpss` (the KPSS 1992 critical values, the p-value interpolated and stated as a
+  bound outside the table); `ar1` (the half-life, with Kendall's bias correction) and
+  `stambaugh` (the predictive slope corrected for Stambaugh's bias); `granger`.
+- Forecast evaluation, concordance and multiple testing (#13): `campbell_thompson`
+  (out-of-sample R² with the Clark-West test), `clark_west`, `diebold_mariano` (with
+  the Harvey-Leybourne-Newbold correction), `concordance` (Harding-Pagan, with a HAC
+  t-statistic), `benjamini_hochberg`, and `romano_wolf` (step-down adjusted p-values
+  over a Politis-Romano stationary bootstrap drawn from a `numpy.random.Generator`
+  seeded explicitly: the same seed gives the same result).
+- Structural breaks (#14): `bai_perron` (break dates by dynamic programming, supF(k),
+  UDmax, WDmax and the sequential F(l+1|l) test, read against Bai and Perron's 2003
+  critical values, held in the module and exposed through `bai_perron_critical_value`)
+  and `cusum` (Brown-Durbin-Evans recursive residuals, the 1%, 5% and 10% boundaries).
+  Bai-Perron is not robust to serially correlated or heteroskedastic errors, and every
+  result says so (`robust=False`); a robust version is rtrimble13/fu#25.
+- Tests check every procedure against a published or independently computed value
+  (Stata, R, gretl, the source papers' tables and examples) or a formula written out by
+  hand, and against statsmodels where it covers the procedure; seeded simulations check
+  that planted effects and breaks are found and that nulls hold their size.
+- statsmodels joins the `dev` extra as a test-only reference; a test holds that no
+  module under `src/` imports it. The runtime dependencies are unchanged.
+
 ## [0.9.0] - 2026-12-09
 
 The indicator read (EI-7.4, rtrimble13/fu#15; ADR 0011 decisions 8 to 12). No computed

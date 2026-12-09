@@ -19,7 +19,8 @@ factors; R10 documentation; R11 automation; R12 tests; R13 roadmaps and ADRs; R1
 scaffolding; R15 skills.
 
 A second operation, Economic Indicators, has its own milestones (EI-7, EI-14, EI-L1),
-**approved at Gate B on 2026-12-06; build not started**: see
+**approved at Gate B on 2026-12-06; EI-7's indicator read built in 0.9.0 and its generic
+time-series layer in 0.10.0, the rest not started**: see
 [Operation Fafnir: Economic Indicators](#operation-fafnir-economic-indicators) at the
 end of this file. It changes none of the milestones below.
 
@@ -381,10 +382,11 @@ model version.
 
 ## Operation Fafnir: Economic Indicators
 
-**Status: approved at Gate B, 2026-12-06; build not started.** The owner's words: "Drop
-the probit; approve the rest of Gate B." The decisions are recorded
+**Status: approved at Gate B, 2026-12-06; EI-7's indicator read (EI-7.4) built in 0.9.0
+and its generic time-series layer (EI-7.1 to 7.3) in 0.10.0, the rest not started.** The owner's words: "Drop the probit;
+approve the rest of Gate B." The decisions are recorded
 [below](#gate-b-decisions-2026-12-06). The GitHub milestones and issues exist (see
-[Issues](#issues)); nothing is built. Milestone and requirement ids are the operation's
+[Issues](#issues)). Milestone and requirement ids are the operation's
 master ids (EI-…), defined in its
 [master roadmap](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-indicators-master-roadmap.md)
 in rtrimble13/fafnir, with the Gate A decisions in fafnir's
@@ -413,7 +415,7 @@ skills; EI-R15 scope boundaries (no forecasting models, no paid data).
 
 | ID | Milestone | Depends on | Status |
 |---|---|---|---|
-| [EI-7](https://github.com/rtrimble13/fu/milestone/1) | Indicator diagnostics: `fu.diagnostics.timeseries` and `fu.diagnostics.macro`, the `fu macro` commands, the leakage test extended to indicators | generic layer: nothing (Gate B approved). Macro layer: fafnir EI-4, EI-6. Real data: fafnir EI-8, fu M9 | approved at Gate B; not started |
+| [EI-7](https://github.com/rtrimble13/fu/milestone/1) | Indicator diagnostics: `fu.diagnostics.timeseries` and `fu.diagnostics.macro`, the `fu macro` commands, the leakage test extended to indicators | generic layer: nothing (Gate B approved). Macro layer: fafnir EI-4, EI-6. Real data: fafnir EI-8, fu M9 | indicator read built (0.9.0, #15); generic layer built (0.10.0, #12 to #14); macro layer and commands not started |
 | [EI-14](https://github.com/rtrimble13/fu/milestone/2) | The regime model, fu's part: a new model kind, the estimator, the run artifact, `fu regime` commands, evaluation and the owner's first publication | EI-7's generic layer; fafnir EI-4, EI-6, EI-13, fafnir ADR 0036 and its regime contract | approved at Gate B; not started |
 | [EI-L1](https://github.com/rtrimble13/fu/milestone/3) | Optional, later: a macro style factor through the add-factor workflow, in a new model version | EI-7's evidence, reviewed by the owner (EI-7.7) | named, not scheduled; no issue unless EI-7.7 finds added power |
 
@@ -426,6 +428,15 @@ loader and table, DQ and the nightly unit. fu's own **M9** (the factor-return hi
 from 1999) is needed before EI-7 means anything on real data.
 
 ### EI-7 — Indicator diagnostics
+
+**Status: deliverable 1, the generic layer, built in 0.10.0** (EI-7.1 to 7.3, issues #12
+to #14): `fu.diagnostics.timeseries`, with every choice ADR 0011 left open recorded in
+its [amendment of 2026-12-09](docs/adr/0011-indicator-diagnostics-in-two-layers.md#amendment-2026-12-09-what-building-the-generic-layer-fixed).
+Each procedure is matched to a published or independently computed reference value, and
+to statsmodels (test-only) where it covers it. Deliverables 4 and 5, the indicator read
+and the leakage test, were built in 0.9.0 (EI-7.4, #15; ADR 0011's EI-7.4 amendment).
+Deliverables 3 and 6 (the macro layer and `fu macro`) are not started, and a HAC-robust
+Bai-Perron (#25) comes before any break date is acted on.
 
 R-IDs: EI-R3, EI-R4, EI-R6, EI-R8, EI-R9, EI-R10. Decision:
 [ADR 0011](docs/adr/0011-indicator-diagnostics-in-two-layers.md) (amends ADR 0008's

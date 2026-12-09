@@ -1,7 +1,8 @@
 # fu methodology
 
-> **Draft, updated 2026-12-03.** Sections 3 to 6 describe the exposure engine as built in
-> fu 0.2.0 (milestone M4); the rest states what the accepted ADRs commit to and is built
+> **Draft, updated 2026-12-09.** Sections 3 to 6 describe the exposure engine as built in
+> fu 0.2.0 (milestone M4), and section 10's time-series diagnostics the generic layer as
+> built in fu 0.10.0; the rest states what the accepted ADRs commit to and is built
 > in later milestones. It is completed, with measured start dates, the final industry
 > list and worked examples, in milestone M12. Where this draft and an ADR disagree, the
 > ADR governs.
@@ -257,6 +258,46 @@ diagnostics configuration, outside the model's hash and inside the run's identit
 - **Candidate evaluation** (the research path): the candidate residualized against the
   model's industries and styles, then IC and rank IC by horizon, quantile spread, its
   return net of the model, incremental R-squared, variance inflation and turnover.
+
+### Time-series diagnostics (the generic layer)
+
+`fu.diagnostics.timeseries` (fu 0.10.0) is the time-series inference the macro
+diagnostics need ([ADR 0011](adr/0011-indicator-diagnostics-in-two-layers.md), decisions
+1 to 4, and its amendment of 2026-12-09). Like `fu.diagnostics.regression` it takes arrays,
+returns statistics and imports nothing else from fu; it is written on numpy and scipy, and
+every table it reads is held in it with its source. Each result is a frozen dataclass
+naming its statistic, p-value or critical value, reference distribution, observations and
+lags. A NaN, a sample too short for its lags, a constant or collinear regressor, or a
+choice no table covers raises `TimeSeriesInputError`; nothing is dropped, filled or
+defaulted. Lags, trend terms, horizons, trimming, levels, seeds and block lengths are
+always stated by the caller, and a lag rule is used only when named.
+
+Alignment: in a predictive function `y[t]` is realized after `x[t]` is known, and a
+forecast `f[t]` of `y[t]` uses only data usable before it.
+
+| Procedure | What is computed | Reference distribution |
+|---|---|---|
+| `ols_newey_west` | OLS on a constant and `x`; covariance `n/(n-k) (X'X)^-1 S (X'X)^-1`, `S` the Bartlett-weighted (`1 - l/(L+1)`) autocovariances of the scores to lag `L`, stated or `floor(4 (n/100)^(2/9))` (Newey and West 1994) | Student t(`n - k`), as Stata's `newey` |
+| `ols_hodrick` | `r[t] + .. + r[t+h-1]` on a constant and `x[t]`; Hodrick's (1992) 1B covariance `(X'X)^-1 (sum w w') (X'X)^-1`, `w_t = (r[t] - mean r)(X_t + .. + X_{t-h+1})` | standard normal |
+| `adf` | `dy_t` on `y_{t-1}`, `p` lagged differences and none, a constant, or a constant and trend; `p` stated or by AIC or BIC over `0..max` on a common sample, then refitted | MacKinnon (1994) p-value (a bound beyond its range); MacKinnon (2010) finite-sample critical values |
+| `kpss` | `sum S_t^2 / (n^2 s^2)`, `s^2` the Bartlett long-run variance with a stated bandwidth or KPSS's `l4`, `l12` | KPSS (1992) Table 1, p-value interpolated between 0.10 and 0.01 (a bound outside) |
+| `ar1` | AR(1) coefficient, Kendall's correction `rho + (1 + 3 rho)/T`, half-life `ln 0.5 / ln rho` (none for `rho <= 0`, infinite for `rho >= 1`) | a point estimate |
+| `stambaugh` | the predictive slope plus `gamma (1 + 3 rho)/T`, `gamma = cov(u, v)/var(v)` (Stambaugh 1999) | a point estimate |
+| `granger` | F-test of `p` lags of `x` in `y` on a constant and `p` lags of `y` | F(`p`, `N - 2p - 1`) |
+| `campbell_thompson` | `1 - sum (y - f)^2 / sum (y - ybar_t)^2`, `ybar_t` the mean of `y[0..t-1]`, with Clark-West beside it | — |
+| `clark_west` | t-ratio of the mean of `(y - r)^2 - [(y - u)^2 - (r - u)^2]`, Newey-West at a stated lag (`h - 1`) | standard normal, upper tail |
+| `diebold_mariano` | `mean(d) / sqrt(V/T)`, `V` the autocovariances of `d` truncated at `h - 1`, times Harvey, Leybourne and Newbold's `sqrt((T + 1 - 2h + h(h-1)/T)/T)`; a non-positive `V` raises | Student t(`T - 1`), two-sided |
+| `concordance` | Harding and Pagan's share of periods in the same state; `rho_S = 0` tested by the Newey-West t of the standardized regression | Student t(`n - 2`) |
+| `benjamini_hochberg` | step-up adjusted p-values `min_{j >= i} m p_(j) / j` | — |
+| `romano_wolf` | step-down adjusted p-values (Romano and Wolf 2005, 2016) over a stationary bootstrap (Politis and Romano 1994) of the rows, from `numpy.random.default_rng(seed)`; p-values `(1 + count)/(1 + B)` | the bootstrap |
+| `bai_perron` | global SSR minimizers for 1..M breaks by dynamic programming, minimum segment `floor(eps n)`; supF(k), UDmax, WDmax, sequential supF(l+1 \| l); the number of breaks by the sequential tests | Bai and Perron (2003) critical values for `eps` in 0.05..0.25, `q <= 10` |
+| `cusum` | cumulative recursive residuals over their standard deviation, against `a (sqrt(N) + 2j/sqrt(N))` | Brownian-motion crossing, `a` = 0.850, 0.948, 1.143 at 10%, 5%, 1% |
+
+Two assumptions are the caller's to meet. Bai-Perron's tests here assume errors that
+are serially uncorrelated and homoskedastic, one variance across regimes; a persistent
+series meets that only with its own lags among the regressors. And a multiple-testing
+family is the caller's to define: ADR 0011 decision 6 has every macro grid report its
+size and both adjusted p-values.
 
 ## 11. Versions and lineage
 

@@ -30,16 +30,42 @@ def test_a_planned_stub_raises_naming_its_milestone() -> None:
         planned("M10", "Something not built")
 
 
-def test_generic_regression_layer_imports_nothing_from_fu() -> None:
-    """ADR 0008: fu.diagnostics.regression can be lifted out as its own package."""
-    import fu.diagnostics.regression as generic
-
-    tree = ast.parse(Path(generic.__file__).read_text())
-    for node in ast.walk(tree):
+def _imports_of(path: Path) -> list[tuple[str, int]]:
+    """Every module a file imports, with its relative level (0 for an absolute import)."""
+    found: list[tuple[str, int]] = []
+    for node in ast.walk(ast.parse(path.read_text())):
         if isinstance(node, ast.Import):
-            assert not any(a.name.split(".")[0] == "fu" for a in node.names)
-        if isinstance(node, ast.ImportFrom):
-            assert (node.module or "").split(".")[0] != "fu" and node.level == 0
+            found.extend((a.name, 0) for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.append((node.module or "", node.level))
+    return found
+
+
+@pytest.mark.parametrize("module", ["fu.diagnostics.regression", "fu.diagnostics.timeseries"])
+def test_generic_diagnostics_layers_import_nothing_from_fu(module: str) -> None:
+    """ADR 0008 and ADR 0011 decision 1: the generic layers can be lifted out as their
+    own package. No import of fu, and no relative import either (a table a layer needs
+    is held in the layer itself)."""
+    generic = importlib.import_module(module)
+    for name, level in _imports_of(Path(generic.__file__)):  # type: ignore[arg-type]
+        assert name.split(".")[0] != "fu" and level == 0, (module, name)
+
+
+def test_the_isolation_check_catches_an_import_of_fu(tmp_path: Path) -> None:
+    """The check above fails on the imports it forbids."""
+    for line in ("import fu.model", "from fu import errors", "from . import regression"):
+        path = tmp_path / "layer.py"
+        path.write_text(f"import numpy as np\n{line}\n")
+        assert any(name.split(".")[0] == "fu" or level for name, level in _imports_of(path))
+
+
+def test_no_module_under_src_imports_statsmodels() -> None:
+    """ADR 0011 decision 2 (Gate B, 2026-12-06): statsmodels is a test-only reference;
+    the runtime is numpy and scipy."""
+    root = Path(importlib.import_module("fu").__file__).parent  # type: ignore[arg-type]
+    for path in root.rglob("*.py"):
+        for name, _ in _imports_of(path):
+            assert name.split(".")[0] != "statsmodels", (path, name)
 
 
 def test_only_fu_data_imports_duk() -> None:

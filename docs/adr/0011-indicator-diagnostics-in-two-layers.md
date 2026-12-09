@@ -289,3 +289,133 @@ the difference is recorded here; each is the owner's to revisit.
 6. **Series are named.** The read takes codes, not a panel's name: a panel's members
    as of a date are fafnir's classification records, which the fixture does not hold
    yet. A series withheld under a `third_party` licence is refused, never dropped.
+
+## Amendment 2026-12-09: what building the generic layer fixed
+
+Issues #12, #13 and #14 (EI-7.1 to 7.3), fu 0.10.0. Decisions 1 to 4 are built as
+`fu.diagnostics.timeseries`. Each item below is a choice this record left open, or a
+departure from it.
+
+1. **One module, one error.** Every procedure is a function of arrays returning a frozen
+   dataclass; arrays in a result are read-only. A broken assumption raises
+   `TimeSeriesInputError`, a `ValueError`, so the macro layer can map it to exit code 3
+   (decision 16). Refused: NaN or infinite values anywhere (nothing is dropped or
+   filled), a constant regressor, a design that is rank deficient at numpy's default
+   tolerance, an exact fit (residuals within 1e-12 of `y`'s norm), a sample too short
+   for its lags, a lag rule or table entry that does not exist, a non-positive variance
+   estimate. No argument that changes a number has a default.
+2. **Variance inflation and the condition number stay where they are.** The module may
+   not import `fu.diagnostics.regression` (decision 1: no fu imports), and copying them
+   would break "reused, not copied". So the time-series layer only refuses an exactly
+   rank-deficient design, and the macro layer (EI-7.5) calls the regression layer's
+   functions for collinearity, as decision 1 intends.
+3. **Newey-West.** Bartlett weights `1 - l/(L+1)`, the small-sample factor `n/(n-k)`,
+   and Student t with `n - k` degrees of freedom: Stata's `newey`, matched to 1e-10.
+   The lag is stated, or `"nw1994"`, `floor(4 (n/100)^(2/9))`, recorded with the
+   result. No automatic plug-in bandwidth (Andrews 1991, Newey-West 1994's full
+   procedure) is built.
+4. **Hodrick.** The 1B covariance under the null of no predictability: the one-period
+   residual is `r - mean(r)` over all `T` periods, the regression uses the `T - h + 1`
+   overlapping sums, and t-ratios are referred to the standard normal (it is an
+   asymptotic result, as in Hodrick 1992 and Ang and Bekaert 2007). Alignment is fixed
+   for every predictive function: `y[t]` is realized after `x[t]` is known.
+5. **ADF.** Deterministic terms none, constant, or constant and trend (no quadratic
+   trend). Lags stated, or AIC or BIC over `0..max_lags` on one common sample, the
+   first minimum on a tie, then refitted on all the data the chosen lag allows (the
+   statsmodels and Greene procedure; matched to statsmodels). Lags are capped at
+   `n/2 - (deterministic terms) - 1`. The p-value is MacKinnon's (1994) asymptotic
+   response surface for `N = 1`; beyond the range it was fitted on it is reported as 0
+   or 1 with `p_value_bound` saying it is a bound. The critical values are MacKinnon's
+   (2010) finite-sample ones at the regression's observations. Only the `N = 1` rows
+   are held.
+6. **KPSS.** Bandwidth stated, or KPSS's own `l4` and `l12` rules with the integer part
+   (statsmodels' `"legacy"` rounds up instead); Hobijn et al.'s automatic rule is not
+   built. The p-value is interpolated linearly in KPSS's Table 1 and bounded at 0.10
+   and 0.01, with `p_value_bound` set outside the table.
+7. **Persistence.** AR(1) with a constant; Kendall's correction `rho + (1 + 3 rho)/T`
+   is reported beside the raw coefficient, never in its place. The half-life is
+   `ln 0.5 / ln rho`; none for `rho <= 0` (no monotone decay) and infinite for
+   `rho >= 1`. Stambaugh's correction is the first-order plug-in with the sample
+   `rho` (not iterated, and not Amihud and Hurvich's 2004 reduced-bias estimator), on
+   the `n - 1` periods where both regressions are observed. It is a point estimate:
+   its inference is the predictive regression's.
+8. **Granger.** The SSR F-test with a constant and the same lags of `y` and `x`
+   (R's `lmtest::grangertest`, matched).
+9. **Out-of-sample evaluation.** Campbell-Thompson's benchmark at `t` is the mean of
+   `y[0..t-1]`, so evaluation starts at `t >= 2`; their sign restrictions on the
+   forecast are the caller's, applied before the call, and are not applied here. The
+   result carries Clark-West against that benchmark. Clark-West uses `ols_newey_west`
+   on a constant (so the `n/(n-1)` factor), one-sided against the standard normal.
+   Diebold-Mariano uses the unweighted autocovariances to `h - 1` with divisor `T`,
+   Harvey-Leybourne-Newbold's factor and t(`T - 1`), squared or absolute loss; a
+   non-positive variance raises (it can be negative for `h > 1`) rather than falling
+   back to another estimator.
+10. **Concordance.** Harding and Pagan's (2006) test is the Newey-West t-ratio of the
+    slope of the standardized states (population standard deviations), from
+    `ols_newey_west`, so its reference is t(`n - 2`).
+11. **Romano-Wolf.** The function takes the data (rows are periods, resampled jointly)
+    and a statistic returning estimates and standard errors, so the macro layer can
+    pass regression slopes; `column_means` is provided. Each resample's statistic is
+    centred at the original estimate and studentized by its own standard error.
+    Adjusted p-values are Romano and Wolf's (2016) efficient step-down, and every
+    bootstrap p-value is `(1 + count)/(1 + B)`, never zero. `n_boot` is at least 99.
+    The stationary bootstrap wraps circularly (Politis and Romano 1994) and draws
+    starts, then block ends, from `numpy.random.default_rng(seed)`. The seed and the
+    mean block length are required, with no automatic rule (Politis and White 2004 is
+    not built): the caller chooses and records them (decision 3).
+12. **Bai-Perron.** Pure structural change only (every coefficient of `z` may break; no
+    regressors held fixed across regimes). Minimum segment `floor(eps n)`, as Perron's
+    code; `eps` must be one of the tabulated 0.05, 0.10, 0.15, 0.20, 0.25, `q <= 10`,
+    levels 10%, 5%, 2.5%, 1%. The F statistics assume serially uncorrelated,
+    homoskedastic errors with one variance across regimes (Perron's `robust=0`,
+    `hetvar=0`); the HAC and heteroskedasticity-robust versions are not built, so a
+    persistent series needs its own lags in `z`. supF(k) is divided by `k`, not `k q`:
+    that is the scale of Bai and Perron's tables and of Perron's `pftest`, and the
+    tables rise with `q` accordingly. UDmax and WDmax are over `k = 1..M` with the
+    tables' `M` (5, 5, 5, 3, 2 by trimming) and are reported only when `max_breaks >= M`.
+    The sequential supF(l+1 | l) takes the global `l`-break dates and, in each segment
+    at least `2h` long, the one-break F with that segment's own variance, as Perron's
+    `spflp1`; the number of breaks is the first `l` where it does not reject (from
+    supF(1)), and the dates are the global minimizer for that number. A break index is
+    the 0-based first observation of the new regime, which equals Bai and Perron's
+    1-based date of the last observation before it. Segment sums of squares are
+    accumulated forward from each start (with `y` and `z` centred when `z` has a
+    constant), not as differences of running sums, and checked against an exhaustive
+    search in the tests. The critical values are transcribed from the tables Perron
+    distributes with the R package mbreaks 1.0.1 (its `R/SysData` CSV files, identical
+    to its `sysdata.rda`), checked against values printed in Bai and Perron (1998,
+    2003) and for monotonicity in level, `q` and `l`.
+13. **CUSUM.** The recursive residuals are scaled by their sample standard deviation
+    (Harvey 1975, as statsmodels and gretl), not by Brown, Durbin and Evans's
+    `sqrt(SSR/(T - k))`; the two agree under the null and the first keeps more power
+    after a break. Levels are 10%, 5% and 1%, the ones `a` is published for. The
+    p-value is twice the exact one-sided probability that Brownian motion crosses
+    `s (1 + 2t)`, a bound that is tight at conventional levels.
+14. **Tests.** statsmodels (`>=0.14`) is in the `dev` extra only, and a test holds
+    `src/` free of it. References used: Stata `newey` and `dfuller`, R `tseries` (KPSS)
+    and `lmtest` (Granger), gretl (CUSUM), all recorded in statsmodels' own test suite
+    on its bundled macro data; MacKinnon's, KPSS's, Bai and Perron's and Brown, Durbin
+    and Evans's published tables; Benjamini and Hochberg's worked example; and Bai and
+    Perron's published break dates for the U.S. real interest rate (1961Q1-1986Q3,
+    Garcia and Perron 1996), whose 103 published values are held in the test as a
+    reference, not as a fixture of warehouse data. Stata held the ADF series in single
+    precision: the comparison is on the data rounded as Stata held them, and a
+    residual gap on one series (the eighth figure of the statistic, the sixth of the
+    p-value) is recorded in the test, not hidden by a tolerance.
+
+Not built: a HAC-robust Bai-Perron (rtrimble13/fu#25, below), partial structural
+change, an automatic HAC bandwidth or bootstrap block length, the ADF quadratic trend
+and MacKinnon's tables for `N > 1`.
+
+**The owner's decisions, 2026-12-09.** The owner accepted every choice in this
+amendment and in the EI-7.4 amendment above, with two conditions:
+
+- **Bai-Perron is non-robust in v1, and says so.** Every `BaiPerronResult` carries
+  `robust=False` beside its stated assumptions, and a HAC-robust version is an issue
+  (rtrimble13/fu#25) to be built before any break date found in a macro series is acted
+  on.
+- **Published reference datasets may sit in tests.** The real-rate series (Garcia and
+  Perron 1996, as distributed with the R package mbreaks; its checksum matches the
+  package's own list) and statsmodels' bundled macro data reproduce published results.
+  They are public research data, neither vendor nor warehouse data, and are the one
+  exception to "fixtures are synthetic" (docs/test-strategy.md §9).
