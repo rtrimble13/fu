@@ -799,6 +799,31 @@ def test_bai_perron_finds_no_break_in_a_stable_series_beyond_its_level() -> None
     assert found <= _binomial_upper(reps, 0.05)
 
 
+def test_the_bai_perron_rank_check_does_not_depend_on_units() -> None:
+    """ADR 0011, amendment for #25. Bai-Perron's dates are computed on centred columns,
+    so its rank check is made there, scale-free: a lagged level 1e8 from zero, or in
+    units of 1e-9, gives the same dates and statistics as the level itself (before,
+    the first was refused as rank deficient). Procedures that compute on their design as
+    given keep the check as given: ols_newey_west still refuses a regressor 1e9 from
+    zero, which a scale-free check let through to a NaN standard error."""
+    rng = np.random.default_rng(51)
+    y = np.r_[rng.normal(0.0, 1.0, 60), rng.normal(3.0, 1.0, 60)]
+    base = ts.bai_perron(
+        y[1:], np.column_stack([np.ones(119), y[:-1]]), max_breaks=5, trim=0.15, alpha=0.05
+    )
+    for lagged in (1e8 + y[:-1], 1e-9 * y[:-1]):
+        r = ts.bai_perron(
+            y[1:], np.column_stack([np.ones(119), lagged]), max_breaks=5, trim=0.15, alpha=0.05
+        )
+        assert r.partitions == base.partitions
+        assert [t.statistic for t in r.sup_f] == pytest.approx(
+            [t.statistic for t in base.sup_f], rel=1e-8
+        )
+    x = rng.normal(size=120)
+    with pytest.raises(ts.TimeSeriesInputError, match="rank deficient"):
+        ts.ols_newey_west(0.3 * x + rng.normal(size=120), 1e9 + x, lags=2)
+
+
 # --------------------------------------------------------------------------------------
 # CUSUM
 

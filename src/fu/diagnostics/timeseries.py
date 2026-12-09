@@ -112,7 +112,56 @@ def _check_varying(x: FloatArray, name: str) -> None:
             )
 
 
+def _scaled_for_rank(design: FloatArray) -> FloatArray | None:
+    """``design`` with its units removed, for a rank check; None if a column is zero.
+
+    When a column is a non-zero constant, every other column is centred first (which
+    leaves the rank unchanged: ``[1, x]`` and ``[1, x - mean x]`` span the same
+    space), then every column is divided by its norm. The rank of the result does not
+    depend on the units of any column or, beside a constant, on its level: a level of
+    1e8 that moves by 1 is not mistaken for the constant (ADR 0011, amendment for #25).
+    """
+    a = np.array(design, dtype=float, copy=True)
+    constant = [j for j in range(a.shape[1]) if np.ptp(a[:, j]) == 0 and a[0, j] != 0]
+    if constant:
+        for j in range(a.shape[1]):
+            if j not in constant:
+                a[:, j] -= a[:, j].mean()
+    norms = np.linalg.norm(a, axis=0)
+    if np.any(norms == 0):
+        return None
+    return np.asarray(a / norms)
+
+
+def _check_bp_rank(z: FloatArray) -> None:
+    """Bai-Perron's check of ``z``, made on ``z`` as its SSRs are computed.
+
+    :func:`_segment_ssr` centres every other column when ``z`` holds a constant, so the
+    rank is judged on that centred design with each column scaled to unit length
+    (:func:`_scaled_for_rank`): it does not depend on a column's units or, beside the
+    constant, its level (ADR 0011, amendment for #25). The message is
+    :func:`_check_full_rank`'s.
+    """
+    scaled = _scaled_for_rank(z)
+    # A zero column (the only case without a scaled design) is rank deficient as it is.
+    rank = int(np.linalg.matrix_rank(z if scaled is None else scaled))
+    if rank < z.shape[1]:
+        raise TimeSeriesInputError(
+            f"z is rank deficient (rank {rank} of {z.shape[1]} columns): a regressor is "
+            "constant or collinear with the others"
+        )
+
+
 def _check_full_rank(design: FloatArray, what: str) -> None:
+    """Refuse a design that is rank deficient as given, at numpy's default tolerance.
+
+    Every procedure that computes on its design as given checks it as given: the
+    tolerance is relative to the largest singular value, so a level far from zero in
+    its own units can be refused, and that is kept on purpose, because those
+    computations are not centred (a scale-free check let ``ols_newey_west`` on a level
+    1e9 from zero through to a NaN standard error). Bai-Perron's dates, computed on
+    centred columns, are checked by :func:`_check_bp_rank` instead.
+    """
     rank = int(np.linalg.matrix_rank(design))
     if rank < design.shape[1]:
         raise TimeSeriesInputError(
@@ -2021,8 +2070,14 @@ def _segment_ssr(y: FloatArray, z: FloatArray, h: int) -> FloatArray:
         zz = np.cumsum(zi[:, :, None] * zi[:, None, :], axis=0)[h - 1 :]
         zy = np.cumsum(zi * yi[:, None], axis=0)[h - 1 :]
         yy = np.cumsum(yi * yi)[h - 1 :]
-        eig = np.linalg.eigvalsh(zz)
-        singular = eig[:, 0] <= 1e-10 * eig[:, -1]
+        # The check is on the moment matrices scaled to unit diagonal, so it does not
+        # depend on the units of a column (ADR 0011, amendment for #25); the solve below
+        # is on the matrices as they are.
+        diag = np.einsum("tii->ti", zz)
+        safe = np.where(diag > 0, diag, 1.0)
+        root = np.sqrt(safe)
+        eig = np.linalg.eigvalsh(zz / (root[:, :, None] * root[:, None, :]))
+        singular = (eig[:, 0] <= 1e-10 * eig[:, -1]) | np.any(diag <= 0, axis=1)
         if np.any(singular):
             end = i + h - 1 + int(np.argmax(singular))
             raise TimeSeriesInputError(
@@ -2196,7 +2251,7 @@ def bai_perron(
         raise TimeSeriesInputError(
             f"{n} observations cannot hold {m_max + 1} segments of {h} (trimming {key})"
         )
-    _check_full_rank(zv, "z")
+    _check_bp_rank(zv)
     s = _segment_ssr(yv, zv, h)
     ssr0 = float(s[0, n - 1])
     if ssr0 <= 0:
