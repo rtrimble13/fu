@@ -292,7 +292,7 @@ the difference is recorded here; each is the owner's to revisit.
 
 ## Amendment 2026-12-09: what building the generic layer fixed
 
-Issues #12, #13 and #14 (EI-7.1 to 7.3), fu 0.9.0. Decisions 1 to 4 are built as
+Issues #12, #13 and #14 (EI-7.1 to 7.3), fu 0.10.0. Decisions 1 to 4 are built as
 `fu.diagnostics.timeseries`. Each item below is a choice this record left open, or a
 departure from it.
 
@@ -403,6 +403,19 @@ departure from it.
     residual gap on one series (the eighth figure of the statistic, the sixth of the
     p-value) is recorded in the test, not hidden by a tolerance.
 
-Not built, for a later issue if the macro layer needs it: a HAC-robust Bai-Perron,
-partial structural change, an automatic HAC bandwidth or bootstrap block length, the
-ADF quadratic trend and MacKinnon's tables for `N > 1`.
+Not built: a HAC-robust Bai-Perron (rtrimble13/fu#25, below), partial structural
+change, an automatic HAC bandwidth or bootstrap block length, the ADF quadratic trend
+and MacKinnon's tables for `N > 1`.
+
+**The owner's decisions, 2026-12-09.** The owner accepted every choice in this
+amendment and in the EI-7.4 amendment above, with two conditions:
+
+- **Bai-Perron is non-robust in v1, and says so.** Every `BaiPerronResult` carries
+  `robust=False` beside its stated assumptions, and a HAC-robust version is an issue
+  (rtrimble13/fu#25) to be built before any break date found in a macro series is acted
+  on.
+- **Published reference datasets may sit in tests.** The real-rate series (Garcia and
+  Perron 1996, as distributed with the R package mbreaks; its checksum matches the
+  package's own list) and statsmodels' bundled macro data reproduce published results.
+  They are public research data, neither vendor nor warehouse data, and are the one
+  exception to "fixtures are synthetic" (docs/test-strategy.md §9).

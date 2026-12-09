@@ -139,6 +139,13 @@ against its own output (`tests/test_diagnostics_timeseries.py`, ADR 0011):
   removed. Each is small (a few hundred samples) and seeded, so the file runs in
   seconds and gives the same answer every time.
 
+A published reference dataset may sit in a test when a published result is reproduced
+from it: the U.S. real interest rate of Garcia and Perron (1996), as distributed with the
+R package mbreaks (`data/real.csv`, its MD5 checked against the package's own list), and
+statsmodels' bundled macro data. They are public research data, not vendor or warehouse
+data, and are the one exception to "fixtures are synthetic", accepted by the owner on
+2026-12-09 (ADR 0011). A fixture standing for warehouse data is still synthetic.
+
 When a reference does not match, the test records why (Stata's single-precision data,
 for one) rather than widening a tolerance until it passes. A seeded procedure is run
 twice with the same seed and must give identical results, and with another seed must

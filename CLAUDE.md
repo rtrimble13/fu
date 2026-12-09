@@ -27,7 +27,8 @@ feature. When in doubt, refuse and explain.
 | Diagnostics and the analysis library | M8 | **built** (0.5.0); portfolio exposures (0.6.0) |
 | Manifest contract version 2 (`market_cap` in exposure files) | — | **built** (0.6.0) |
 | Factor lifecycle commands, the add-factor and retire-factor skills, runbooks | M10 (fu's part) | **built** (0.8.0); an end-to-end run on a real factor is open |
-| Generic time-series diagnostics (`fu.diagnostics.timeseries`) | EI-7.1 to 7.3 | **built** (0.9.0); the macro layer and `fu macro` are not started |
+| Indicator read through `duk` and its leakage test (`fu.data`) | EI-7.4 | **built** (0.9.0); needs fafnir 3.31.0 for this read only |
+| Generic time-series diagnostics (`fu.diagnostics.timeseries`) | EI-7.1 to 7.3 | **built** (0.10.0); the macro layer and `fu macro` are not started |
 
 Keep this table current. `ROADMAP.md` has the detail.
 
@@ -176,7 +177,8 @@ amendment).
 - **Stay inside the budgets** in `docs/performance-budgets.md`: process history in date
   chunks; never hold a full exposure history in memory.
 - **Never commit real warehouse data, run artifacts or credentials.** Fixtures are
-  synthetic.
+  synthetic. The one exception is a published reference dataset that a test uses to
+  reproduce a published result (`docs/test-strategy.md` §9, accepted 2026-12-09).
 - **Ask before** publishing a model version (`fu model publish --yes`), promoting one,
   any full-history load, a hard purge (fafnir's, never fu's), anything that changes a
   published model version, and any change to the manifest contract.
@@ -191,6 +193,6 @@ amendment).
   point-in-time rules, industries, the v1 factor set, data in and artifacts out, the
   risk model, diagnostics and analysis, versioning and lifecycle, agent operability,
   and, accepted at the Economic Indicators Gate B (2026-12-06), indicator diagnostics
-  (the generic time-series layer built in 0.9.0, ADR 0011's amendment of 2026-12-09)
+  (the generic time-series layer built in 0.10.0, ADR 0011's amendment of 2026-12-09)
   and the business-cycle regime model (ROADMAP.md, Economic Indicators; not built).
 - `docs/methodology.md`, `docs/test-strategy.md`, `docs/performance-budgets.md`.

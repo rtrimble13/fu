@@ -2,7 +2,7 @@
 
 > **Draft, updated 2026-12-09.** Sections 3 to 6 describe the exposure engine as built in
 > fu 0.2.0 (milestone M4), and section 10's time-series diagnostics the generic layer as
-> built in fu 0.9.0; the rest states what the accepted ADRs commit to and is built
+> built in fu 0.10.0; the rest states what the accepted ADRs commit to and is built
 > in later milestones. It is completed, with measured start dates, the final industry
 > list and worked examples, in milestone M12. Where this draft and an ADR disagree, the
 > ADR governs.
@@ -261,7 +261,7 @@ diagnostics configuration, outside the model's hash and inside the run's identit
 
 ### Time-series diagnostics (the generic layer)
 
-`fu.diagnostics.timeseries` (fu 0.9.0) is the time-series inference the macro
+`fu.diagnostics.timeseries` (fu 0.10.0) is the time-series inference the macro
 diagnostics need ([ADR 0011](adr/0011-indicator-diagnostics-in-two-layers.md), decisions
 1 to 4, and its amendment of 2026-12-09). Like `fu.diagnostics.regression` it takes arrays,
 returns statistics and imports nothing else from fu; it is written on numpy and scipy, and
