@@ -2363,6 +2363,12 @@ def _robust_f(
     bandwidths: list[float] = []
     if opts.regime_variances:
         for a, e in segments:
+            if not np.any(resid[a:e]):
+                raise TimeSeriesInputError(
+                    f"the regime of observations {a}..{e - 1} is fitted exactly (y is "
+                    "constant in it, or z fits it); its long-run variance is undefined, so "
+                    "the robust F statistic is too"
+                )
             omega, bw = _hac(z[a:e] * resid[a:e, None], opts.prewhiten)
             middles.append((e - a) * omega)
             bandwidths.append(bw)

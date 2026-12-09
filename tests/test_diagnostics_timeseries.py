@@ -1167,6 +1167,12 @@ def test_robust_bai_perron_refuses_unstated_options_and_undefined_variances() ->
     assert plain.regime_variances is False and plain.sup_f[0].bandwidths == ()
     with pytest.raises(ts.TimeSeriesInputError, match="by two to prewhiten"):
         _robust(y[:20], np.ones((20, 1)), max_breaks=1, trim=0.10)
+    # A regime fitted exactly (a series flat for a stretch the dates isolate) has no
+    # long-run variance; the non-robust tests are defined there and still run.
+    flat = np.r_[np.zeros(30), np.random.default_rng(30).normal(3.0, 1.0, size=70)]
+    assert ts.bai_perron(flat, ones, max_breaks=1, trim=0.15, alpha=0.05).partitions == ((30,),)
+    with pytest.raises(ts.TimeSeriesInputError, match="observations 0..29 is fitted exactly"):
+        _robust(flat, ones, max_breaks=1)
     # A unit root in the scores' AR(1) or prewhitening VAR(1) leaves the bandwidth or
     # the recolouring undefined.
     with pytest.raises(ts.TimeSeriesInputError, match="unit root"):

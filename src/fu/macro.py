@@ -472,7 +472,8 @@ def series(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """The indicators' own properties (decision 15): ADF, KPSS, the AR(1) half-life,
-    Bai-Perron breaks (non-robust, labelled) and, with ``nber``, Harding-Pagan
+    Bai-Perron breaks (HAC-robust, with the non-robust result beside them as a labelled
+    secondary result) and, with ``nber``, Harding-Pagan
     concordance with NBER's dates (ex post). Real time and latest are on the month-end
     grid; as of a date is the native grid, the only one fafnir serves as of a date."""
     target = prepare_out(out)
@@ -541,6 +542,7 @@ def series(
     rows_out: list[dict[str, Any]] = []
     breaks_out: list[dict[str, Any]] = []
     conc_out: list[dict[str, Any]] = []
+    brk_by: dict[str, dict[str, Any]] = {}
     for s in specs:
         vals, vs, db = per_key[s.key]
         sample = mm.contiguous_sample(vals.notna(), f"{s.key}")
@@ -548,6 +550,7 @@ def series(
         shares = mm.observation_shares(vs, db, sample, [s.key])
         props = mm.series_properties(s.key, y)
         brk = mm.series_breaks(s.key, y, sample)
+        brk_by[s.key] = brk
         row = {
             "indicator": s.key,
             "sample_start": sample[0],
@@ -556,7 +559,11 @@ def series(
             **props,
             "n_breaks": brk["n_breaks"],
             "breaks_robust": brk["robust"],
+            "breaks_options": json.dumps(brk["options"], sort_keys=True),
             "breaks_label": brk["label"],
+            "n_breaks_secondary": brk["secondary"]["n_breaks"],
+            "breaks_secondary_robust": brk["secondary"]["robust"],
+            "breaks_secondary_label": brk["secondary"]["label"],
             "read_mode": label,
             "lag_rule_included": include_lag_rule,
             "sample": mm.IN_SAMPLE,
@@ -566,18 +573,20 @@ def series(
             "dated_by_rule_share": shares["dated_by_rule_share"],
         }
         rows_out.append(row)
-        for d in brk["break_dates"]:
-            breaks_out.append(
-                {
-                    "indicator": s.key,
-                    "break_date": d,
-                    "n_breaks": brk["n_breaks"],
-                    "sup_f_1": brk["sup_f_1"],
-                    "sup_f_1_critical": brk["sup_f_1_critical"],
-                    "robust": brk["robust"],
-                    "label": brk["label"],
-                }
-            )
+        for result, b in (("primary", brk), ("secondary", brk["secondary"])):
+            for d in b["break_dates"]:
+                breaks_out.append(
+                    {
+                        "indicator": s.key,
+                        "result": result,
+                        "break_date": d,
+                        "n_breaks": b["n_breaks"],
+                        "sup_f_1": b["sup_f_1"],
+                        "sup_f_1_critical": b["sup_f_1_critical"],
+                        "robust": b["robust"],
+                        "label": b["label"],
+                    }
+                )
         if labels is not None:
             lab = labels.values.iloc[:, 0].reindex(sample)
             if lab.isna().any():
@@ -593,6 +602,7 @@ def series(
         breaks_out,
         columns=[
             "indicator",
+            "result",
             "break_date",
             "n_breaks",
             "sup_f_1",
@@ -611,9 +621,19 @@ def series(
         "indicators": [s.key for s in specs],
         "specification": mm.SERIES_SPEC,
         "breaks": {
-            "robust": False,
-            "label": mm.BREAKS_NOT_ROBUST,
+            "robust": True,
+            "options": mm.BREAKS_OPTIONS,
+            "label": mm.BREAKS_ROBUST,
             "found": {r["indicator"]: r["n_breaks"] for r in rows_out},
+            "by_indicator": {
+                k: {x: v for x, v in b.items() if x != "secondary"} for k, b in brk_by.items()
+            },
+            "secondary": {
+                "robust": False,
+                "label": mm.BREAKS_SECONDARY,
+                "found": {r["indicator"]: r["n_breaks_secondary"] for r in rows_out},
+                "by_indicator": {k: b["secondary"] for k, b in brk_by.items()},
+            },
         },
         "concordance": None
         if labels is None
@@ -636,7 +656,13 @@ def series(
     }
     prov = _provenance("series", parameters, indicators=reads_prov)
     lines = _header("Indicator properties", summary)
-    lines += ["", f"Breaks: {mm.BREAKS_NOT_ROBUST}.", ""]
+    lines += [
+        "",
+        f"Breaks: {mm.BREAKS_ROBUST}.",
+        "",
+        f"Breaks, `n_breaks_secondary`: {mm.BREAKS_SECONDARY}.",
+        "",
+    ]
     lines += _md_table(
         table,
         [
@@ -647,6 +673,7 @@ def series(
             "ar1_rho",
             "half_life",
             "n_breaks",
+            "n_breaks_secondary",
             "lag_rule_share",
             "dated_by_rule_share",
         ],

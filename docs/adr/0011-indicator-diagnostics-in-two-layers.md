@@ -588,3 +588,126 @@ Still open after this amendment: the HAC-robust Bai-Perron (rtrimble13/fu#25), w
 comes before any break date is acted on; and EI-7.7 (rtrimble13/fu#18), the first macro
 diagnostics on the warehouse and the owner's review. Nothing here has run on warehouse
 data: the commands are tested on synthetic fixtures and a stand-in for duk.
+
+## Amendment 2026-12-09: the robust Bai-Perron (#25)
+
+Issue rtrimble13/fu#25, fu 0.12.0. It builds what the generic-layer amendment's item 12
+left out and the owner made a condition of acting on any break date, settles the rank
+check that the EI-7.5 and 7.6 amendment's item 1 left open, and swaps the call in
+`fu macro series`. Where Bai and Perron's papers leave a detail open, Perron's own code
+decides it: the R package mbreaks 1.0.1 (`R/Test.R`, `R/Variance.R`, `R/Utilities.R`,
+`R/Procedures.R`, `R/mdl.R`), read as a reference and not run; nothing of it is copied.
+
+1. **A second function, not an argument.** `bai_perron_robust(y, z, *, max_breaks, trim,
+   alpha, prewhiten, regime_variances, kernel, bandwidth)` sits beside `bai_perron`,
+   whose signature, arithmetic and results are unchanged bit for bit (one shared core;
+   checked on 35 inputs, the real rate among them, and by every earlier test). Every
+   option is a required keyword: none has a default (decision 1). The result is the same
+   `BaiPerronResult`, with `robust=True` and the options recorded in `prewhiten`,
+   `regime_variances`, `kernel` and `bandwidth_rule`; each `BreakTest` records the
+   bandwidths behind its statistic (empty when not robust).
+2. **The dates come from the SSR; only the tests change.** The partitions, the dates and
+   the sequential procedure are `bai_perron`'s global SSR minimizers, and each robust F
+   is evaluated at them, as Perron's `dotest` and `doseqtests` do (the F is not
+   maximized over dates). supF(l+1 | l) takes, in each segment of the `l`-break
+   partition at least `2h` long, the segment's one-break SSR minimizer and forms the
+   robust F on that segment alone, as `spflp1` does; where no segment can hold a break
+   the statistic is None (Perron prints 0).
+3. **The statistic.** With `delta` the regimes' OLS coefficients, `R` their successive
+   differences and `V = (Zbar'Zbar)^-1 H (Zbar'Zbar)^-1`, `H` block diagonal in
+   `T_j Omega_j`: `F = (T - (k + 1) q) / (T k) (R delta)' (R V R')^-1 (R delta)`
+   (`pftest`, `pvdel` with `p = 0`). The division by `k` is the non-robust supF(k)'s
+   (item 12 of the generic-layer amendment), so the same tables apply.
+4. **Kernel and bandwidth.** The quadratic-spectral kernel over every lag (`kern`,
+   `jhatpr`; Andrews 1991), with the long-run covariance divided by `T - q` (`jhatpr`'s
+   small-sample factor). The bandwidth is Andrews' (1991) AR(1) plug-in for that kernel,
+   `1.3221 (alpha(2) T)^(1/5)`, as `bandw` computes it: each column of the scores an
+   AR(1) without a constant, innovation variance `SSR / (T - 1)`, every column weighted
+   equally (the constant's score included). `kernel` and `bandwidth` take one value
+   each, `"quadratic-spectral"` and `"andrews-ar1"`; they are arguments so a later rule
+   is a stated choice, not a silent change. Two numerical details are fu's: the kernel's
+   Taylor series below `6 pi x / 5 = 1e-3`, where the closed form cancels, and a weight
+   of zero for every lag when the bandwidth is exactly zero (the kernel's limit). An
+   AR(1) coefficient within 1e-8 of 1 is refused.
+5. **Prewhitening** (Andrews and Monahan 1992, `correct`): a VAR(1) without a constant,
+   fitted equation by equation (by least squares here, by normal equations in Perron's
+   code; they agree to rounding), the kernel estimate of its residuals with their own
+   bandwidth, recoloured by `(I - B)^-1`. Andrews and Monahan's bound on `B`'s
+   eigenvalues (0.97) is not applied, as in Perron's code; an eigenvalue within 1e-8 of
+   1 is refused. Prewhitening needs a minimum segment of `q + 2` observations.
+6. **Heterogeneity.** `regime_variances=True` estimates the long-run covariance regime
+   by regime (`hetvar = 1`); `False` estimates one over the whole sample from the
+   alternative's residuals, weighted by the regimes' shares (`hetvar = 0`, `pvdel`'s
+   `kron(lambda, hac)`). mbreaks' vignette says `hetvar = 0` "is not allowed" with
+   `robust = 1`, but its code computes it and it is well defined, so it is built and
+   stated; the macro layer uses `True`. The moment matrices are always the regime's own
+   (`hetdat = 1`): Perron's code returns zeros with a warning for `hetdat = 0` with
+   `robust = 1`, so it is not an option. `hetq` and `hetomega` concern confidence
+   intervals for the dates, which are not built. A regime fitted exactly (its residuals
+   all zero) is refused, naming its observations: its long-run variance is undefined.
+7. **What `z` may hold.** No lagged dependent variable: with serially correlated errors
+   its coefficient is inconsistent, and Perron's documentation of `robust` says not to.
+   The statistics are invariant to an affine change of `y` when `z` holds a constant,
+   not to a linear change of `z`'s columns (the bandwidth weights each score column
+   equally). Because the HAC sandwich is computed on `z` as given, the robust path also
+   checks `z` as given (item 10).
+8. **Size, as measured.** On a stationary AR(1) with `rho = 0.5` and no break, supF(1) at
+   5% with Perron's defaults rejected 7.4% of 1000 seeded series at `T = 360`, 7.0% of
+   600 at `T = 480` and 13.7% of 1000 at `T = 120` (9.9% with independent errors at
+   `T = 120`); the non-robust test rejected 50% and more. The test held in the suite
+   (300 series at `T = 360`, issue criterion 3) is within its binomial bound (25 against
+   28; other seeds gave 16 and 18), and the non-robust test over-rejects on the same
+   series (171). The robust test is oversized in short samples, far less than the test it
+   replaces; no small-sample correction is applied. *Open:* whether to add one, or a
+   stricter level, for the macro layer's shorter series.
+9. **References, and criterion 2 open.** The robust path reproduces Perron's code: mbreaks'
+   vignette prints, for the real rate with `mdl()`'s defaults (prewhitened, `hetvar = 1`,
+   trimming 0.15, five breaks), supF(1..5) = 57.906, 43.014, 33.323, 24.771, 18.326 and
+   supF(l+1 | l) = 57.906, 33.927, 14.725, 0.033, and fu matches every figure to its
+   three decimals (a test holds them, labelled as the package's output). statsmodels,
+   test-only, is the reference for what it covers: the kernel-weighted sum of
+   autocovariances (`S_hac_simple`, given Andrews' weights), the AR(1) and VAR(1) fits;
+   it has no quadratic-spectral kernel, no Andrews bandwidth and no recolouring. The
+   Wald statistic is also written out in the tests for `q = 2` under every option.
+   **Issue criterion 2 is open:** Bai and Perron's (2003a) published robust statistics
+   for the real rate could not be read in the session that built this, so the
+   comparison with the paper's table is pending; no value from it is in the code or the
+   tests. On the real rate fu gives, at 5%: UDmax 57.906 and WDmax 57.906 (critical
+   values 8.88 and 9.91), three breaks by the sequential tests, at indices 24, 47 and
+   79 (the last quarters of their regimes 1966Q4, 1972Q3 and 1980Q3), the same dates as
+   the non-robust global minimizer with three breaks.
+10. **The rank check.** The EI-7.5 and 7.6 amendment's item 1 found that a level far from
+    zero in its own units was refused as rank deficient. It was real: numpy's
+    `matrix_rank` on `z` as given, with a tolerance relative to the largest singular
+    value, refuses `[1, 1e8 + x]`. Bai-Perron's segment sums of squares are computed on
+    columns centred beside the constant, so its check is now made there, each column
+    scaled to unit length, and the segment-wise check is on the moment matrices scaled to
+    unit diagonal: neither depends on a column's units or level. The generic check used
+    by Newey-West, Hodrick, ADF, Granger and CUSUM is unchanged, on purpose: those
+    compute on the design as given, and a scale-free check let `ols_newey_west` on a
+    regressor 1e9 from zero through to a NaN standard error. Only refusals changed.
+11. **The macro layer.** `fu macro series` reports the robust Bai-Perron of a **mean
+    shift** in each series (`z` a constant), with Perron's defaults for the robust
+    tests, the ones Bai and Perron use for the real rate (`mdl()`: `robust = 1`,
+    `prewhit = 1`, `hetvar = 1`, `hetdat = 1`): prewhitened, regime variances, the
+    quadratic-spectral kernel and Andrews' bandwidth; trimming 0.15, at most five
+    breaks, the sequential tests at 5%, as before. The model is no longer the series on
+    its own lag, because item 7 rules that out; the persistence is the HAC covariance's
+    to absorb. The options are recorded in the specification, in every result, and in
+    the series table (`breaks_options`); the label states them and no longer says the
+    dates are not to be acted on. The 0.11.0 result, the non-robust tests on a constant
+    and the own lag, is kept beside it as a **secondary** result, labelled "secondary,
+    not robust" in the summary, the series table (`n_breaks_secondary`) and the breaks
+    table (`result` is `primary` or `secondary`), for comparison and never in its place:
+    the two specifications ask different questions, and the gap between them shows how
+    much of the non-robust result was serial correlation. The series is no longer
+    standardized before either call: item 10 made that unnecessary, and the dates and
+    statistics do not depend on the units.
+12. **Nothing else moves.** No runtime dependency (statsmodels' `VAR` and
+    `sandwich_covariance` are used by tests only), no exit code, no model hash, no
+    golden output. Determinism holds: the robust path draws nothing at random.
+
+Still open after this amendment: issue criterion 2, the comparison with Bai and Perron's
+(2003a) published robust statistics for the real rate (item 9); whether the macro layer
+needs a small-sample correction (item 8); and EI-7.7 (rtrimble13/fu#18). Nothing here
+has run on warehouse data.

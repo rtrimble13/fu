@@ -418,13 +418,20 @@ studentized by Newey-West at the same lags. The seed, mean block length and numb
 resamples are required and recorded.
 
 **Series** (`fu macro series`). Each indicator's ADF (constant; lags by AIC up to
-`12 (n/100)^(1/4)`), KPSS (constant, `l4`), AR(1) half-life, Bai-Perron breaks on a
-constant and its own lag (trimming 0.15, at most five breaks, 5%; the series
-standardized first, which leaves dates and F statistics unchanged), and, with `--nber`,
-Harding and Pagan's concordance of the state `value < 0` with NBER's months, labelled ex
-post. The breaks are not HAC-robust and every result says so: no break date is to be
-acted on until rtrimble13/fu#25 is built. Real time and latest are on the month-end grid;
-as of a date is the native grid, the only one fafnir serves as of a date.
+`12 (n/100)^(1/4)`), KPSS (constant, `l4`), AR(1) half-life, Bai-Perron breaks, and,
+with `--nber`, Harding and Pagan's concordance of the state `value < 0` with NBER's
+months, labelled ex post. The breaks reported are the HAC-robust ones
+(`bai_perron_robust`, fu 0.12.0) of a mean shift in the series, trimming 0.15, at most
+five breaks, the sequential tests at 5%, with Perron's defaults for the robust tests:
+prewhitened, long-run variances by regime, the quadratic-spectral kernel and Andrews'
+AR(1) bandwidth, every option stated with the result. The model is a mean shift, not
+the series on its own lag, because the robust option is not for a lagged dependent
+variable; the persistence is left to the HAC covariance. Beside them, labelled
+secondary and never in their place, are the non-robust breaks of the series on a
+constant and its own lag (the 0.11.0 specification), for comparison. The series is not
+standardized: the dates and F statistics do not depend on its units. Real time and
+latest are on the month-end grid; as of a date is the native grid, the only one fafnir
+serves as of a date.
 
 **What every result states.** Its read mode (real time, as of `T`, latest (revised)),
 whether `lag_rule` values were included before their `realtime_start`, in-sample or

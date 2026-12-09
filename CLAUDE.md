@@ -29,7 +29,8 @@ feature. When in doubt, refuse and explain.
 | Factor lifecycle commands, the add-factor and retire-factor skills, runbooks | M10 (fu's part) | **built** (0.8.0); an end-to-end run on a real factor is open |
 | Indicator read through `duk` and its leakage test (`fu.data`) | EI-7.4 | **built** (0.9.0); needs fafnir 3.31.0 for this read only |
 | Generic time-series diagnostics (`fu.diagnostics.timeseries`) | EI-7.1 to 7.3 | **built** (0.10.0) |
-| Macro diagnostics (`fu.diagnostics.macro`) and `fu macro series\|betas\|predict\|premia`; the factor-return read | EI-7.5, 7.6 | **built** (0.11.0); factor returns through duk need fafnir 3.22.2; the robust Bai-Perron (#25) and the first run on the warehouse (EI-7.7) are open |
+| Macro diagnostics (`fu.diagnostics.macro`) and `fu macro series\|betas\|predict\|premia`; the factor-return read | EI-7.5, 7.6 | **built** (0.11.0); factor returns through duk need fafnir 3.22.2; the first run on the warehouse (EI-7.7) is open |
+| HAC-robust Bai-Perron (`bai_perron_robust`), reported by `fu macro series` | #25 | **built** (0.12.0); the comparison with Bai and Perron's (2003a) published robust statistics is pending |
 
 Keep this table current. `ROADMAP.md` has the detail.
 

@@ -7,6 +7,35 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+The HAC-robust Bai-Perron (rtrimble13/fu#25; ADR 0011, amendment for #25). It changes
+the break dates and statistics `fu macro series` reports, so it is a minor release; no
+model hash moves and the golden outputs are unchanged.
+
+- `fu.diagnostics.timeseries.bai_perron_robust`: Bai and Perron's (2003a) robust tests,
+  as Perron's own code computes them, for a pure structural change model. supF(k),
+  UDmax, WDmax and the sequential supF(l+1 | l) are Wald statistics on the regimes'
+  coefficient differences with a HAC long-run covariance (quadratic-spectral kernel,
+  Andrews' AR(1) plug-in bandwidth, optional VAR(1) prewhitening and recolouring,
+  long-run covariances by regime or over the sample), at the same global SSR minimizers
+  as `bai_perron`, scaled so the same tables apply. Every option is a required
+  argument, recorded on the result with `robust=True`; each test records its
+  bandwidths. On the real rate it reproduces mbreaks' printed output to every decimal
+  shown; the comparison with Bai and Perron's published robust table is still open.
+- `bai_perron` is unchanged, bit for bit, but for its rank check, which is now made on
+  the centred, column-scaled design its sums of squares are computed on: a regressor
+  far from zero in its own units, or in tiny units, is no longer refused as rank
+  deficient. The other procedures' rank check is unchanged.
+- `fu macro series` reports the robust breaks of a mean shift in each series, with
+  Perron's defaults (prewhitened, regime variances), and states the options in the
+  summary, the series table (`breaks_options`) and every label; the dates are no longer
+  marked as not to be acted on. The 0.11.0 non-robust result (the series on its own
+  lag) is kept beside it, labelled secondary: `n_breaks_secondary`,
+  `breaks_secondary_robust`, `breaks_secondary_label`, a `result` column in the breaks
+  table, and `summary.breaks.secondary`. The series is no longer standardized first.
+- Measured size: with Perron's defaults on a stationary AR(1) (rho 0.5, no break),
+  supF(1) at 5% rejects about 7% of series of 360 to 480 months and 14% of 120, against
+  50% and more for the non-robust test (ADR 0011, amendment for #25, item 8).
+
 ## [0.11.0] - 2026-12-09
 
 EI-7.5 and 7.6: the macro diagnostics and the `fu macro` commands (ADR 0011, amendment

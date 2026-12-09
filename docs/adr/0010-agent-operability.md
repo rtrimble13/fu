@@ -146,7 +146,7 @@ with its amendment for EI-7.5 and 7.6.
 
    | Command | As built |
    |---|---|
-   | `fu macro series --indicators C:T,... (--real-time \| --latest \| --as-of D) [--nber USREC\|USRECM]` | the indicators' own properties: ADF, KPSS, AR(1) half-life, Bai-Perron breaks (not robust, and labelled so), NBER concordance (ex post) |
+   | `fu macro series --indicators C:T,... (--real-time \| --latest \| --as-of D) [--nber USREC\|USRECM]` | the indicators' own properties: ADF, KPSS, AR(1) half-life, Bai-Perron breaks (HAC-robust since 0.12.0, options stated; the non-robust ones beside them, labelled secondary), NBER concordance (ex post) |
    | `fu macro betas --indicators C:T,... (--artifact RUN ... \| --model NAME@VERSION) [--factors F,...] --lags L --window M [--securities] --seed N --block-length B --n-boot K` | factor betas, rolling and whole-sample, raw and shrunk; with `--securities` (artifacts only) candidate security betas with coverage, dispersion and collinearity |
    | `fu macro predict --indicators C:T,... (--artifact ... \| --model ...) --horizons H,... --se newey-west\|hodrick --lags L --min-window M [--compare-revised] --seed N --block-length B --n-boot K` | predictive regressions, in and out of sample; with `--compare-revised`, the same on latest values and the differences |
    | `fu macro premia (--label-rule F \| --nber USREC\|USRECM \| --regime-artifact RUN ...) (--artifact ... \| --model ...) --lags L --seed N --block-length B --n-boot K` | mean factor returns by state and their difference |
