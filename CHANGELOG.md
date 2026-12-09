@@ -7,6 +7,8 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-09
+
 The HAC-robust Bai-Perron (rtrimble13/fu#25; ADR 0011, amendment for #25). It changes
 the break dates and statistics `fu macro series` reports, so it is a minor release; no
 model hash moves and the golden outputs are unchanged.
