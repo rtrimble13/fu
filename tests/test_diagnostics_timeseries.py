@@ -3,8 +3,8 @@
 ADR 0011, decisions 1 to 4. Every procedure is checked against a value computed
 elsewhere: a published table or example, another program's output recorded with its
 source (Stata, R, gretl), or statsmodels, which is a test-only dependency (Gate B,
-2026-12-06) and the independent reference for HAC, ADF, KPSS and
-Granger. Procedures statsmodels does not cover are checked
+2026-12-06) and the independent reference for HAC, ADF, KPSS, Granger
+and Benjamini-Hochberg. Procedures statsmodels does not cover are checked
 against a published value where one can be reproduced, against an independent
 implementation written here from the paper's formula, and by seeded simulations with
 a known truth. Its import isolation is tested in ``test_stubs.py``.
@@ -26,6 +26,7 @@ from fu.diagnostics import timeseries as ts
 
 sm = pytest.importorskip("statsmodels.api")
 from statsmodels.datasets import macrodata  # noqa: E402
+from statsmodels.stats.multitest import multipletests  # noqa: E402
 from statsmodels.tsa.stattools import adfuller, grangercausalitytests, kpss  # noqa: E402
 
 
@@ -376,6 +377,262 @@ def test_granger_matches_statsmodels(macro: dict[str, np.ndarray], lags: int) ->
 
 
 # --------------------------------------------------------------------------------------
+# Forecast evaluation
+
+
+def test_campbell_thompson_by_hand() -> None:
+    y = np.array([0.02, -0.01, 0.03, 0.01, -0.02, 0.04, 0.00])
+    f = np.array([np.nan, np.nan, 0.01, 0.015, 0.0, 0.02, 0.01])
+    r = ts.campbell_thompson(y, f, first=2, lags=0)
+    means = [y[:t].mean() for t in range(2, 7)]
+    num = sum((y[t] - f[t]) ** 2 for t in range(2, 7))
+    den = sum((y[t] - means[t - 2]) ** 2 for t in range(2, 7))
+    assert r.r2_oos == pytest.approx(1 - num / den, rel=1e-12)
+    assert r.n_obs == 5 and r.first == 2
+
+
+@pytest.mark.parametrize("lags", [0, 2])
+def test_clark_west_is_the_hac_t_ratio_of_the_adjusted_differential(lags: int) -> None:
+    """Clark and West (2007), eq. (2.1)-(2.2), against statsmodels' Newey-West regression
+    of the adjusted differential on a constant (with the n/(n-k) factor fu applies)."""
+    rng = np.random.default_rng(9)
+    y = rng.normal(size=120)
+    restricted = 0.1 * rng.normal(size=120)
+    unrestricted = 0.4 * y + 0.5 * rng.normal(size=120)
+    r = ts.clark_west(y, restricted, unrestricted, lags=lags)
+    f = (y - restricted) ** 2 - ((y - unrestricted) ** 2 - (restricted - unrestricted) ** 2)
+    ref = sm.OLS(f, np.ones(120)).fit(
+        cov_type="HAC", cov_kwds={"maxlags": lags, "use_correction": True}
+    )
+    assert r.statistic == pytest.approx(float(ref.tvalues[0]), rel=1e-11)
+    assert r.p_value == pytest.approx(stats.norm.sf(float(ref.tvalues[0])), rel=1e-11)
+
+
+def _diebold_mariano_by_loops(e1: list[float], e2: list[float], h: int) -> float:
+    """Diebold and Mariano (1995) eq. (8) with Harvey, Leybourne and Newbold (1997) eq. (9)."""
+    d = [a * a - b * b for a, b in zip(e1, e2, strict=True)]
+    t = len(d)
+    mean = sum(d) / t
+
+    def gamma(k: int) -> float:
+        return sum((d[i] - mean) * (d[i - k] - mean) for i in range(k, t)) / t
+
+    v = gamma(0) + 2 * sum(gamma(k) for k in range(1, h))
+    dm = mean / math.sqrt(v / t)
+    return dm * math.sqrt((t + 1 - 2 * h + h * (h - 1) / t) / t)
+
+
+@pytest.mark.parametrize("h", [1, 3])
+def test_diebold_mariano_matches_the_formula_written_out(h: int) -> None:
+    rng = np.random.default_rng(10)
+    y = rng.normal(size=80)
+    f1 = 0.3 * y + rng.normal(size=80)
+    f2 = 0.6 * y + rng.normal(size=80)
+    r = ts.diebold_mariano(y, f1, f2, horizon=h, loss="squared")
+    expected = _diebold_mariano_by_loops(list(y - f1), list(y - f2), h)
+    assert r.statistic == pytest.approx(expected, rel=1e-12)
+    assert r.p_value == pytest.approx(2 * stats.t.sf(abs(expected), 79), rel=1e-12)
+    assert r.lags == h - 1 and r.n_obs == 80
+
+
+def test_diebold_mariano_refuses_a_negative_variance() -> None:
+    # absolute errors alternate, so d_t = +1, -1, +1, ...: gamma_0 + 2 gamma_1 < 0
+    y = np.zeros(20)
+    f1 = np.tile([1.0, 0.0], 10)
+    f2 = np.tile([0.0, 1.0], 10)
+    with pytest.raises(ts.TimeSeriesInputError, match="not positive"):
+        ts.diebold_mariano(y, f1, f2, horizon=2, loss="absolute")
+
+
+# --------------------------------------------------------------------------------------
+# Harding-Pagan concordance
+
+
+def test_concordance_by_hand_and_harding_pagans_identity() -> None:
+    """Harding and Pagan (2002): C = 1 + 2 rho sd_x sd_y + 2 m_x m_y - m_x - m_y."""
+    sx = np.array([1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1], dtype=float)
+    sy = np.array([1, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 1], dtype=float)
+    r = ts.concordance(sx, sy, lags=0)
+    agree = sum(int(a == b) for a, b in zip(sx, sy, strict=True))
+    assert r.concordance == pytest.approx(agree / 12, rel=1e-15)
+    mx, my = sx.mean(), sy.mean()
+    identity = 1 + 2 * r.correlation * sx.std() * sy.std() + 2 * mx * my - mx - my
+    assert r.concordance == pytest.approx(identity, rel=1e-12)
+    assert r.correlation == pytest.approx(np.corrcoef(sx, sy)[0, 1], rel=1e-12)
+
+
+def test_concordance_test_is_the_hac_t_ratio_of_the_standardized_regression() -> None:
+    rng = np.random.default_rng(12)
+    latent = np.cumsum(rng.normal(size=200))
+    sx = (latent > np.median(latent)).astype(float)
+    sy = (np.roll(latent, 3) + rng.normal(size=200) > np.median(latent)).astype(float)
+    r = ts.concordance(sx, sy, lags=6)
+    ref = sm.OLS(sy / sy.std(), sm.add_constant(sx / sx.std())).fit(
+        cov_type="HAC", cov_kwds={"maxlags": 6, "use_correction": True}
+    )
+    assert r.statistic == pytest.approx(float(ref.tvalues[1]), rel=1e-10)
+
+
+# --------------------------------------------------------------------------------------
+# Benjamini-Hochberg
+
+
+def test_benjamini_hochberg_reproduces_the_papers_example() -> None:
+    """Benjamini and Hochberg (1995), section 4: fifteen p-values from a study of
+    myocardial infarction; at q = 0.05 the procedure rejects the four smallest (where
+    Bonferroni rejects three)."""
+    p = np.array(
+        [0.0201, 0.0001, 0.0004, 0.0019, 0.0095, 0.0278, 0.0298, 0.0344, 0.0459, 0.3240]
+        + [0.4262, 0.5719, 0.6528, 0.7590, 1.000]
+    )
+    r = ts.benjamini_hochberg(p, q=0.05)
+    assert set(np.flatnonzero(r.rejected)) == {1, 2, 3, 4}
+    assert r.family_size == 15
+
+
+def test_benjamini_hochberg_matches_statsmodels() -> None:
+    p = np.random.default_rng(13).uniform(size=40) ** 3
+    ours = ts.benjamini_hochberg(p, q=0.1)
+    rejected, adjusted, *_ = multipletests(p, alpha=0.1, method="fdr_bh")
+    np.testing.assert_allclose(ours.adjusted_p_values, adjusted, rtol=1e-14)
+    assert np.array_equal(ours.rejected, rejected)
+
+
+def test_benjamini_hochberg_finds_planted_effects_and_controls_the_fdr() -> None:
+    """50 hypotheses, 5 with a true effect; 400 seeded families. FDR at most q m0 / m,
+    the bound Benjamini and Hochberg prove for independent tests."""
+    rng = np.random.default_rng(1995)
+    q, m, m1, reps = 0.10, 50, 5, 400
+    fdp, power = [], []
+    for _ in range(reps):
+        z = rng.normal(size=m)
+        z[:m1] += 4.0
+        r = ts.benjamini_hochberg(stats.norm.sf(z), q=q)
+        false = int(r.rejected[m1:].sum())
+        fdp.append(false / max(int(r.rejected.sum()), 1))
+        power.append(r.rejected[:m1].mean())
+    se = np.std(fdp) / math.sqrt(reps)
+    assert np.mean(fdp) <= q * (m - m1) / m + 3 * se
+    assert np.mean(power) > 0.9
+
+
+# --------------------------------------------------------------------------------------
+# Stationary bootstrap and Romano-Wolf
+
+
+def test_stationary_bootstrap_draws_blocks_of_the_stated_mean_length() -> None:
+    idx = ts.stationary_bootstrap_indices(500, block_length=8.0, n_boot=200, seed=4)
+    assert idx.shape == (200, 500) and idx.min() >= 0 and idx.max() < 500
+    continues = idx[:, 1:] == (idx[:, :-1] + 1) % 500
+    # a block continues with probability 1 - 1/8, plus a fresh start that happens to
+    # land on the next row (1/500)
+    expected = (1 - 1 / 8) + (1 / 8) / 500
+    assert continues.mean() == pytest.approx(expected, abs=0.005)
+
+
+def test_stationary_bootstrap_uses_only_its_seed() -> None:
+    a = ts.stationary_bootstrap_indices(100, block_length=5.0, n_boot=10, seed=7)
+    np.random.seed(1)  # the global state must not matter
+    b = ts.stationary_bootstrap_indices(100, block_length=5.0, n_boot=10, seed=7)
+    c = ts.stationary_bootstrap_indices(100, block_length=5.0, n_boot=10, seed=8)
+    assert np.array_equal(a, b) and not np.array_equal(a, c)
+
+
+def _ar1_panel(rng: np.random.Generator, n: int, k: int, phi: float) -> np.ndarray:
+    e = rng.normal(size=(n + 50, k))
+    out = np.zeros_like(e)
+    for t in range(1, n + 50):
+        out[t] = phi * out[t - 1] + e[t]
+    return out[50:]
+
+
+def test_romano_wolf_is_identical_for_one_seed_and_differs_for_another() -> None:
+    data = _ar1_panel(np.random.default_rng(14), 120, 4, 0.3)
+    kw = {"block_length": 6.0, "n_boot": 199, "alternative": "two-sided"}
+    a = ts.romano_wolf(data, ts.column_means, seed=1, **kw)  # type: ignore[arg-type]
+    b = ts.romano_wolf(data, ts.column_means, seed=1, **kw)  # type: ignore[arg-type]
+    c = ts.romano_wolf(data, ts.column_means, seed=2, **kw)  # type: ignore[arg-type]
+    assert np.array_equal(a.adjusted_p_values, b.adjusted_p_values)
+    assert np.array_equal(a.bootstrap_p_values, b.bootstrap_p_values)
+    assert not np.array_equal(a.adjusted_p_values, c.adjusted_p_values)
+    assert (a.seed, a.block_length, a.n_boot) == (1, 6.0, 199)
+
+
+def test_romano_wolf_matches_the_step_down_written_out() -> None:
+    """Romano and Wolf (2005), Algorithm 3.1, on the same bootstrap draws: at each step
+    the critical value is the bootstrap max over the hypotheses not yet rejected, and
+    the rejected set at level alpha must equal those with adjusted p-value <= alpha."""
+    rng = np.random.default_rng(15)
+    data = _ar1_panel(rng, 150, 6, 0.2) + np.array([0.5, 0.3, 0.2, 0.0, 0.0, -0.25])
+    seed, b_len, boots = 3, 5.0, 499
+    r = ts.romano_wolf(
+        data, ts.column_means, seed=seed, block_length=b_len, n_boot=boots, alternative="two-sided"
+    )
+    est, se = ts.column_means(data)
+    t = np.abs(est / se)
+    idx = ts.stationary_bootstrap_indices(150, block_length=b_len, n_boot=boots, seed=seed)
+    draws = np.array(
+        [np.abs((ts.column_means(data[i])[0] - est) / ts.column_means(data[i])[1]) for i in idx]
+    )
+    for alpha in (0.01, 0.05, 0.10, 0.20):
+        active = set(range(6))
+        rejected: set[int] = set()
+        while True:
+            if not active:
+                break
+            mx = draws[:, sorted(active)].max(axis=1)
+            new = {k for k in active if (1 + np.sum(mx >= t[k])) / (1 + boots) <= alpha}
+            if not new:
+                break
+            rejected |= new
+            active -= new
+        assert rejected == set(np.flatnonzero(r.adjusted_p_values <= alpha)), alpha
+    assert np.all(r.adjusted_p_values >= r.bootstrap_p_values)
+
+
+def test_romano_wolf_of_one_hypothesis_is_its_bootstrap_p_value() -> None:
+    data = np.random.default_rng(16).normal(size=(80, 1)) + 0.2
+    r = ts.romano_wolf(
+        data, ts.column_means, seed=5, block_length=1.0, n_boot=299, alternative="greater"
+    )
+    assert r.adjusted_p_values[0] == r.bootstrap_p_values[0]
+
+
+def test_romano_wolf_finds_a_planted_effect_and_controls_the_family_wise_error() -> None:
+    """Ten serially correlated series, one with a true mean of 0.5 (a third of its
+    long-run standard deviation); 120 seeded samples of 150 periods, 199 resamples
+    each. The family-wise error over the nine nulls must stay within a binomial bound
+    of 5%, and the effect be found."""
+    rng = np.random.default_rng(2005)
+    reps, n, k = 120, 150, 10
+    family_errors = found = 0
+    for rep in range(reps):
+        data = _ar1_panel(rng, n, k, 0.3)
+        data[:, 0] += 0.5
+        r = ts.romano_wolf(
+            data, ts.column_means, seed=rep, block_length=5.0, n_boot=199, alternative="two-sided"
+        )
+        family_errors += bool(np.any(r.adjusted_p_values[1:] <= 0.05))
+        found += bool(r.adjusted_p_values[0] <= 0.05)
+    assert family_errors <= _binomial_upper(reps, 0.05)
+    assert found >= 0.9 * reps
+
+
+def test_romano_wolf_refuses_a_degenerate_resample() -> None:
+    data = np.zeros((40, 2))
+    data[0] = 1.0  # a resample that misses row 0 has a zero standard error
+
+    def stat(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return ts.column_means(rows)
+
+    with pytest.raises(ts.TimeSeriesInputError, match="bootstrap resample"):
+        ts.romano_wolf(data, stat, seed=0, block_length=2.0, n_boot=99, alternative="two-sided")
+
+
+# --------------------------------------------------------------------------------------
+
+
+# --------------------------------------------------------------------------------------
 # Refusals: nothing returns a number on broken assumptions
 
 
@@ -392,6 +649,10 @@ def test_every_procedure_refuses_nans() -> None:
         lambda: ts.ar1(bad),
         lambda: ts.stambaugh(bad, y),
         lambda: ts.granger(y, bad, lags=1),
+        lambda: ts.campbell_thompson(bad, y, first=5, lags=0),
+        lambda: ts.clark_west(y, bad, y, lags=0),
+        lambda: ts.diebold_mariano(y, bad, y, horizon=1, loss="squared"),
+        lambda: ts.benjamini_hochberg(np.array([0.1, np.nan]), q=0.1),
     ]
     for call in calls:
         with pytest.raises(ts.TimeSeriesInputError, match="NaN"):
@@ -416,6 +677,8 @@ def test_constant_and_collinear_regressors_are_refused() -> None:
         ts.ar1(np.full(20, 3.0))
     with pytest.raises(ts.TimeSeriesInputError, match="constant"):
         ts.granger(y, np.full(50, 1.0), lags=2)
+    with pytest.raises(ts.TimeSeriesInputError, match="never changes"):
+        ts.concordance(np.ones(20), (rng.normal(size=20) > 0).astype(float), lags=1)
 
 
 def test_samples_too_short_for_their_lags_are_refused() -> None:
@@ -442,6 +705,10 @@ def test_unstated_or_untabulated_choices_are_refused() -> None:
         ts.adf(y, trend="c", lags="aic")
     with pytest.raises(ts.TimeSeriesInputError, match="trend"):
         ts.adf(y, trend="ctt", lags=1)  # type: ignore[arg-type]
+    with pytest.raises(ts.TimeSeriesInputError, match="seed"):
+        ts.stationary_bootstrap_indices(50, block_length=3.0, n_boot=10, seed=None)  # type: ignore[arg-type]
+    with pytest.raises(ts.TimeSeriesInputError, match="0 and 1"):
+        ts.concordance(np.array([0, 1, 2.0]), np.array([0, 1, 1.0]), lags=0)
 
 
 def test_results_say_what_they_are() -> None:
@@ -456,6 +723,9 @@ def test_results_say_what_they_are() -> None:
         ts.adf(y, trend="c", lags=2),
         ts.kpss(y, trend="c", lags=4),
         ts.granger(y, x, lags=2),
+        ts.clark_west(y, 0 * y, 0.1 * x, lags=0),
+        ts.diebold_mariano(y, x, 0 * y, horizon=1, loss="squared"),
+        ts.concordance((x > 0).astype(float), (y > 0).astype(float), lags=2),
     ]
     for r in results:
         assert r.distribution

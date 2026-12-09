@@ -21,8 +21,10 @@ What every function promises
 - **Nothing is defaulted that changes a number.** Lags, trend terms, horizons, trimming,
   significance levels, seeds and block lengths are keyword arguments the caller states.
   A lag rule is used only when named, and the result records the rule.
-- **It is deterministic.** No function touches a global random state; the same
-  arrays and arguments give the same result, bit for bit, on the same library versions.
+- **It is deterministic.** No function touches a global random state. The one that
+  resamples (:func:`romano_wolf`) takes an explicit seed and block length, and draws
+  from ``numpy.random.default_rng(seed)``; the same arrays and arguments give the same
+  result, bit for bit, on the same library versions.
 
 Alignment
 ---------
@@ -35,8 +37,11 @@ Catalogue
 ---------
 Inference: :func:`ols_newey_west`, :func:`ols_hodrick`, :func:`newey_west_lags`.
 Stationarity: :func:`adf`, :func:`kpss`. Persistence: :func:`ar1`, :func:`stambaugh`.
-Causality: :func:`granger`. Forecast evaluation, multiple testing and structural
-breaks follow (EI-7.2 and 7.3, issues #13 and #14).
+Causality: :func:`granger`. Forecast evaluation: :func:`campbell_thompson`,
+:func:`clark_west`, :func:`diebold_mariano`. Cycles: :func:`concordance`. Multiple
+testing: :func:`benjamini_hochberg`, :func:`romano_wolf` (with
+:func:`stationary_bootstrap_indices` and :func:`column_means`). Structural
+breaks follow (EI-7.3, issue #14).
 
 Variance inflation and the condition number are not repeated here: they stay in
 ``fu.diagnostics.regression`` and the macro layer calls them there (ADR 0011,
@@ -46,6 +51,7 @@ decision 1). This module only refuses a design that is exactly rank deficient.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -824,4 +830,442 @@ def granger(y: object, x: object, *, lags: int) -> FTestResult:
         distribution=f"F({p}, {df_denom})",
         n_obs=n,
         lags=p,
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Forecast evaluation
+
+
+@dataclass(frozen=True)
+class ForecastTestResult:
+    """A test comparing two forecasts' losses (Clark-West, Diebold-Mariano).
+
+    ``statistic`` is compared with ``distribution``; ``alternative`` says which tail.
+    ``mean_differential`` is the mean of the series the test averages. ``n_obs`` is the
+    number of forecasts evaluated; ``lags`` the autocovariances in the variance;
+    ``horizon`` the forecast horizon the lags follow from, when the test needs one.
+    """
+
+    test: str
+    statistic: float
+    p_value: float
+    alternative: str
+    distribution: str
+    mean_differential: float
+    n_obs: int
+    lags: int
+    horizon: int | None
+
+
+@dataclass(frozen=True)
+class OutOfSampleResult:
+    """Campbell and Thompson's (2008) out-of-sample R-squared, with Clark-West beside it.
+
+    ``r2_oos = 1 - sum (y - f)^2 / sum (y - ybar)^2`` over ``t = first .. n-1``, with
+    ``ybar_t`` the mean of ``y[0 .. t-1]`` (the expanding historical mean). Positive
+    when the forecast beats the historical mean. ``clark_west`` tests the same pair of
+    forecasts (the mean is nested in the forecasting model). Out of sample by
+    construction: the caller's forecasts must use only data usable before each
+    ``y[t]`` (ADR 0011, decision 7).
+    """
+
+    r2_oos: float
+    clark_west: ForecastTestResult
+    n_obs: int
+    first: int
+    benchmark: str
+
+
+def _aligned(arrays: dict[str, object]) -> list[FloatArray]:
+    out = [_series(a, name) for name, a in arrays.items()]
+    if len({len(a) for a in out}) != 1:
+        raise TimeSeriesInputError(f"{', '.join(arrays)} must have the same length")
+    return out
+
+
+def clark_west(
+    actual: object, restricted: object, unrestricted: object, *, lags: int
+) -> ForecastTestResult:
+    """Clark and West's (2007) test of equal accuracy of two nested models' forecasts.
+
+    ``restricted`` is the smaller (nested) model's forecast, ``unrestricted`` the
+    larger one's. With ``f_t = (y - r)^2 - [(y - u)^2 - (r - u)^2]`` the statistic is
+    the t-ratio of the mean of ``f``, its variance by Newey-West with ``lags`` lags
+    (``h - 1`` for ``h``-step forecasts, Clark and West's recommendation; 0 for one
+    step gives the ordinary standard error); see :func:`ols_newey_west` for the
+    estimator. One-sided, against the larger model being more accurate, referred to the
+    standard normal as Clark and West do.
+    """
+    y, r, u = _aligned({"actual": actual, "restricted": restricted, "unrestricted": unrestricted})
+    f = (y - r) ** 2 - ((y - u) ** 2 - (r - u) ** 2)
+    if np.ptp(f) == 0:
+        raise TimeSeriesInputError(
+            "the adjusted loss differential is constant; the forecasts are not comparable"
+        )
+    fit = ols_newey_west(f, None, lags=lags)
+    t = float(fit.t_stats[0])
+    return ForecastTestResult(
+        test="Clark-West (2007)",
+        statistic=t,
+        p_value=float(stats.norm.sf(t)),
+        alternative="greater: the unrestricted model's forecast is more accurate",
+        distribution="standard normal, upper tail",
+        mean_differential=float(fit.coefficients[0]),
+        n_obs=len(f),
+        lags=fit.lags,
+        horizon=None,
+    )
+
+
+def campbell_thompson(y: object, forecast: object, *, first: int, lags: int) -> OutOfSampleResult:
+    """The out-of-sample R-squared of ``forecast`` against the expanding mean of ``y``.
+
+    ``y`` is the whole series, ``forecast[t]`` the forecast of ``y[t]`` made before it.
+    Forecasts are evaluated for ``t = first .. n-1``; values of ``forecast`` before
+    ``first`` are not read (and may be NaN). The benchmark at ``t`` is the mean of
+    ``y[0 .. t-1]``, so ``first`` must be at least 2. ``lags`` is passed to
+    :func:`clark_west`. Campbell and Thompson's restrictions on the forecast (a
+    non-negative equity premium, a sign on the slope) are the caller's, applied to
+    ``forecast`` before the call: they are not applied here.
+    """
+    yv = _series(y, "y")
+    fv = np.asarray(forecast, dtype=float)
+    if fv.ndim != 1 or len(fv) != len(yv):
+        raise TimeSeriesInputError("forecast must be one-dimensional and as long as y")
+    start = _int_arg(first, "first", 2)
+    n = len(yv)
+    if n - start < 3:
+        raise TimeSeriesInputError(
+            f"evaluating from {start} leaves {n - start} forecasts; at least 3 are needed"
+        )
+    f_eval = _series(fv[start:], "forecast (from first)")
+    y_eval = yv[start:]
+    ybar = (np.cumsum(yv)[start - 1 : n - 1]) / np.arange(start, n)
+    sse_model = float(np.sum((y_eval - f_eval) ** 2))
+    sse_mean = float(np.sum((y_eval - ybar) ** 2))
+    if sse_mean == 0:
+        raise TimeSeriesInputError("y equals its historical mean throughout; R2 is undefined")
+    return OutOfSampleResult(
+        r2_oos=1.0 - sse_model / sse_mean,
+        clark_west=clark_west(y_eval, ybar, f_eval, lags=lags),
+        n_obs=n - start,
+        first=start,
+        benchmark="expanding historical mean of y[0 .. t-1]",
+    )
+
+
+def diebold_mariano(
+    actual: object,
+    forecast_1: object,
+    forecast_2: object,
+    *,
+    horizon: int,
+    loss: Literal["squared", "absolute"],
+) -> ForecastTestResult:
+    """Diebold and Mariano's (1995) test with Harvey, Leybourne and Newbold's correction.
+
+    ``d_t = L(y - f1) - L(y - f2)``. Its long-run variance is
+    ``gamma_0 + 2 sum_{k=1}^{h-1} gamma_k`` (autocovariances about the mean with
+    divisor ``T``, truncated at ``h - 1`` without weights, as Diebold and Mariano
+    propose for ``h``-step forecasts); ``DM = mean(d) / sqrt(V / T)``. Harvey,
+    Leybourne and Newbold (1997) multiply it by
+    ``sqrt((T + 1 - 2h + h(h-1)/T) / T)`` and refer it to Student's t with ``T - 1``
+    degrees of freedom; that corrected value is ``statistic``, two-sided. A positive
+    statistic means forecast 1 has the larger loss. For nested models use
+    :func:`clark_west` instead.
+
+    Raises if the truncated variance is not positive (it can be negative for
+    ``h > 1``), rather than reporting a number from it.
+    """
+    y, f1, f2 = _aligned({"actual": actual, "forecast_1": forecast_1, "forecast_2": forecast_2})
+    h = _int_arg(horizon, "horizon", 1)
+    if loss not in ("squared", "absolute"):
+        raise TimeSeriesInputError(f"loss must be 'squared' or 'absolute', not {loss!r}")
+    e1, e2 = y - f1, y - f2
+    d = (e1**2 - e2**2) if loss == "squared" else (np.abs(e1) - np.abs(e2))
+    t_obs = len(d)
+    if t_obs < h + 2:
+        raise TimeSeriesInputError(f"{t_obs} forecasts are too few for horizon {h}")
+    dc = d - d.mean()
+    v = float(dc @ dc) / t_obs
+    for k in range(1, h):
+        v += 2.0 * float(dc[k:] @ dc[:-k]) / t_obs
+    if v <= 0:
+        raise TimeSeriesInputError(
+            "the loss differential's truncated long-run variance is not positive; "
+            "the Diebold-Mariano statistic is undefined"
+        )
+    dm = float(d.mean()) / math.sqrt(v / t_obs)
+    scale = (t_obs + 1 - 2 * h + h * (h - 1) / t_obs) / t_obs
+    if scale <= 0:
+        raise TimeSeriesInputError(f"horizon {h} is too long for {t_obs} forecasts")
+    stat = dm * math.sqrt(scale)
+    return ForecastTestResult(
+        test=f"Diebold-Mariano (1995), {loss} loss, Harvey-Leybourne-Newbold (1997) corrected",
+        statistic=stat,
+        p_value=float(2.0 * stats.t.sf(abs(stat), t_obs - 1)),
+        alternative="two-sided: the forecasts are not equally accurate",
+        distribution=f"Student t({t_obs - 1}), two-sided",
+        mean_differential=float(d.mean()),
+        n_obs=t_obs,
+        lags=h - 1,
+        horizon=h,
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Cycles: Harding-Pagan concordance
+
+
+@dataclass(frozen=True)
+class ConcordanceResult:
+    """Harding and Pagan's concordance of two binary state series, and its test.
+
+    ``concordance`` is the share of periods both series are in the same state.
+    ``independent_concordance`` is what it would be if they were independent with the
+    same state frequencies, ``m_x m_y + (1 - m_x)(1 - m_y)``. ``correlation`` is the
+    states' correlation ``rho_S``; the test of ``rho_S = 0`` (Harding and Pagan 2006) is
+    the t-ratio of the slope of ``s_y / sd(s_y)`` on a constant and ``s_x / sd(s_x)``
+    with Newey-West errors at ``lags`` lags (:func:`ols_newey_west`), which the serial
+    dependence of states requires.
+    """
+
+    concordance: float
+    independent_concordance: float
+    correlation: float
+    statistic: float
+    p_value: float
+    distribution: str
+    n_obs: int
+    lags: int
+
+
+def concordance(s_x: object, s_y: object, *, lags: int) -> ConcordanceResult:
+    """Harding-Pagan (2002, 2006) concordance of two 0/1 state series; see the result."""
+    sx, sy = _aligned({"s_x": s_x, "s_y": s_y})
+    for name, s in (("s_x", sx), ("s_y", sy)):
+        if not np.all((s == 0.0) | (s == 1.0)):
+            raise TimeSeriesInputError(f"{name} must hold only 0 and 1")
+        if np.ptp(s) == 0:
+            raise TimeSeriesInputError(f"{name} never changes state; concordance is uninformative")
+    c = float(np.mean(sx * sy + (1.0 - sx) * (1.0 - sy)))
+    mx, my = float(sx.mean()), float(sy.mean())
+    fit = ols_newey_west(sy / sy.std(), sx / sx.std(), lags=lags)
+    return ConcordanceResult(
+        concordance=c,
+        independent_concordance=mx * my + (1.0 - mx) * (1.0 - my),
+        correlation=float(fit.coefficients[1]),
+        statistic=float(fit.t_stats[1]),
+        p_value=float(fit.p_values[1]),
+        distribution=fit.distribution,
+        n_obs=len(sx),
+        lags=fit.lags,
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Multiple testing: Benjamini-Hochberg; Romano-Wolf over a stationary bootstrap
+
+
+@dataclass(frozen=True)
+class BenjaminiHochbergResult:
+    """Benjamini and Hochberg's (1995) false-discovery-rate control over a family.
+
+    ``adjusted_p_values[i]`` is the smallest FDR level at which hypothesis ``i`` is
+    rejected: ``min_{j >= rank(i)} min(1, m p_(j) / j)``. ``rejected`` marks those at or
+    below ``q``. The control holds for independent p-values and under positive
+    regression dependence (Benjamini and Yekutieli 2001). ``family_size`` is ``m``.
+    """
+
+    adjusted_p_values: FloatArray
+    rejected: np.ndarray
+    q: float
+    family_size: int
+    distribution: str
+
+
+def benjamini_hochberg(p_values: object, *, q: float) -> BenjaminiHochbergResult:
+    """The Benjamini-Hochberg step-up procedure at FDR level ``q``; see the result."""
+    p = _series(p_values, "p_values")
+    if len(p) == 0:
+        raise TimeSeriesInputError("the family is empty")
+    if np.any((p < 0) | (p > 1)):
+        raise TimeSeriesInputError("p-values must lie in [0, 1]")
+    if not 0 < q < 1:
+        raise TimeSeriesInputError(f"q must lie in (0, 1), not {q}")
+    m = len(p)
+    order = np.argsort(p, kind="stable")
+    scaled = p[order] * m / np.arange(1, m + 1)
+    stepped = np.minimum(1.0, np.minimum.accumulate(scaled[::-1])[::-1])
+    adjusted = np.empty(m)
+    adjusted[order] = stepped
+    return BenjaminiHochbergResult(
+        adjusted_p_values=_frozen(adjusted),
+        rejected=_frozen(adjusted <= q),
+        q=float(q),
+        family_size=m,
+        distribution="none: a step-up rule on the family's p-values",
+    )
+
+
+def stationary_bootstrap_indices(
+    n: int, *, block_length: float, n_boot: int, seed: int
+) -> np.ndarray:
+    """Row indices for ``n_boot`` stationary-bootstrap resamples (Politis and Romano 1994).
+
+    Each resample of length ``n`` is a sequence of blocks with independent geometric
+    lengths of mean ``block_length``, each starting at a uniformly drawn row and
+    wrapping around the end of the sample. Draws come from
+    ``numpy.random.default_rng(seed)`` alone, in a fixed order: the same arguments give
+    the same indices.
+    """
+    size = _int_arg(n, "n", 2)
+    boots = _int_arg(n_boot, "n_boot", 1)
+    if isinstance(seed, bool) or not isinstance(seed, int | np.integer) or seed < 0:
+        raise TimeSeriesInputError(f"seed must be a non-negative integer, not {seed!r}")
+    if not math.isfinite(block_length) or not 1.0 <= block_length <= size:
+        raise TimeSeriesInputError(
+            f"block_length must lie between 1 and the sample size {size}, not {block_length}"
+        )
+    rng = np.random.default_rng(int(seed))
+    starts = rng.integers(0, size, size=(boots, size))
+    new_block = rng.random(size=(boots, size)) < 1.0 / block_length
+    new_block[:, 0] = True
+    positions = np.arange(size)
+    last_start = np.maximum.accumulate(np.where(new_block, positions, 0), axis=1)
+    first_row = np.take_along_axis(starts, last_start, axis=1)
+    return np.asarray((first_row + positions - last_start) % size)
+
+
+def column_means(data: FloatArray) -> tuple[FloatArray, FloatArray]:
+    """Each column's mean and its standard error ``sd / sqrt(T)``: a Romano-Wolf statistic.
+
+    The standard error ignores serial correlation; that is harmless for the bootstrap
+    (it studentizes the original and each resample the same way) but means the
+    unadjusted ``t`` is not itself a valid test.
+    """
+    a = np.asarray(data, dtype=float)
+    if a.ndim == 1:
+        a = a[:, None]
+    return a.mean(axis=0), a.std(axis=0, ddof=1) / math.sqrt(a.shape[0])
+
+
+@dataclass(frozen=True)
+class RomanoWolfResult:
+    """Romano and Wolf's (2005) step-down control of the family-wise error rate.
+
+    ``statistics[k] = estimate_k / std_error_k`` tests ``theta_k = 0``.
+    ``adjusted_p_values`` are the step-down adjusted p-values (Romano and Wolf 2016):
+    hypothesis ``k`` is rejected at FWER level ``alpha`` exactly when its adjusted
+    p-value is at most ``alpha``. ``bootstrap_p_values`` are the single-test bootstrap
+    p-values, unadjusted. Both are ``(1 + count) / (1 + n_boot)``, so neither is ever
+    zero. ``seed`` and ``block_length`` are recorded so the caller can store them.
+    """
+
+    estimates: FloatArray
+    std_errors: FloatArray
+    statistics: FloatArray
+    adjusted_p_values: FloatArray
+    bootstrap_p_values: FloatArray
+    alternative: str
+    family_size: int
+    n_obs: int
+    n_boot: int
+    block_length: float
+    seed: int
+    distribution: str
+
+
+Statistic = Callable[[FloatArray], tuple[FloatArray, FloatArray]]
+
+
+def _checked_statistic(
+    statistic: Statistic, data: FloatArray, k: int | None
+) -> tuple[FloatArray, FloatArray]:
+    est, se = statistic(data)
+    est = np.asarray(est, dtype=float).ravel()
+    se = np.asarray(se, dtype=float).ravel()
+    if est.shape != se.shape or (k is not None and est.shape != (k,)):
+        raise TimeSeriesInputError("statistic must return estimates and std errors of one shape")
+    if not (np.all(np.isfinite(est)) and np.all(np.isfinite(se)) and np.all(se > 0)):
+        raise TimeSeriesInputError(
+            "statistic returned a non-finite estimate or a non-positive standard error"
+            + ("" if k is None else " on a bootstrap resample")
+        )
+    return est, se
+
+
+def romano_wolf(
+    data: object,
+    statistic: Statistic,
+    *,
+    seed: int,
+    block_length: float,
+    n_boot: int,
+    alternative: Alternative,
+) -> RomanoWolfResult:
+    """Romano-Wolf step-down adjusted p-values over a stationary bootstrap of ``data``.
+
+    ``data`` has one row per period; rows are resampled jointly, so the dependence
+    across hypotheses is kept, and in blocks (:func:`stationary_bootstrap_indices`), so
+    serial dependence is too. ``statistic(rows)`` returns each hypothesis's estimate and
+    standard error (:func:`column_means` tests the means of the columns). On resample
+    ``b`` the centred statistic is ``(theta*_k - theta_k) / se*_k``.
+
+    The step-down, in the efficient form of Romano and Wolf (2016): order the
+    hypotheses by their statistic, largest first (absolute values when
+    ``alternative="two-sided"``; ``"greater"`` tests ``theta_k > 0``). The ``j``-th
+    gets ``(1 + #{b : max over the hypotheses from j on of the centred statistics
+    >= its statistic}) / (1 + n_boot)``, and its adjusted p-value is the largest of
+    those from 1 to ``j``.
+
+    ``n_boot`` is at least 99. A resample on which the statistic is not finite, or its
+    standard error not positive, raises: it is not dropped.
+    """
+    rows = np.asarray(data, dtype=float)
+    if rows.ndim not in (1, 2) or not np.all(np.isfinite(rows)):
+        raise TimeSeriesInputError("data must be a 1- or 2-dimensional array of finite values")
+    if alternative not in ("two-sided", "greater"):
+        raise TimeSeriesInputError(
+            f"alternative must be 'two-sided' or 'greater', not {alternative!r}"
+        )
+    boots = _int_arg(n_boot, "n_boot", 99)
+    n = len(rows)
+    est, se = _checked_statistic(statistic, rows, None)
+    k = len(est)
+    idx = stationary_bootstrap_indices(n, block_length=block_length, n_boot=boots, seed=seed)
+    centred = np.empty((boots, k))
+    for b in range(boots):
+        est_b, se_b = _checked_statistic(statistic, rows[idx[b]], k)
+        centred[b] = (est_b - est) / se_b
+    t = est / se
+    if alternative == "two-sided":
+        observed, draws = np.abs(t), np.abs(centred)
+    else:
+        observed, draws = t, centred
+    order = np.argsort(-observed, kind="stable")
+    # max over the hypotheses ranked j..k-1, for every j: a reversed running maximum
+    tail_max = np.maximum.accumulate(draws[:, order][:, ::-1], axis=1)[:, ::-1]
+    step = (1.0 + np.sum(tail_max >= observed[order], axis=0)) / (1.0 + boots)
+    adjusted_sorted = np.maximum.accumulate(step)
+    adjusted = np.empty(k)
+    adjusted[order] = adjusted_sorted
+    single = (1.0 + np.sum(draws >= observed, axis=0)) / (1.0 + boots)
+    return RomanoWolfResult(
+        estimates=_frozen(est),
+        std_errors=_frozen(se),
+        statistics=_frozen(t),
+        adjusted_p_values=_frozen(adjusted),
+        bootstrap_p_values=_frozen(single),
+        alternative=alternative,
+        family_size=k,
+        n_obs=n,
+        n_boot=boots,
+        block_length=float(block_length),
+        seed=int(seed),
+        distribution=(
+            "stationary bootstrap (Politis and Romano 1994) of the studentized statistics; "
+            "Romano-Wolf (2005) step-down maximum"
+        ),
     )
