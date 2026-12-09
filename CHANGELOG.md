@@ -7,6 +7,37 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+EI-7.5: the macro betas and series properties, and the commands `fu macro series` and
+`fu macro betas` (ADR 0011, amendment for EI-7.5; ADR 0010, amendment of 2026-12-09;
+issue #16). They write research outputs, never a run artifact: no computed value of the
+model changes, no model hash moves, and the golden outputs are unchanged.
+
+- `fu.diagnostics.macro`: factor betas on indicators, rolling and over the whole sample,
+  raw and shrunk toward zero across factors (Vasicek's form, the weight reported);
+  candidate security betas over the ESTU, shrunk toward their cap-weighted mean, with
+  coverage (names and cap), dispersion against sampling error, and collinearity against
+  the model's styles; collinearity among indicators; and each indicator's ADF, KPSS,
+  half-life, Bai-Perron breaks (not robust, and labelled so until #25) and NBER
+  concordance (ex post). Every tested grid reports its family size and
+  Benjamini-Hochberg and Romano-Wolf adjusted p-values. Every result states its read
+  mode, whether `lag_rule` values were included, that it is in-sample, and its shares by
+  `vintage_source` and `dated_by_rule`.
+- `fu macro series` and `fu macro betas`. Outputs are Parquet tables, `summary.json`,
+  `provenance.json` (version, commit, every read's lineage, the mode, every parameter
+  and the bootstrap's seed) and Markdown with `--report`, in an empty `--out`, written
+  in place only at the end; `--dry-run` writes nothing. Every indicator states its
+  transform; the lags, window, and the bootstrap's `--seed`, `--block-length` and
+  `--n-boot` are required. A recession label in `--indicators` exits 2; a strict read
+  that withholds `lag_rule` values in the range, a gap inside a sample, and factor
+  returns from two model versions or overlapping runs exit 3.
+- Factor returns come from run artifacts (`--artifact`) or, new in `fu.data`, from
+  fafnir's stored returns through `duk.datasource.factors.factor_returns`
+  (`--model NAME@VERSION`; fafnir 3.22.2 or later, checked for this read only), with a
+  `FixtureSource` table for tests.
+- The leakage test covers the macro outputs: the four indicator perturbations, and
+  factor returns changed after the cut, leave every result as of the cut unchanged bit
+  for bit, on a long synthetic fixture (`tests/macro_support.py`).
+
 ## [0.10.0] - 2026-12-09
 
 EI-7.1 to 7.3: the generic time-series diagnostics layer (ADR 0011, amendment of

@@ -419,3 +419,136 @@ amendment and in the EI-7.4 amendment above, with two conditions:
   package's own list) and statsmodels' bundled macro data reproduce published results.
   They are public research data, neither vendor nor warehouse data, and are the one
   exception to "fixtures are synthetic" (docs/test-strategy.md §9).
+
+## Amendment 2026-12-09: EI-7.5 as built
+
+Issue rtrimble13/fu#16, fu 0.11.0. The decisions EI-7.5 needs are built as
+`fu.diagnostics.macro` (the arithmetic), `fu.macro` (the reads and the outputs) and the
+`fu macro` commands ([ADR 0010, amendment](0010-agent-operability.md#amendment-2026-12-09-the-fu-macro-commands)).
+Each item is a choice this record left open, a departure from it, or an open item; the
+lead's decisions for this issue are items 1 to 8. Predictive regressions and premia
+(EI-7.6, #17) follow.
+
+1. **Breaks are the non-robust Bai-Perron, labelled.** `fu macro series` calls
+   `bai_perron` as built in 0.10.0, reports `robust: false` with every result and says
+   in plain words that its dates are not to be acted on until rtrimble13/fu#25, which
+   will swap the call, is built. The series is standardized before the call: dates and
+   F statistics are invariant to an affine change of `y`, and the generic layer's rank
+   check, which compares the lagged level with the constant column, refused a level far
+   from zero in its own units as rank deficient when it was not (found by the leakage
+   test, on a perturbed series). *Open:* that check itself is scale dependent; #25 is
+   the place to revisit it.
+2. **Factor returns come from one of two places, never both.** `--artifact RUN ...`
+   reads each run's `factor_return.parquet`; the runs must name one model name, version
+   and configuration hash, and their ranges must not overlap (which run's return stands
+   is fafnir's current-run rule, so the refusal points to `--model`). `--model
+   NAME@VERSION` reads through `duk.datasource.factors.factor_returns`, a new `fu.data`
+   read with its column contract and checks (the provenance block names the model and
+   range asked for; rows in range, one per session and factor, finite, each with its run
+   id) and a `FixtureSource` table (`factor_returns.parquet` with a provenance block
+   naming its model). It is gated by `MIN_FAFNIR_FACTOR_RETURNS = 3.22.2`, checked by
+   this read only: the read shipped in fafnir 3.21.0, but importing duk's panels failed
+   with a circular import until 3.22.2 (fafnir's history: fafnir #320 and #326). The
+   leakage test is extended to factor returns (item 16).
+3. **The month-end grid.** Months are calendar months wholly inside `--from` to `--to`.
+   A factor's month is its daily returns compounded, only where it has a return on every
+   session of the month in the model's calendar (the rates read, the sessions a run
+   estimates on); a month short of a session is missing, never compounded from part of
+   it, and a return dated on a day that is not a session is refused. Indicators are read
+   real time on `grid="month_end"`, and a row whose session is not the calendar's last
+   session of its month is refused (the indicator would not be the one known when the
+   month's return is complete). fu never differences: every indicator is named
+   `CODE:TRANSFORM`, with no default transform, and fafnir computes it within one
+   vintage. Betas pair the return over month `m` with the indicator at the end of `m`
+   (contemporaneous, and every result says so).
+4. **Shrinkage.** Vasicek's form throughout: with `tau^2 = max(0, mean (b - target)^2 -
+   mean se^2)`, the dispersion net of the mean sampling variance floored at zero, each
+   weight is `tau^2 / (tau^2 + se^2)` and `shrunk = target + weight (b - target)`. Factor
+   level: toward zero, across factors, per indicator, in every window and over the whole
+   sample. Security level: toward the cap-weighted mean of the ESTU's raw betas. Raw,
+   shrunk, the weight, the target and the dispersion are reported; a floored dispersion
+   is marked. *Correction to decision 5:* "shrunk toward the cap-weighted ESTU mean (as
+   the Beta descriptor is)": fu's Beta descriptor is not shrunk (`fu.descriptors.beta`
+   is the exponentially weighted regression on the market, unshrunk). The security
+   betas are shrunk; the comparison is withdrawn.
+5. **Security betas** (`--securities`). The ESTU and market cap are the artifacts'
+   exposure files at each month's last session; a security's monthly return is the
+   files' `total_return` compounded over every session of the month (complete months
+   only). The files are read one month at a time and the betas streamed to
+   `security_betas.parquet`, so memory follows the window. A name has a beta only with a
+   return in every month of the window. Refused without `--artifact` (exit 2): the
+   factor-return read carries no exposure files. Coverage counts names and cap;
+   dispersion compares the spread of the raw betas about the target with their average
+   sampling error. *Open:* the returns are total returns, not in excess of the
+   risk-free rate (the factor returns are the model's, whose regression is on excess
+   returns, so a constant absorbs the difference only while the rate is flat); imputed
+   delisting returns are included and counted (`imputed_return_months`), not removed;
+   and a full window is required, with no minimum-history rule short of it.
+6. **Collinearity** is the variance inflation of each indicator against the others and
+   the condition number of the indicators standardized (so it measures collinearity, not
+   units), per window and over the whole sample; and, for candidate security betas,
+   the variance inflation of the shrunk candidate against the model's styles and the
+   condition number of the standardized candidate with the styles, both weighted by
+   `sqrt(cap)` as the model's regression is. All through `fu.diagnostics.regression`.
+7. **Multiple testing** (decision 6). One family per grid: for betas, factors times
+   indicators. Each reports its size, Benjamini-Hochberg adjusted p-values and Romano-Wolf
+   step-down adjusted p-values from a stationary bootstrap of the months, every resample
+   studentized by Newey-West at the regression's lags (computed for many series at once
+   by `nw_slopes`, which a test holds to `ols_newey_west`). `--seed`, `--block-length`
+   and `--n-boot` are required wherever Romano-Wolf runs (the issue's optional `--seed`
+   became required) and are recorded in `provenance.json`. Rolling and security-level
+   betas carry no p-value: they are estimates, and the tested family is the whole
+   sample's.
+8. **Labels are never regressors** (decision 13). `USREC` and `USRECM` are refused in
+   every command's `--indicators` (exit 2).
+9. **A strict read that withholds a value is refused, not shortened.** Where a strict
+   read leaves a `strict_gap` in the range (a `lag_rule` value inside its window before
+   `realtime_start`), the command exits 3 naming `--include-lag-rule` (decision 16's
+   "a value `dated_by_rule` without the option"), rather than starting the sample after
+   the gap. A missing month inside a sample is likewise refused, never filled or
+   skipped; missing months at either end bound the sample, which every result reports.
+   *Open:* either rule could later give way to a stated `--sample-start`.
+10. **Every result states** (decisions 7 and 12) its read mode as fafnir labels it, the
+    `lag_rule` marking, that it is in-sample, and the share of its indicator
+    observations by `vintage_source` and `dated_by_rule`, as columns of every table and
+    in the summary.
+11. **`fu macro series`.** Real time and latest are read on the month-end grid; as of a
+    date on the native grid, the only one fafnir serves as of a date. ADF with a
+    constant, lags by AIC up to Schwert's `12 (n/100)^(1/4)` (capped by the generic
+    limit), KPSS with a constant and `l4`, AR(1) and its half-life, Bai-Perron on a
+    constant and the series' own lag (trimming 0.15, at most five breaks, 5%), and with
+    `--nber` (month-end grids only) Harding and Pagan's concordance of the state
+    `value < 0` with the label, Newey-West at `nw1994`, labelled ex post. *Open:* the
+    state `value < 0` is a convention; a series whose state never changes is refused with
+    advice to read a transform that changes sign.
+12. **Outputs** (decision 15). Parquet tables written as run artifacts' are (the same
+    bytes for the same table), `summary.json`, `provenance.json` (fu's version and
+    commit and whether the checkout had uncommitted changes, every read's lineage block,
+    the read mode, every parameter, the bootstrap's seed, block length and resamples),
+    Markdown with `--report`. They are written beside `--out` and renamed into place, so
+    a refusal leaves nothing behind; `--out` must not exist or be empty; `--dry-run`
+    computes and writes nothing (ADR 0010, amendment 3). *Open:* a checkout with
+    uncommitted changes is recorded, not refused, as these are research outputs.
+13. **Exit codes** (decision 16): 0, 2, 3, and 4 only for a result key that would
+    overwrite the envelope; 5 is never used.
+14. **Determinism.** The tables and the summary are a function of the inputs and the
+    parameters, seed included: a test runs `betas --securities` twice and compares
+    every file's bytes, and another seed moves only the Romano-Wolf p-values.
+    `provenance.json` carries each read's lineage block as fafnir sent it, whose
+    `read_at` is the time of the read.
+15. **No new runtime dependency.** `fu.diagnostics.macro` imports numpy, pandas, the two
+    generic layers and fu's errors; `fu.macro` adds pyarrow. statsmodels stays test-only.
+16. **The leakage test** (decision 14) covers the macro outputs: the four indicator
+    perturbations, and factor returns changed after the cut, on a long synthetic fixture
+    with the golden panel's codes (`tests/macro_support.py`). Every output computed to
+    the cut is unchanged bit for bit, but for a run with `--include-lag-rule`, which may
+    move only where its rows' `dated_by_rule_share` is above zero; rolling betas dated on
+    or before the cut are unchanged inside a run past it; something after the cut moves.
+    Latest reads and the NBER labels are left out of it: they are hindsight by design,
+    and labelled so.
+
+Still open after this amendment: EI-7.6 (rtrimble13/fu#17), predictive regressions and
+premia; the HAC-robust Bai-Perron (rtrimble13/fu#25), which comes before any break date
+is acted on; and EI-7.7 (rtrimble13/fu#18), the first macro diagnostics on the warehouse
+and the owner's review. Nothing here has run on warehouse
+data: the commands are tested on synthetic fixtures and a stand-in for duk.

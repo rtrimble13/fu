@@ -299,6 +299,72 @@ series meets that only with its own lags among the regressors. And a multiple-te
 family is the caller's to define: ADR 0011 decision 6 has every macro grid report its
 size and both adjusted p-values.
 
+### Macro diagnostics (`fu macro`)
+
+`fu.diagnostics.macro` (fu 0.11.0) relates fafnir's economic indicators to factor
+returns ([ADR 0011](adr/0011-indicator-diagnostics-in-two-layers.md), decisions 5 to 17,
+and its amendment for EI-7.5); `fu.macro` reads the inputs and writes the
+outputs, and the `fu macro` commands call it. These are research outputs, never a run
+artifact, and nothing in them is a forecast served to anyone.
+
+**Months.** Everything is on calendar months wholly inside `--from` to `--to`. A factor's
+month is its daily returns compounded, `prod(1 + r) - 1`, and only if it has a return on
+every session of the month in the model's calendar (the sessions of the rates read); a
+month missing a session is missing, never compounded from part of it. Indicators are read
+on fafnir's month-end grid, each month as known on its last session; a grid whose session
+is not the calendar's last session of the month is refused. fu never differences an
+indicator: every series is named with its transform (`CODE:TRANSFORM`), which fafnir
+computes within one vintage. A regression's sample is the contiguous run of months with
+every series observed; a missing month inside it is refused, not skipped. A strict read
+that withholds a `lag_rule` value in the range (`strict_gap`) is refused, naming
+`--include-lag-rule`, rather than shortening the sample silently.
+
+**Alignment.** Macro betas are contemporaneous and labelled so: the return over month
+`m` against the indicator at the end of `m`.
+
+**Betas.** Each factor's monthly return on a constant and every indicator jointly, with
+Newey-West errors at a stated lag (or `nw1994`): over rolling windows of `--window`
+months, which carry no p-value, and over the whole sample, which is the tested family.
+Each beta is shrunk toward zero across factors, per indicator and window (Vasicek's
+form): with `tau^2 = max(0, mean b^2 - mean se^2)`, the dispersion of the betas net of
+their mean sampling variance, the weight on a raw beta is `tau^2 / (tau^2 + se^2)` and
+the shrunk beta is that weight times the raw one. Raw, shrunk and the weight are all
+reported. Collinearity among the indicators is the variance inflation of each and the
+condition number of the indicators standardized, by `fu.diagnostics.regression`. A
+recession label is never a regressor: it is refused in every `--indicators`.
+
+**Security betas** (`--securities`, from run artifacts only). Each month, the ESTU at the
+month's last session with a positive cap; each name's monthly total return (the exposure
+files' `total_return` compounded over every session; an imputed delisting return counts
+and is counted) over a full window, regressed as above. The betas are shrunk toward their
+cap-weighted mean, by the same form. Coverage is the share of ESTU names and of ESTU cap
+with a beta; dispersion is the spread of the raw betas about the target against their
+average sampling error (`signal_share = tau^2 / mean (b - target)^2`); collinearity is the
+variance inflation of the shrunk candidate against the model's styles and the condition
+number of the standardized candidate and the styles, weighted by `sqrt(cap)` as the
+model's regression is. No p-value: these are candidates. Exposure files are read one
+month at a time, so memory follows the window, not the history.
+
+**Multiple testing.** Every tested grid is one family (betas: factors times indicators)
+and reports its size, Benjamini-Hochberg adjusted p-values and Romano-Wolf step-down
+adjusted p-values from a stationary bootstrap of the months (rows resampled jointly),
+each resample studentized by Newey-West at the same lags. The seed, mean block length and
+number of resamples are required and recorded.
+
+**Series** (`fu macro series`). Each indicator's ADF (constant; lags by AIC up to
+`12 (n/100)^(1/4)`), KPSS (constant, `l4`), AR(1) half-life, Bai-Perron breaks on a
+constant and its own lag (trimming 0.15, at most five breaks, 5%; the series
+standardized first, which leaves dates and F statistics unchanged), and, with `--nber`,
+Harding and Pagan's concordance of the state `value < 0` with NBER's months, labelled ex
+post. The breaks are not HAC-robust and every result says so: no break date is to be
+acted on until rtrimble13/fu#25 is built. Real time and latest are on the month-end grid;
+as of a date is the native grid, the only one fafnir serves as of a date.
+
+**What every result states.** Its read mode (real time, as of `T`, latest (revised)),
+whether `lag_rule` values were included before their `realtime_start`, that it is
+in-sample, and the share of its indicator observations by `vintage_source` and
+`dated_by_rule`.
+
 ## 11. Versions and lineage
 
 A model version is the hash of its full configuration and is never changed once

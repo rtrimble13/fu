@@ -28,7 +28,8 @@ feature. When in doubt, refuse and explain.
 | Manifest contract version 2 (`market_cap` in exposure files) | — | **built** (0.6.0) |
 | Factor lifecycle commands, the add-factor and retire-factor skills, runbooks | M10 (fu's part) | **built** (0.8.0); an end-to-end run on a real factor is open |
 | Indicator read through `duk` and its leakage test (`fu.data`) | EI-7.4 | **built** (0.9.0); needs fafnir 3.31.0 for this read only |
-| Generic time-series diagnostics (`fu.diagnostics.timeseries`) | EI-7.1 to 7.3 | **built** (0.10.0); the macro layer and `fu macro` are not started |
+| Generic time-series diagnostics (`fu.diagnostics.timeseries`) | EI-7.1 to 7.3 | **built** (0.10.0) |
+| Macro diagnostics (`fu.diagnostics.macro`) and `fu macro series\|betas`; the factor-return read | EI-7.5 | **built** (0.11.0); factor returns through duk need fafnir 3.22.2; `predict` and `premia` (EI-7.6), the robust Bai-Perron (#25) and the first run on the warehouse (EI-7.7) are open |
 
 Keep this table current. `ROADMAP.md` has the detail.
 
@@ -104,6 +105,13 @@ fu --format json model publish models/M-2.json --yes    # the owner's decision o
 fu --format json factor retire CODE --registry F --status deprecated|retired \
    --production-model M [--replacement-model F]         # never purges
 fu --format json index rebuild RUN [RUN ...]            # exit 4 if a level does not follow
+# Macro diagnostics (ADR 0011, amendment for EI-7.5): research outputs in an
+# empty --out; --fixture DIR|--dsn DSN; nothing that changes a number is defaulted
+fu --format json macro series --indicators CODE:TRANSFORM,... --real-time|--latest|--as-of D \
+   --from D --to D [--nber USREC] --out DIR
+fu --format json macro betas --indicators C:T,... --from D --to D \
+   --artifact RUN ...|--model NAME@VERSION --lags L --window M [--securities] \
+   --seed N --block-length B --n-boot K --out DIR
 ```
 
 Computing commands and `registry export` take `--model-file` for a version `fu model new`
@@ -146,7 +154,11 @@ src/fu/
   artifacts/       run artifacts: the writer, the manifest and the vendored schemas;
                    reader.py reads a published artifact back (diagnose, analysis commands)
   diagnostics/     regression.py and timeseries.py (generic, no fu imports, numpy and
-                   scipy only; timeseries holds its critical-value tables) and factor.py
+                   scipy only; timeseries holds its critical-value tables), factor.py,
+                   and macro.py (indicators against factor returns: betas, shrinkage,
+                   collinearity, series properties; takes frames)
+  macro.py         the fu macro commands: reads (indicators, calendar, factor returns
+                   from artifacts or duk), calls diagnostics/macro.py, writes the outputs
   analysis.py      attribution, risk decomposition, candidate evaluation
   cli.py           the command; thin
   errors.py        exit codes and error classes
@@ -193,6 +205,7 @@ amendment).
   point-in-time rules, industries, the v1 factor set, data in and artifacts out, the
   risk model, diagnostics and analysis, versioning and lifecycle, agent operability,
   and, accepted at the Economic Indicators Gate B (2026-12-06), indicator diagnostics
-  (the generic time-series layer built in 0.10.0, ADR 0011's amendment of 2026-12-09)
-  and the business-cycle regime model (ROADMAP.md, Economic Indicators; not built).
+  (the generic time-series layer built in 0.10.0 and the macro layer in 0.11.0, ADR
+  0011's amendments of 2026-12-09) and the business-cycle regime model (ROADMAP.md,
+  Economic Indicators; not built).
 - `docs/methodology.md`, `docs/test-strategy.md`, `docs/performance-budgets.md`.

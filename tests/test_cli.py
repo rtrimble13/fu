@@ -82,6 +82,8 @@ COMMANDS = (
     ("model", "new"),
     ("model", "publish"),
     ("index", "rebuild"),
+    ("macro", "series"),
+    ("macro", "betas"),
 )
 
 

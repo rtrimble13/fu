@@ -73,7 +73,21 @@ includes `lag_rule` values may move as of the cut only on rows it marks
 session early, and a change taken across vintages (its base read in a later vintage
 than its value). Each fails the test, and each is refused first by the read's own check
 (a value known on or after the session it is used for). The check lives in
-`tests/indicator_support.py`; the macro diagnostics join it when they are built.
+`tests/indicator_support.py`.
+
+**The macro diagnostics and factor returns** (ADR 0011, amendment for EI-7.5;
+`tests/test_macro.py`). On the long synthetic fixture of `tests/macro_support.py`, which
+carries the golden panel's three series shapes under the same codes so the same four
+perturbations apply, every `fu macro` result is computed to the cut and to the end,
+before and after each perturbation, and after a fifth: the factor returns dated after the
+cut changed and the last sessions removed. The commands covered are `macro series` (real
+time and as of a date) and `macro betas` (strict, and with `lag_rule` values included).
+Every output computed to the cut must be unchanged bit for bit (a run with
+`--include-lag-rule` may move only where its rows' `dated_by_rule_share` is above zero,
+and is marked so); inside a run past the cut, the rolling betas dated on or before it
+must be unchanged; and something after the cut must move. Two reads are left out because
+they are hindsight by design and labelled so: `latest` and the NBER labels (`--nber`, ex
+post).
 
 ### 4. Golden end-to-end
 
@@ -118,6 +132,12 @@ does not answer the request or withholds a series, a column missing or retyped, 
 fafnir too old for the read (which must not stop the factor pipeline). `DukSource` is
 exercised through a stand-in for duk; where duk is installed, fu's column contract is
 compared with duk's own, and CI, which has no fafnir, skips that one test.
+The `fu macro` commands (`tests/test_macro.py`) are tested for their JSON shape, the
+files they write and exit codes 0, 2 and 3; for what could silently change a number: a
+recession label used as a regressor, a transform not stated, a strict gap read as if it
+were data, factor returns from two model versions or from overlapping runs, a
+factor-return read that is not the one asked for, a fafnir too old for it; and for
+identical bytes from the same inputs and seed.
 
 ### 9. Reference values for statistical procedures
 

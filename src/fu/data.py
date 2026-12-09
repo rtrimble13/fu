@@ -25,6 +25,14 @@ date, or latest), is strict unless it asks to include ``lag_rule`` values before
 ``realtime_start``, and is checked on arrival (:func:`check_indicator_read`).
 :class:`FixtureSource` computes the same read from a Parquet file of vintages by
 fafnir's rules, for the tests.
+
+The factor returns fafnir stored from fu's runs are read by
+:meth:`DukSource.factor_returns`, through ``duk.datasource.factors.factor_returns``
+(fafnir ADRs 0024 and 0026; fu ADR 0011, amendment EI-7.5), for the macro
+diagnostics. It names one model version (``NAME@VERSION``, never "the production
+one"), needs :data:`MIN_FAFNIR_FACTOR_RETURNS` and checks that version itself, and is
+checked on arrival (:func:`check_factor_returns_read`). :class:`FixtureSource` serves
+``factor_returns.parquet`` with its provenance block, ``factor_returns.lineage.json``.
 """
 
 from __future__ import annotations
@@ -54,6 +62,12 @@ MIN_FAFNIR = (3, 20, 0)
 #: (EI-4, 3.26.0, migration 0058) as served from EI-6 (3.31.0, migration 0061). Checked
 #: by :meth:`DukSource.indicators` only, never at construction (ADR 0011, decision 8).
 MIN_FAFNIR_INDICATORS = (3, 31, 0)
+
+#: The oldest fafnir release whose ``duk.datasource.factors.factor_returns`` fu can
+#: import: the read shipped in 3.21.0 (fafnir #320, migration 0055), but until 3.22.2
+#: (fafnir #326) importing ``duk.datasource.panels`` first, as this module does, failed
+#: with a circular import. Checked by :meth:`DukSource.factor_returns` only.
+MIN_FAFNIR_FACTOR_RETURNS = (3, 22, 2)
 
 #: An indicator read's modes (ADR 0011, decision 9). A read names one; none is a default.
 INDICATOR_MODES = ("real_time", "as_of", "latest")
@@ -176,6 +190,18 @@ CONTRACT: dict[str, dict[str, pa.DataType]] = {
         "units": pa.string(),
         "frequency": pa.string(),
         "derivation_version": pa.int32(),
+    },
+    # fafnir's ``factor_returns`` (3.21.0): only each session's current run, one row per
+    # session and factor, in the model's position order. ``cumulative`` is never asked.
+    "factor_returns": {
+        "trade_date": pa.date32(),
+        "factor_code": pa.string(),
+        "position": pa.int32(),
+        "role": pa.string(),
+        "factor_return": pa.float64(),
+        "std_error": pa.float64(),
+        "t_stat": pa.float64(),
+        "run_id": pa.string(),
     },
 }
 
@@ -569,6 +595,81 @@ class IndicatorSource(Protocol):
     ) -> IndicatorRead: ...
 
 
+# ---------------------------------------------------------------------------
+# Factor returns stored by fafnir (ADR 0011, amendment EI-7.5)
+# ---------------------------------------------------------------------------
+def parse_model_spec(text: str | None) -> tuple[str, str]:
+    """``NAME@VERSION``, both parts present. fafnir also accepts a bare name for "the
+    production version"; fu does not: a result names the version it was computed on, and
+    the production version can change between two runs of the same command."""
+    if not text or text.count("@") != 1:
+        raise UsageError(f"--model takes NAME@VERSION, not {text!r}")
+    name, version = (part.strip() for part in text.split("@"))
+    if not name or not version:
+        raise UsageError(f"--model takes NAME@VERSION, not {text!r}")
+    return name, version
+
+
+@dataclass
+class FactorReturnsRead(Read):
+    """The factor-return read's answer: the table and provenance block as fafnir sent
+    them, and the model version both name."""
+
+    model: dict[str, Any] = field(default_factory=dict)
+
+
+def check_factor_returns_read(
+    model: str, start: date, end: date, table: pa.Table, provenance: dict[str, Any]
+) -> FactorReturnsRead:
+    """The factor-return read as fu takes it, or :class:`~fu.errors.InputError` (exit 3).
+
+    Refused: the column contract broken; a provenance block that is not
+    ``factor_returns``, names another model version, or another range; a row outside the
+    range; two rows for a session and factor; a return or a run id that is missing, or
+    a return that is not finite (fu stores only finite returns, so a gap is a session
+    with no row, never a null).
+    """
+    check_contract("factor_returns", table)
+    name, version = parse_model_spec(model)
+    problems: list[str] = []
+    if provenance.get("read") != "factor_returns":
+        problems.append(f"provenance read is {provenance.get('read')!r}, not 'factor_returns'")
+    block = provenance.get("model") or {}
+    if (block.get("name"), block.get("version")) != (name, version):
+        problems.append(
+            f"provenance names model {block.get('name')}@{block.get('version')}, "
+            f"asked {name}@{version}"
+        )
+    for key, want in (("start_date", start), ("end_date", end)):
+        if provenance.get(key) != want.isoformat():
+            problems.append(f"provenance {key} is {provenance.get(key)!r}, asked {want}")
+    if table.num_rows:
+        lo = pa.scalar(start, pa.date32())
+        hi = pa.scalar(end, pa.date32())
+        if _count(pc.or_(pc.less(table["trade_date"], lo), pc.greater(table["trade_date"], hi))):
+            problems.append("rows outside the range asked for")
+        keys = pa.table({"d": table["trade_date"], "f": table["factor_code"]})
+        if keys.group_by(["d", "f"]).aggregate([]).num_rows != table.num_rows:
+            problems.append("more than one row for a session and factor")
+        r = table["factor_return"]
+        if _count(pc.is_null(r)) or _count(pc.invert(pc.is_finite(pc.fill_null(r, 0.0)))):
+            problems.append("a factor return that is missing or not finite")
+        if _count(pc.is_null(table["run_id"])):
+            problems.append("a row without its run id")
+    if problems:
+        raise InputError(
+            "the factor-return read is not the read asked for: " + "; ".join(problems),
+            problems=problems,
+        )
+    return FactorReturnsRead(table, dict(provenance), model=dict(block))
+
+
+class FactorReturnSource(Protocol):
+    """The factor-return read: what fafnir stored from fu's runs, one model version."""
+
+    def factor_returns(self, model: str, start: date, end: date) -> FactorReturnsRead: ...
+
+
 # -- fafnir's indicator read, computed from a file of vintages (FixtureSource) --------
 #
 # This is fafnir's ``mart.fn_indicator_transform`` (migration 0058) restated over a
@@ -887,6 +988,36 @@ class DukSource:
             raise InputError(f"duk refused the indicator read: {exc}") from exc
         return check_indicator_read(request, panel.table, dict(panel.lineage))
 
+    def factor_returns(self, model: str, start: date, end: date) -> FactorReturnsRead:
+        """Factor returns of one model version through
+        ``duk.datasource.factors.factor_returns`` (fafnir 3.22.2 or later): each
+        session's current run only, every factor of the model. ``model`` is
+        ``NAME@VERSION``. A refusal by duk, a fafnir too old for this read and an
+        answer that fails :func:`check_factor_returns_read` are
+        :class:`~fu.errors.InputError` (exit 3)."""
+        parse_model_spec(model)
+        if end < start:
+            raise UsageError(f"end date {end} precedes start date {start}")
+        if self._version < MIN_FAFNIR_FACTOR_RETURNS:
+            raise InputError(
+                f"fafnir {self._fafnir_version} cannot serve the factor-return read; "
+                f"{'.'.join(map(str, MIN_FAFNIR_FACTOR_RETURNS))} or later is required for "
+                "this read (the factor pipeline needs only "
+                f"{'.'.join(map(str, MIN_FAFNIR))})"
+            )
+        try:
+            from duk.datasource import factors
+            from duk.datasource.base import DataSourceError
+        except ImportError as exc:  # pragma: no cover - depends on the host
+            raise InputError(f"duk has no factor-return read: {exc}") from exc
+        try:
+            panel = factors.factor_returns(
+                dsn=self._dsn, start_date=start, end_date=end, model=model
+            )
+        except DataSourceError as exc:
+            raise InputError(f"duk refused the factor-return read: {exc}") from exc
+        return check_factor_returns_read(model, start, end, panel.table, dict(panel.lineage))
+
     @staticmethod
     def _read(name: str, panel: Any) -> Read:  # pragma: no cover - needs a warehouse
         extras = dict(getattr(panel, "extras", {}) or {})
@@ -1035,6 +1166,45 @@ class FixtureSource:
         )
         table, lineage = self.panel_indicators(request)
         return check_indicator_read(request, table, lineage)
+
+    def factor_returns(self, model: str, start: date, end: date) -> FactorReturnsRead:
+        """``factor_returns.parquet`` (duk's columns) of the model its provenance block,
+        ``factor_returns.lineage.json``, names; filtered to the range as duk's read is.
+        A fixture without that block, or naming another model, is refused."""
+        name, version = parse_model_spec(model)
+        if end < start:
+            raise UsageError(f"end date {end} precedes start date {start}")
+        path = self.directory / "factor_returns.lineage.json"
+        if not path.exists():
+            raise InputError(f"the fixture's factor returns have no provenance block: {path}")
+        block = json.loads(path.read_text(encoding="utf-8"))
+        held = block.get("model") or {}
+        if (held.get("name"), held.get("version")) != (name, version):
+            raise InputError(
+                f"duk refused the factor-return read: the fixture holds "
+                f"{held.get('name')}@{held.get('version')}, not {name}@{version}"
+            )
+        t = self.table("factor_returns")
+        mask = pc.and_(
+            pc.greater_equal(t["trade_date"], pa.scalar(start, pa.date32())),
+            pc.less_equal(t["trade_date"], pa.scalar(end, pa.date32())),
+        )
+        table = t.filter(mask)
+        provenance = {
+            **block,
+            "read": "factor_returns",
+            "run_ids": sorted(set(table["run_id"].to_pylist())),
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "args": {
+                "model": model,
+                "start_date": start.isoformat(),
+                "end_date": end.isoformat(),
+                "factors": None,
+                "cumulative": False,
+            },
+        }
+        return check_factor_returns_read(model, start, end, table, provenance)
 
     def _lineage(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         path = self.directory / f"{name}.lineage.json"
