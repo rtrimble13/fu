@@ -7,6 +7,8 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-09
+
 EI-7.5 and 7.6: the macro diagnostics and the `fu macro` commands (ADR 0011, amendment
 for EI-7.5 and 7.6; ADR 0010, amendment of 2026-12-09; issues #16 and #17). They write
 research outputs, never a run artifact: no computed value of the model changes, no model
