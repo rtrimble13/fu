@@ -3,8 +3,8 @@
 ADR 0011, decisions 1 to 4. Every procedure is checked against a value computed
 elsewhere: a published table or example, another program's output recorded with its
 source (Stata, R, gretl), or statsmodels, which is a test-only dependency (Gate B,
-2026-12-06) and the independent reference for HAC, ADF, KPSS, Granger
-and Benjamini-Hochberg. Procedures statsmodels does not cover are checked
+2026-12-06) and the independent reference for HAC, ADF, KPSS, Granger,
+Benjamini-Hochberg and CUSUM. Procedures statsmodels does not cover are checked
 against a published value where one can be reproduced, against an independent
 implementation written here from the paper's formula, and by seeded simulations with
 a known truth. Its import isolation is tested in ``test_stubs.py``.
@@ -15,6 +15,7 @@ rejection-rate check is held to a binomial bound, not to a loosened point value.
 
 from __future__ import annotations
 
+import itertools
 import math
 import warnings
 
@@ -26,6 +27,7 @@ from fu.diagnostics import timeseries as ts
 
 sm = pytest.importorskip("statsmodels.api")
 from statsmodels.datasets import macrodata  # noqa: E402
+from statsmodels.stats.diagnostic import recursive_olsresiduals  # noqa: E402
 from statsmodels.stats.multitest import multipletests  # noqa: E402
 from statsmodels.tsa.stattools import adfuller, grangercausalitytests, kpss  # noqa: E402
 
@@ -630,6 +632,244 @@ def test_romano_wolf_refuses_a_degenerate_resample() -> None:
 
 
 # --------------------------------------------------------------------------------------
+# Bai-Perron
+
+
+def test_bai_perron_critical_values_are_the_published_ones() -> None:
+    """Bai and Perron (1998) Table II / (2003b) Tables 1-3, trimming 0.15, q = 1:
+    supF(1) at 10/5/2.5/1%, supF(2|1) at 5%, UDmax and WDmax at 5%."""
+    cv = ts.bai_perron_critical_value
+    assert [cv("sup_f", trim=0.15, q=1, alpha=a, breaks=1) for a in (0.10, 0.05, 0.025, 0.01)] == [
+        7.04,
+        8.58,
+        10.18,
+        12.29,
+    ]
+    assert cv("sequential", trim=0.15, q=1, alpha=0.05, breaks=2) == 10.13
+    assert cv("sequential", trim=0.15, q=1, alpha=0.05, breaks=1) == 8.58
+    assert cv("ud_max", trim=0.15, q=1, alpha=0.05) == 8.88
+    assert cv("wd_max", trim=0.15, q=1, alpha=0.05) == 9.91
+    with pytest.raises(ts.TimeSeriesInputError):
+        cv("sup_f", trim=0.15, q=1, alpha=0.05, breaks=6)
+    with pytest.raises(ts.TimeSeriesInputError):
+        cv("sup_f", trim=0.12, q=1, alpha=0.05, breaks=1)
+    with pytest.raises(ts.TimeSeriesInputError, match="needs the number"):
+        cv("sup_f", trim=0.15, q=1, alpha=0.05)
+
+
+def test_bai_perron_tables_are_ordered_as_critical_values_must_be() -> None:
+    """A transcription check: every table rises with the significance (10% to 1%) and
+    with q; supF(l+1 | l) rises with l."""
+    for name in ("sup_f", "sequential", "double_max"):
+        for table in ts._BP_CV[name].values():
+            assert np.all(np.diff(table, axis=0) > 0)
+            assert np.all(np.diff(table, axis=1) > 0)
+    for table in ts._BP_CV["sequential"].values():
+        assert np.all(np.diff(table, axis=2) >= 0)
+    shapes = {k: v.shape[2] for k, v in ts._BP_CV["sup_f"].items()}
+    assert shapes == {"0.05": 9, "0.10": 8, "0.15": 5, "0.20": 3, "0.25": 2}
+
+
+# The U.S. ex-post real interest rate, quarterly, 1961Q1-1986Q3 (Garcia and Perron 1996),
+# the series Bai and Perron (2003a) analyse; as distributed with the R package mbreaks.
+_REAL_RATE = """
+1.99132 0.00403 2.27 0.84833 1.89112 -0.28 3.68431 1.62478 1.21599 1.28373 1.70141
+3.16687 2.32779 2.26202 1.91218 3.53196 -0.31777 3.44694 1.52422 0.74268 1.31541
+0.36646 3.59562 3.6574 0.97494 -0.5328 1.12681 0.31123 0.57834 1.08163 0.24977 0.23792
+-0.32653 1.14733 1.19323 2.58962 0.01195 2.63842 0.42092 2.58823 -2.19809 2.89548
+1.8213 0.86332 0.67496 0.34435 1.22762 -2.83991 -1.8163 -2.22965 -1.58457 -6.31184
+-2.46258 -5.61479 -3.53887 1.0178 -1.58875 -1.85396 -0.2567 2.42226 -1.29502 -0.48977
+1.21167 -4.85498 -3.599 0.17094 1.51603 -1.85304 -5.60478 -1.25767 0.96658 -3.09451
+-5.26773 -4.03154 -1.76618 -5.73978 3.83047 0.52007 -0.18033 3.82808 3.01171 2.75289
+11.74184 9.91701 3.03444 10.15143 9.29177 6.87498 2.43675 4.37202 6.77774 4.16692
+5.65037 5.17734 9.41206 3.77006 4.24568 4.53154 3.39706 8.93951 4.20825 3.43461
+4.30529
+"""
+
+
+def test_bai_perron_reproduces_the_published_real_rate_breaks() -> None:
+    """Bai and Perron (2003a, JAE), the real rate's mean-shift model with trimming 0.15:
+    the global SSR minimizer with three breaks dates them 1966:4, 1972:3 and 1980:3,
+    observations 24, 47 and 79 (1-based, the last of each regime), which is fu's break
+    index (the 0-based first observation of the next regime)."""
+    y = np.array([float(v) for v in _REAL_RATE.split()])
+    assert len(y) == 103
+    r = ts.bai_perron(y, np.ones((103, 1)), max_breaks=5, trim=0.15, alpha=0.05)
+    assert r.min_segment == 15
+    assert r.partitions[2] == (24, 47, 79)
+
+
+def _brute_force_partition(
+    y: np.ndarray, z: np.ndarray, m: int, h: int
+) -> tuple[float, tuple[int, ...]]:
+    n = len(y)
+    best: tuple[float, tuple[int, ...]] = (math.inf, ())
+    for cut in itertools.combinations(range(h, n - h + 1), m):
+        bounds = (0, *cut, n)
+        if any(b - a < h for a, b in zip(bounds[:-1], bounds[1:], strict=True)):
+            continue
+        ssr = 0.0
+        for a, b in zip(bounds[:-1], bounds[1:], strict=True):
+            coef, *_ = np.linalg.lstsq(z[a:b], y[a:b], rcond=None)
+            ssr += float(np.sum((y[a:b] - z[a:b] @ coef) ** 2))
+        if ssr < best[0] - 1e-12:
+            best = (ssr, cut)
+    return best
+
+
+def test_bai_perron_dynamic_programme_finds_the_global_minimum() -> None:
+    """Against every admissible partition, by least squares, for one and two breaks in a
+    regression with a changing constant and slope."""
+    rng = np.random.default_rng(17)
+    n = 40
+    x = rng.normal(size=n)
+    y = 0.5 * x + rng.normal(size=n)
+    y[15:] += 1.0 + 0.8 * x[15:]
+    y[28:] -= 1.5
+    z = np.column_stack([np.ones(n), x])
+    r = ts.bai_perron(y, z, max_breaks=2, trim=0.15, alpha=0.05)
+    for m in (1, 2):
+        ssr, cut = _brute_force_partition(y, z, m, r.min_segment)
+        assert r.partitions[m - 1] == cut
+        assert r.ssr[m] == pytest.approx(ssr, rel=1e-10)
+
+
+def test_bai_perron_statistics_by_hand() -> None:
+    """supF(k) = ((SSR_0 - SSR_k) / k) / (SSR_k / (n - (k+1) q)), and supF(2|1) is the
+    largest one-break F over the two segments of the one-break partition."""
+    rng = np.random.default_rng(18)
+    y = rng.normal(size=60)
+    y[30:] += 1.2
+    z = np.ones((60, 1))
+    r = ts.bai_perron(y, z, max_breaks=2, trim=0.20, alpha=0.05)
+    ssr0 = float(np.sum((y - y.mean()) ** 2))
+    for k in (1, 2):
+        f = ((ssr0 - r.ssr[k]) / k) / (r.ssr[k] / (60 - (k + 1)))
+        assert r.sup_f[k - 1].statistic == pytest.approx(f, rel=1e-10)
+    (b,) = r.partitions[0]
+    h = r.min_segment
+    best = -math.inf
+    for a, e in ((0, b), (b, 60)):
+        if e - a < 2 * h:
+            continue
+        seg = y[a:e]
+        s0 = float(np.sum((seg - seg.mean()) ** 2))
+        for c in range(h, len(seg) - h + 1):
+            s1 = float(
+                np.sum((seg[:c] - seg[:c].mean()) ** 2) + np.sum((seg[c:] - seg[c:].mean()) ** 2)
+            )
+            best = max(best, (s0 - s1) / (s1 / (len(seg) - 2)))
+    assert r.sequential[1].statistic == pytest.approx(best, rel=1e-10)
+
+
+def test_bai_perron_finds_planted_breaks_at_their_dates() -> None:
+    """Two mean shifts of two standard deviations at observations 50 and 100 of 150.
+    In 40 seeded series the sequential tests at 5% choose two breaks in at least 36,
+    and when they do, both dates are within 5 observations of the truth (Bai and
+    Perron's dates are consistent at rate 1/n in the break fraction)."""
+    rng = np.random.default_rng(1998)
+    right = 0
+    for _ in range(40):
+        y = rng.normal(size=150)
+        y[50:] += 2.0
+        y[100:] += 2.0
+        r = ts.bai_perron(y, np.ones((150, 1)), max_breaks=5, trim=0.15, alpha=0.05)
+        if r.n_breaks == 2:
+            assert np.max(np.abs(np.array(r.break_indices) - [50, 100])) <= 5
+            right += 1
+    assert right >= 36
+
+
+def test_bai_perron_finds_no_break_in_a_stable_series_beyond_its_level() -> None:
+    """300 seeded series of 120 independent normals: the sequential procedure at 5%
+    picks at least one break no more often than a binomial bound on 5% allows."""
+    rng = np.random.default_rng(2003)
+    reps = 300
+    found = sum(
+        ts.bai_perron(
+            rng.normal(size=120), np.ones((120, 1)), max_breaks=5, trim=0.15, alpha=0.05
+        ).n_breaks
+        > 0
+        for _ in range(reps)
+    )
+    assert found <= _binomial_upper(reps, 0.05)
+
+
+# --------------------------------------------------------------------------------------
+# CUSUM
+
+# gretl's standardized CUSUM of recursive residuals for g_realinv on a constant,
+# g_realgdp and L.realint (statsmodels' macro data), three decimals; as recorded in
+# statsmodels' test_diagnostic.py (TestDiagnosticG.test_recursive_residuals).
+_GRETL_CUSUM = """
+-2.151 -3.748 -3.114 -3.096 -1.865 -2.230 -1.194 -3.500 -3.638 -4.447 -4.602 -4.631
+-3.999 -4.830 -5.429 -5.435 -6.554 -8.093 -8.567 -7.532 -7.079 -8.468 -9.320 -12.256
+-11.932 -11.454 -11.690 -11.318 -12.665 -12.842 -11.693 -10.803 -12.113 -12.109
+-13.002 -11.897 -10.787 -10.159 -9.038 -9.007 -8.634 -7.552 -7.153 -6.447 -5.183
+-3.794 -3.511 -3.979 -3.236 -3.793 -3.699 -5.056 -5.724 -4.888 -4.309 -3.688 -3.918
+-3.735 -3.452 -2.086 -6.520 -7.959 -6.760 -6.855 -6.032 -4.405 -4.123 -4.075 -3.235
+-3.115 -3.131 -2.986 -1.813 -4.824 -4.424 -4.796 -4.000 -3.390 -4.485 -4.669 -4.560
+-3.834 -5.507 -3.792 -2.427 -1.756 -0.354 1.150 0.586 0.643 1.773 -0.830 -0.388 0.517
+0.819 2.240 3.791 3.187 3.409 2.431 0.668 0.957 -0.928 0.327 -0.285 -0.625 -2.316
+-1.986 -0.744 -1.396 -1.728 -0.646 -2.602 -2.741 -2.289 -2.897 -1.934 -2.532 -3.175
+-2.806 -3.099 -2.658 -2.487 -2.515 -2.224 -2.416 -1.141 0.650 -0.947 0.725 0.439 0.885
+2.419 2.642 2.745 3.506 4.491 5.377 4.624 5.523 6.488 6.097 5.390 6.299 6.656 6.735
+8.151 7.260 7.846 8.771 8.400 8.717 9.916 9.008 8.910 8.294 8.982 8.540 8.395 7.782
+7.794 8.142 8.362 8.400 7.850 7.643 8.228 6.408 7.218 7.699 7.895 8.725 8.938 8.781
+8.350 9.136 9.056 10.365 10.495 10.704 10.784 10.275 10.389 11.586 11.033 11.335
+11.661 10.522 10.392 10.521 10.126 9.428 9.734 8.954 9.949 10.595 8.016 6.636 6.975
+"""
+
+
+def _macro_regression(macro: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    g_inv = 400 * np.diff(np.log(macro["realinv"]))
+    g_gdp = 400 * np.diff(np.log(macro["realgdp"]))
+    lint = macro["realint"][:-1]
+    return g_inv, np.column_stack([np.ones(len(g_inv)), g_gdp, lint])
+
+
+def test_cusum_matches_gretl(macro: dict[str, np.ndarray]) -> None:
+    y, x = _macro_regression(macro)
+    r = ts.cusum(y, x, alpha=0.05)
+    gretl = np.array([float(v) for v in _GRETL_CUSUM.split()])
+    assert len(gretl) == len(r.path) == len(y) - 3
+    assert np.max(np.abs(r.path - gretl)) <= 0.0005 + 1e-12  # gretl prints 3 decimals
+    assert r.recursive_residuals.std(ddof=1) == pytest.approx(10.7242, abs=5e-5)
+
+
+def test_cusum_matches_statsmodels(macro: dict[str, np.ndarray]) -> None:
+    y, x = _macro_regression(macro)
+    r = ts.cusum(y, x, alpha=0.05)
+    rr = recursive_olsresiduals(sm.OLS(y, x).fit(), skip=3, alpha=0.95)
+    # statsmodels' path starts with the exactly fitted observation k - 1 (a zero), and
+    # its boundary array is one shorter than its path
+    np.testing.assert_allclose(r.path, rr[5][1:], atol=1e-11)
+    np.testing.assert_allclose(r.recursive_residuals, rr[4][3:], rtol=1e-10)
+    np.testing.assert_allclose(r.boundary[:-1], rr[6][1][1:], rtol=1e-13)
+
+
+def test_cusum_boundary_probabilities_are_brown_durbin_evans_levels() -> None:
+    """At a = 0.850, 0.948 and 1.143 the crossing probability is 10%, 5% and 1%
+    (Brown, Durbin and Evans 1975, eq. (15) and the values below it)."""
+    for a, level in ((0.850, 0.10), (0.948, 0.05), (1.143, 0.01)):
+        p = 2 * (1 - stats.norm.cdf(3 * a) + math.exp(-4 * a * a) * stats.norm.cdf(a))
+        assert p == pytest.approx(level, abs=2e-4)
+
+
+def test_cusum_detects_a_planted_break_and_holds_its_level_without_one() -> None:
+    rng = np.random.default_rng(1975)
+    reps, n = 300, 120
+    ones = np.ones((n, 1))
+    crossed_null = sum(ts.cusum(rng.normal(size=n), ones, alpha=0.05).crossed for _ in range(reps))
+    assert crossed_null <= _binomial_upper(reps, 0.05)
+    found = 0
+    for _ in range(40):
+        y = rng.normal(size=n)
+        y[60:] += 1.5
+        r = ts.cusum(y, ones, alpha=0.05)
+        found += r.crossed
+        assert r.crossed == (r.statistic > r.critical_value)
+    assert found >= 36
 
 
 # --------------------------------------------------------------------------------------
@@ -640,6 +880,7 @@ def test_every_procedure_refuses_nans() -> None:
     y = np.random.default_rng(19).normal(size=60)
     bad = y.copy()
     bad[10] = np.nan
+    ones = np.ones((60, 1))
     calls = [
         lambda: ts.ols_newey_west(bad, y, lags=2),
         lambda: ts.ols_newey_west(y, bad, lags=2),
@@ -653,6 +894,8 @@ def test_every_procedure_refuses_nans() -> None:
         lambda: ts.clark_west(y, bad, y, lags=0),
         lambda: ts.diebold_mariano(y, bad, y, horizon=1, loss="squared"),
         lambda: ts.benjamini_hochberg(np.array([0.1, np.nan]), q=0.1),
+        lambda: ts.bai_perron(bad, ones, max_breaks=2, trim=0.15, alpha=0.05),
+        lambda: ts.cusum(bad, ones, alpha=0.05),
     ]
     for call in calls:
         with pytest.raises(ts.TimeSeriesInputError, match="NaN"):
@@ -677,6 +920,16 @@ def test_constant_and_collinear_regressors_are_refused() -> None:
         ts.ar1(np.full(20, 3.0))
     with pytest.raises(ts.TimeSeriesInputError, match="constant"):
         ts.granger(y, np.full(50, 1.0), lags=2)
+    with pytest.raises(ts.TimeSeriesInputError, match="rank deficient"):
+        ts.bai_perron(
+            y, np.column_stack([np.ones(50), np.ones(50)]), max_breaks=1, trim=0.15, alpha=0.05
+        )
+    dummy = np.zeros(50)
+    dummy[:10] = 1.0  # constant within every segment after observation 9
+    with pytest.raises(ts.TimeSeriesInputError, match="rank deficient"):
+        ts.bai_perron(y, np.column_stack([np.ones(50), dummy]), max_breaks=1, trim=0.15, alpha=0.05)
+    with pytest.raises(ts.TimeSeriesInputError, match="rank"):
+        ts.cusum(y, np.column_stack([np.ones(50), np.r_[np.zeros(5), x[5:]]]), alpha=0.05)
     with pytest.raises(ts.TimeSeriesInputError, match="never changes"):
         ts.concordance(np.ones(20), (rng.normal(size=20) > 0).astype(float), lags=1)
 
@@ -695,6 +948,10 @@ def test_samples_too_short_for_their_lags_are_refused() -> None:
         ts.granger(y, y[::-1].copy(), lags=4)
     with pytest.raises(ts.TimeSeriesInputError, match="too few"):
         ts.ols_hodrick(y, y[::-1].copy(), horizon=11)
+    with pytest.raises(ts.TimeSeriesInputError, match="must exceed"):
+        ts.bai_perron(y, np.ones((12, 1)), max_breaks=2, trim=0.05, alpha=0.05)
+    with pytest.raises(ts.TimeSeriesInputError, match="at most 3 breaks"):
+        ts.bai_perron(y, np.ones((12, 1)), max_breaks=4, trim=0.20, alpha=0.05)
     with pytest.raises(ts.TimeSeriesInputError, match="at least 5"):
         ts.ar1(y[:4])
 
@@ -705,6 +962,12 @@ def test_unstated_or_untabulated_choices_are_refused() -> None:
         ts.adf(y, trend="c", lags="aic")
     with pytest.raises(ts.TimeSeriesInputError, match="trend"):
         ts.adf(y, trend="ctt", lags=1)  # type: ignore[arg-type]
+    with pytest.raises(ts.TimeSeriesInputError, match="trim"):
+        ts.bai_perron(y, np.ones((100, 1)), max_breaks=2, trim=0.12, alpha=0.05)
+    with pytest.raises(ts.TimeSeriesInputError, match="alpha"):
+        ts.bai_perron(y, np.ones((100, 1)), max_breaks=2, trim=0.15, alpha=0.03)
+    with pytest.raises(ts.TimeSeriesInputError, match="alpha"):
+        ts.cusum(y, np.ones((100, 1)), alpha=0.025)
     with pytest.raises(ts.TimeSeriesInputError, match="seed"):
         ts.stationary_bootstrap_indices(50, block_length=3.0, n_boot=10, seed=None)  # type: ignore[arg-type]
     with pytest.raises(ts.TimeSeriesInputError, match="0 and 1"):
@@ -726,6 +989,8 @@ def test_results_say_what_they_are() -> None:
         ts.clark_west(y, 0 * y, 0.1 * x, lags=0),
         ts.diebold_mariano(y, x, 0 * y, horizon=1, loss="squared"),
         ts.concordance((x > 0).astype(float), (y > 0).astype(float), lags=2),
+        ts.cusum(y, np.ones((120, 1)), alpha=0.05),
+        ts.bai_perron(y, np.ones((120, 1)), max_breaks=2, trim=0.15, alpha=0.05),
     ]
     for r in results:
         assert r.distribution
