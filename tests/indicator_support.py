@@ -8,8 +8,9 @@ bit; a result after the cut must be moved by every perturbation (or it tested
 nothing). A read that includes ``lag_rule`` values before their ``realtime_start``
 may differ as of the cut only on rows it marks ``dated_by_rule``.
 
-The macro diagnostics (EI-7.5) join this check when they are built: each is a
-function of these reads.
+The macro diagnostics (EI-7.5 and 7.6) are held to the same four perturbations, and to
+factor returns changed after the cut, in ``tests/test_macro.py`` on the long synthetic
+fixture of ``tests/macro_support.py`` (the same codes, so :func:`perturb` applies).
 """
 
 from __future__ import annotations

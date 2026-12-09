@@ -8,7 +8,10 @@ Built: ``fu --version`` and ``fu manifest validate`` (M1); ``fu compute``,
 ``fu backfill``, ``fu run reproduce`` and ``fu registry export`` (M5); ``fu diagnose``
 and ``fu factor evaluate`` (M8); the factor lifecycle, ``fu factor add``,
 ``fu factor retire``, ``fu model new``, ``fu model publish`` and ``fu index rebuild``
-(M10; ADR 0009, amendment). Every command that writes takes ``--dry-run``.
+(M10; ADR 0009, amendment). Every command that writes takes ``--dry-run``. The
+``fu macro`` group, ``series``, ``betas``, ``predict`` and ``premia`` (ADR 0011,
+amendment for EI-7.5 and 7.6), writes research outputs to an empty ``--out``
+directory; it never writes a run artifact.
 
 The computing commands read the warehouse through duk over a database connection
 (``--dsn``), or a directory of Parquet files in the same schemas (``--fixture``), and
@@ -508,6 +511,98 @@ def _index_rebuild(args: argparse.Namespace) -> Result:
     return rebuild_indices([Path(p) for p in args.artifacts])
 
 
+# ---------------------------------------------------------------------------
+# fu macro (ADR 0011, amendment EI-7.5 and 7.6): the math is fu.diagnostics.macro,
+# the reads and outputs fu.macro; nothing here computes.
+# ---------------------------------------------------------------------------
+def _macro_common(args: argparse.Namespace) -> dict[str, Any]:
+    from fu import macro
+
+    return {
+        "start": _day(args.date_from),
+        "end": _day(args.date_to),
+        "include_lag_rule": args.include_lag_rule,
+        "out": args.out,
+        "report": args.report,
+        "dry_run": args.dry_run,
+        "specs": macro.indicators(args.indicators) if getattr(args, "indicators", None) else (),
+    }
+
+
+def _macro_returns(args: argparse.Namespace) -> dict[str, Any]:
+    from fu import macro
+
+    factors = [f for f in (args.factors or "").split(",") if f] or None
+    return {
+        "lags": macro.parse_lags(args.lags),
+        "artifacts": args.artifact,
+        "model": args.model,
+        "factors": factors,
+        "boot": macro.bootstrap(args.seed, args.block_length, args.n_boot),
+    }
+
+
+def _macro_series(args: argparse.Namespace) -> Result:
+    from fu import macro
+
+    common = _macro_common(args)
+    specs = common.pop("specs")
+    mode = "as_of" if args.as_of else ("latest" if args.latest else "real_time")
+    as_of = _day(args.as_of) if args.as_of else None
+    return macro.series(_source(args), specs, mode=mode, as_of=as_of, nber=args.nber, **common)
+
+
+def _macro_betas(args: argparse.Namespace) -> Result:
+    from fu import macro
+
+    common = _macro_common(args)
+    specs = common.pop("specs")
+    if args.window < 3:
+        raise UsageError("--window is at least 3 months")
+    return macro.betas(
+        _source(args),
+        specs,
+        window=args.window,
+        securities=args.securities,
+        **common,
+        **_macro_returns(args),
+    )
+
+
+def _macro_predict(args: argparse.Namespace) -> Result:
+    from fu import macro
+
+    common = _macro_common(args)
+    specs = common.pop("specs")
+    if args.min_window < 3:
+        raise UsageError("--min-window is at least 3 months")
+    return macro.predict(
+        _source(args),
+        specs,
+        horizons=macro.parse_horizons(args.horizons),
+        se_method=args.se,
+        min_window=args.min_window,
+        compare_revised=args.compare_revised,
+        **common,
+        **_macro_returns(args),
+    )
+
+
+def _macro_premia(args: argparse.Namespace) -> Result:
+    from fu import macro
+
+    common = _macro_common(args)
+    common.pop("specs")
+    return macro.premia(
+        _source(args),
+        label_rule=args.label_rule,
+        regime_artifacts=args.regime_artifact,
+        nber=args.nber,
+        **common,
+        **_macro_returns(args),
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fu",
@@ -712,6 +807,116 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rebuild.add_argument("artifacts", nargs="+", help="run artifacts of one model version")
     rebuild.set_defaults(handler=_index_rebuild, name="index rebuild")
+
+    macro_help = "Macro diagnostics: indicators against factor returns (research outputs)"
+
+    def macro_args(sub: argparse.ArgumentParser, indicators: bool = True) -> None:
+        sub.add_argument("--fixture", help="read Parquet files in the bulk reads' schemas")
+        sub.add_argument("--dsn", help="read the warehouse through duk over this connection")
+        if indicators:
+            sub.add_argument(
+                "--indicators",
+                required=True,
+                help="CODE:TRANSFORM,... (transform level, diff, pct, log_diff or yoy; "
+                "stated, never defaulted)",
+            )
+        sub.add_argument("--from", dest="date_from", required=True, help="first date")
+        sub.add_argument("--to", dest="date_to", required=True, help="last date")
+        sub.add_argument(
+            "--include-lag-rule",
+            action="store_true",
+            help="use lag_rule values before their realtime_start (dated_by_rule; marked)",
+        )
+        sub.add_argument("--out", required=True, help="an empty directory for the outputs")
+        sub.add_argument("--report", help="also write a Markdown report here")
+        sub.add_argument("--dry-run", action="store_true", help="compute everything, write nothing")
+
+    def returns_args(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument(
+            "--artifact",
+            nargs="+",
+            help="run artifacts of one model version whose ranges do not overlap",
+        )
+        sub.add_argument("--model", help="NAME@VERSION: read stored factor returns through duk")
+        sub.add_argument("--factors", help="FACTOR,...: only these factors")
+        sub.add_argument("--lags", required=True, help="Newey-West lags: an integer or nw1994")
+        sub.add_argument("--seed", type=int, required=True, help="the bootstrap's seed")
+        sub.add_argument(
+            "--block-length",
+            type=float,
+            required=True,
+            help="the stationary bootstrap's mean block length, in months",
+        )
+        sub.add_argument("--n-boot", type=int, required=True, help="bootstrap resamples (>= 99)")
+
+    mseries = group("macro", macro_help).add_parser(
+        "series",
+        help="The indicators' own properties: ADF, KPSS, half-life, breaks, NBER concordance",
+    )
+    macro_args(mseries)
+    when = mseries.add_mutually_exclusive_group(required=True)
+    when.add_argument("--real-time", action="store_true", help="each month as known at its end")
+    when.add_argument("--latest", action="store_true", help="the revised history (hindsight)")
+    when.add_argument("--as-of", help="every value as known on this date (native grid)")
+    mseries.add_argument(
+        "--nber",
+        choices=("USREC", "USRECM"),
+        help="concordance with NBER's recession months (ex post)",
+    )
+    mseries.set_defaults(handler=_macro_series, name="macro series")
+
+    mbetas = group("macro", macro_help).add_parser(
+        "betas", help="Factor (and with --securities, security) betas on indicators"
+    )
+    macro_args(mbetas)
+    returns_args(mbetas)
+    mbetas.add_argument("--window", type=int, required=True, help="rolling window, in months")
+    mbetas.add_argument(
+        "--securities",
+        action="store_true",
+        help="also security-level betas over the ESTU (needs --artifact)",
+    )
+    mbetas.set_defaults(handler=_macro_betas, name="macro betas")
+
+    mpredict = group("macro", macro_help).add_parser(
+        "predict", help="Predictive regressions of factor returns, in and out of sample"
+    )
+    macro_args(mpredict)
+    returns_args(mpredict)
+    mpredict.add_argument("--horizons", required=True, help="months ahead, like 1,3,12")
+    mpredict.add_argument(
+        "--se", required=True, choices=("newey-west", "hodrick"), help="standard errors"
+    )
+    mpredict.add_argument(
+        "--min-window",
+        type=int,
+        required=True,
+        help="months in the first expanding-window fit out of sample",
+    )
+    mpredict.add_argument(
+        "--compare-revised",
+        action="store_true",
+        help="rerun on latest (revised) values and report the differences",
+    )
+    mpredict.set_defaults(handler=_macro_predict, name="macro predict")
+
+    mpremia = group("macro", macro_help).add_parser(
+        "premia", help="Mean factor returns by state, with a difference test"
+    )
+    macro_args(mpremia, indicators=False)
+    returns_args(mpremia)
+    mpremia.add_argument(
+        "--label-rule", help="a TOML rule: name, code, transform, comparison, threshold"
+    )
+    mpremia.add_argument(
+        "--regime-artifact",
+        nargs="+",
+        help="the regime model's runs (EI-14; not built: exit 1, not_implemented)",
+    )
+    mpremia.add_argument(
+        "--nber", choices=("USREC", "USRECM"), help="NBER recession months (ex post)"
+    )
+    mpremia.set_defaults(handler=_macro_premia, name="macro premia")
 
     return parser
 
