@@ -866,6 +866,65 @@ def test_robust_bai_perron_reproduces_perrons_code_on_the_real_rate() -> None:
     assert all(b > 0 for b in r.sup_f[1].bandwidths)
 
 
+# Bai and Perron's own table for the real rate under the robust tests: Table 8 of
+# "Computation and Analysis of Multiple Structural-Change Models", Cahier 9807,
+# Département de sciences économiques, Université de Montréal, September 1998
+# (https://hdl.handle.net/1866/457), the working-paper version of Bai and Perron
+# (2003a). Its specification is the one tested here: z = {1}, q = 1, p = 0, h = 15,
+# M = 5, the quadratic-spectral kernel with Andrews' AR(1) bandwidth, residuals
+# prewhitened by a VAR(1), the sequential tests at 5%. Printed to two decimals; the row
+# the table labels supF(4|2) is supF(4|3) (it follows supF(3|2)). The journal version's
+# table was not read (ADR 0011, amendment for #25's published table).
+_BP1998_REAL_RATE_SUP_F = (59.42, 44.17, 33.96, 24.94, 18.46)
+_BP1998_REAL_RATE_UD_MAX = _BP1998_REAL_RATE_WD_MAX = 59.42
+_BP1998_REAL_RATE_SEQUENTIAL = (34.31, 14.32, 0.03)  # supF(2|1), (3|2), (4|3)
+_BP1998_REAL_RATE_MEANS = (1.82, 0.87, -1.80, 5.64)
+_BP1998_REAL_RATE_DATES = ("66:4", "72:3", "80:3")  # T_1..T_3, the last quarter of a regime
+
+
+def test_robust_bai_perron_against_bai_and_perrons_published_table() -> None:
+    """Issue #25, criterion 2, against Bai and Perron's Table 8 (1998 working paper).
+
+    Reproduced exactly: the three break dates, the number of breaks the sequential
+    tests choose at 5%, every test's verdict at 5% (the table stars supF(1..5), UDmax,
+    WDmax, supF(2|1) and supF(3|2), not supF(4|3)), and the four regime means to the
+    printed two decimals.
+
+    Not reproduced exactly, and recorded here rather than hidden: the statistics. fu
+    (equal to Perron's current code, mbreaks 1.0.1, to three decimals) gives supF(1..5)
+    = 57.906, 43.014, 33.323, 24.771, 18.326, between 0.7% and 2.6% below the printed
+    59.42, 44.17, 33.96, 24.94, 18.46; and supF(2|1), (3|2), (4|3) = 33.927, 14.725,
+    0.033 against 34.31, 14.32, 0.03 (-1.1%, +2.8%, and 0.003 in a value printed to two
+    decimals). The cause is not established; the 1998 table came from the GAUSS program
+    of that date. The bound below is the largest gap measured, so a change that moves a
+    statistic further from the paper fails."""
+    y = np.array([float(v) for v in _REAL_RATE.split()])
+    r = _robust(y, np.ones((103, 1)), max_breaks=5)
+    # The dates: 0-based first observation of each new regime; 1961Q1 is index 0.
+    quarters = tuple(f"{(1961 * 4 + i - 1) // 4 % 100}:{(i - 1) % 4 + 1}" for i in r.break_indices)
+    assert r.n_breaks == 3 and quarters == _BP1998_REAL_RATE_DATES
+    bounds = (0, *r.break_indices, 103)
+    means = tuple(
+        round(float(y[a:b].mean()), 2) for a, b in zip(bounds[:-1], bounds[1:], strict=True)
+    )
+    assert means == _BP1998_REAL_RATE_MEANS
+    assert all(t.rejected for t in r.sup_f)
+    assert [t.rejected for t in r.sequential[1:4]] == [True, True, False]
+    assert r.ud_max is not None and r.ud_max_critical_value is not None
+    assert r.wd_max is not None and r.wd_max_critical_value is not None
+    assert r.ud_max > r.ud_max_critical_value and r.wd_max > r.wd_max_critical_value
+    # The statistics, within the recorded gap (relative, or 0.005 absolute near zero).
+    pairs = [
+        *zip([t.statistic for t in r.sup_f], _BP1998_REAL_RATE_SUP_F, strict=True),
+        (r.ud_max, _BP1998_REAL_RATE_UD_MAX),
+        (r.wd_max, _BP1998_REAL_RATE_WD_MAX),
+        *zip([t.statistic for t in r.sequential[1:4]], _BP1998_REAL_RATE_SEQUENTIAL, strict=True),
+    ]
+    for ours, printed in pairs:
+        assert ours is not None
+        assert abs(ours - printed) <= max(0.029 * printed, 0.005), (ours, printed)
+
+
 def test_robust_bai_perron_holds_its_size_where_the_plain_one_over_rejects() -> None:
     """Issue #25, criterion 3. 300 seeded series of n = 360 from a stationary AR(1),
     rho = 0.5, with no break (a mean-shift model, trimming 0.15). supF(1) at 5% with

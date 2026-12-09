@@ -420,7 +420,7 @@ skills; EI-R15 scope boundaries (no forecasting models, no paid data).
 
 | ID | Milestone | Depends on | Status |
 |---|---|---|---|
-| [EI-7](https://github.com/rtrimble13/fu/milestone/1) | Indicator diagnostics: `fu.diagnostics.timeseries` and `fu.diagnostics.macro`, the `fu macro` commands, the leakage test extended to indicators | generic layer: nothing (Gate B approved). Macro layer: fafnir EI-4, EI-6. Real data: fafnir EI-8, fu M9 | indicator read built (0.9.0, #15); generic layer built (0.10.0, #12 to #14); macro layer and `fu macro` built (0.11.0, #16, #17); robust Bai-Perron built (0.12.0, #25; the published comparison pending); the warehouse run (EI-7.7, #18) open |
+| [EI-7](https://github.com/rtrimble13/fu/milestone/1) | Indicator diagnostics: `fu.diagnostics.timeseries` and `fu.diagnostics.macro`, the `fu macro` commands, the leakage test extended to indicators | generic layer: nothing (Gate B approved). Macro layer: fafnir EI-4, EI-6. Real data: fafnir EI-8, fu M9 | indicator read built (0.9.0, #15); generic layer built (0.10.0, #12 to #14); macro layer and `fu macro` built (0.11.0, #16, #17); robust Bai-Perron built (0.12.0, #25; checked against Bai and Perron's table); the warehouse run (EI-7.7, #18) open |
 | [EI-14](https://github.com/rtrimble13/fu/milestone/2) | The regime model, fu's part: a new model kind, the estimator, the run artifact, `fu regime` commands, evaluation and the owner's first publication | EI-7's generic layer; fafnir EI-4, EI-6, EI-13, fafnir ADR 0036 and its regime contract | approved at Gate B; not started |
 | [EI-L1](https://github.com/rtrimble13/fu/milestone/3) | Optional, later: a macro style factor through the add-factor workflow, in a new model version | EI-7's evidence, reviewed by the owner (EI-7.7) | named, not scheduled; no issue unless EI-7.7 finds added power |
 
@@ -447,8 +447,9 @@ and the commands as built in ADR 0010's amendment of 2026-12-09. The HAC-robust
 Bai-Perron (#25), which comes before any break date is acted on, was built in 0.12.0 and
 is what `fu macro series` reports
 ([ADR 0011, amendment for #25](docs/adr/0011-indicator-diagnostics-in-two-layers.md#amendment-2026-12-09-the-robust-bai-perron-25));
-it reproduces Perron's own code on the real rate, and its comparison with Bai and
-Perron's (2003a) published robust statistics is pending. Still open: EI-7.7 (#18), the
+it reproduces Perron's own code on the real rate, and Bai and Perron's own table for it
+(Table 8 of the 1998 working paper) in its dates, number of breaks, verdicts and regime
+means, with the statistics within 2.8%. Still open: EI-7.7 (#18), the
 first run on the warehouse and the owner's review.
 
 R-IDs: EI-R3, EI-R4, EI-R6, EI-R8, EI-R9, EI-R10. Decision:
