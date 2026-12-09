@@ -15,13 +15,26 @@ Two sources implement :class:`Source`:
 
 The column contracts below are fafnir's M3 reads as built. A change on either side is a
 coordinated change (ADR 0006, decision 10).
+
+The economic indicators are read by :meth:`DukSource.indicators`, through fafnir's
+library read ``duk.datasource.macro.panel_indicators`` (fafnir ADRs 0032 and 0033;
+fu ADR 0011, decisions 8 to 12), never a vendor mode. It is the one read that needs
+:data:`MIN_FAFNIR_INDICATORS`, and it checks that version itself, so the factor
+pipeline keeps running on an older fafnir. A read states its mode (real time, as of a
+date, or latest), is strict unless it asks to include ``lag_rule`` values before their
+``realtime_start``, and is checked on arrival (:func:`check_indicator_read`).
+:class:`FixtureSource` computes the same read from a Parquet file of vintages by
+fafnir's rules, for the tests.
 """
 
 from __future__ import annotations
 
 import json
+from bisect import bisect_right
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -29,13 +42,24 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from fu.errors import InputError
+from fu.errors import InputError, UsageError
 
 #: The oldest fafnir release whose duk has every read fu makes. The bulk panel reads
 #: arrived in 3.18.0 (migration 0053); ``panel_filings`` (fu ADR 0003, amendment
 #: 2026-12-03 M4b) is planned for the fafnir minor after M6's 3.19.0. Confirm this
 #: number when that release ships.
 MIN_FAFNIR = (3, 20, 0)
+
+#: The oldest fafnir release with the indicator reads fu makes: ``duk.datasource.macro``
+#: (EI-4, 3.26.0, migration 0058) as served from EI-6 (3.31.0, migration 0061). Checked
+#: by :meth:`DukSource.indicators` only, never at construction (ADR 0011, decision 8).
+MIN_FAFNIR_INDICATORS = (3, 31, 0)
+
+#: An indicator read's modes (ADR 0011, decision 9). A read names one; none is a default.
+INDICATOR_MODES = ("real_time", "as_of", "latest")
+#: fafnir's grids and transforms (``duk.datasource.macro.GRIDS`` and ``TRANSFORMS``).
+INDICATOR_GRIDS = ("native", "session", "month_end")
+INDICATOR_TRANSFORMS = ("level", "diff", "pct", "log_diff", "yoy")
 
 #: Columns fu requires of each read, with their Arrow types (fafnir ADR 0025, M3).
 CONTRACT: dict[str, dict[str, pa.DataType]] = {
@@ -106,6 +130,53 @@ CONTRACT: dict[str, dict[str, pa.DataType]] = {
         "rate_carried": pa.bool_(),
         "vintage_source": pa.string(),
     },
+    # fafnir's ``panel_indicators`` (3.31.0): the columns fu reads. fafnir also sends
+    # ``value_exact``, ``level_exact`` and ``base_exact``, decimal text for a consumer
+    # without floats; fu computes in floats and does not require them. There is no
+    # "first usable session" column: ``available_on`` is the date a value was known,
+    # usable on sessions strictly after it (fafnir ADR 0032 section 3), and on the session
+    # and month-end grids ``session_date`` is the session whose knowledge the row is.
+    "indicators": {
+        "code": pa.string(),
+        "grid_date": pa.date32(),
+        "session_date": pa.date32(),
+        "obs_date": pa.date32(),
+        "period_end": pa.date32(),
+        "transform": pa.string(),
+        "value": pa.float64(),
+        "base_obs_date": pa.date32(),
+        "age_days": pa.int32(),
+        "vintage_source": pa.string(),
+        "realtime_start": pa.date32(),
+        "available_on": pa.date32(),
+        "dated_by_rule": pa.bool_(),
+        "strict_gap": pa.bool_(),
+        "hindsight": pa.bool_(),
+        "label_basis": pa.string(),
+        "derivation_version": pa.int32(),
+    },
+    # The fixture's indicator files, from which FixtureSource computes ``indicators``:
+    # fafnir's ``panel_indicator_vintages(latest=True)`` (every vintage) and its
+    # registry read ``indicator_series``, in their schemas. fu never reads them from
+    # fafnir: the warehouse applies its rules itself.
+    "indicator_vintages": {
+        "code": pa.string(),
+        "obs_date": pa.date32(),
+        "period_end": pa.date32(),
+        "realtime_start": pa.date32(),
+        "value": pa.float64(),
+        "value_exact": pa.string(),
+        "vintage_source": pa.string(),
+        "available_on": pa.date32(),
+        "vintage_id": pa.int64(),
+    },
+    "indicator_series": {
+        "code": pa.string(),
+        "source": pa.string(),
+        "units": pa.string(),
+        "frequency": pa.string(),
+        "derivation_version": pa.int32(),
+    },
 }
 
 #: The statement line items the v1 descriptors read (fafnir ``ref.statement_line_item``).
@@ -162,6 +233,584 @@ def check_contract(name: str, table: pa.Table) -> pa.Table:
     return table
 
 
+# ---------------------------------------------------------------------------
+# Economic indicators (ADR 0011, decisions 8 to 12; fafnir ADRs 0032 and 0033)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class IndicatorRequest:
+    """One indicator read, checked: what fu asks fafnir for, in fu's terms.
+
+    ``mode`` is ``real_time`` (each row as known on its own session: fafnir's session
+    or month-end grid, the real-time diagonal), ``as_of`` (every value as known at
+    one date: the native grid, one vintage set) or ``latest`` (the revised history).
+    """
+
+    codes: tuple[str, ...]
+    mode: str
+    grid: str
+    transform: str
+    as_of: date | None
+    start: date | None
+    end: date | None
+    include_lag_rule: bool
+
+    @property
+    def latest(self) -> bool:
+        return self.mode == "latest"
+
+    @property
+    def real_time(self) -> str | None:
+        """fafnir's real-time mode: ``strict`` unless ``lag_rule`` values are asked for."""
+        if self.latest:
+            return None
+        return "dated" if self.include_lag_rule else "strict"
+
+    @property
+    def duk_as_of(self) -> date | None:
+        """fafnir's ``as_of``: the date for an as-of read, the range's last day for a
+        real-time one (fafnir requires the grid to end on or before it), none for latest."""
+        if self.mode == "as_of":
+            return self.as_of
+        if self.mode == "real_time":
+            return self.end
+        return None
+
+    @property
+    def label(self) -> str:
+        if self.latest:
+            return "latest (revised)"
+        base = "real time" if self.mode == "real_time" else f"as of {self.as_of}"
+        if self.include_lag_rule:
+            base += ", lag_rule values included before their realtime_start (dated_by_rule)"
+        return base
+
+    def duk_kwargs(self) -> dict[str, Any]:
+        """The arguments of ``duk.datasource.macro.panel_indicators``."""
+        return {
+            "codes": list(self.codes),
+            "as_of": self.duk_as_of,
+            "latest": self.latest,
+            "real_time": self.real_time,
+            "grid": self.grid,
+            "transform": self.transform,
+            "start_date": self.start,
+            "end_date": self.end,
+        }
+
+    def lineage_args(self) -> dict[str, Any]:
+        """The ``args`` fafnir's lineage block echoes for this request."""
+        when = self.duk_as_of
+        return {
+            "as_of": "latest" if self.latest else (when.isoformat() if when else None),
+            "codes": list(self.codes),
+            "panel": None,
+            "real_time": self.real_time,
+            "grid": self.grid,
+            "transform": self.transform,
+            "start_date": self.start.isoformat() if self.start else None,
+            "end_date": self.end.isoformat() if self.end else None,
+        }
+
+
+def indicator_request(
+    codes: Sequence[str],
+    *,
+    mode: str | None,
+    as_of: date | None = None,
+    start: date | None = None,
+    end: date | None = None,
+    grid: str | None = None,
+    transform: str = "level",
+    include_lag_rule: bool = False,
+) -> IndicatorRequest:
+    """Check an indicator read's arguments, before anything is read.
+
+    Refused (:class:`~fu.errors.UsageError`): no mode, or an unknown one (a read is
+    never defaulted to a mode, ADR 0011 decision 9); a real-time read without a
+    session or month-end grid and its range; an as-of read without its date, or on
+    another grid than native (an as-of grid would be the real-time diagonal, not one
+    vintage set); ``include_lag_rule`` on a latest read (fafnir has no real-time mode
+    there); a range that ends before it starts; codes given as one string, or none.
+    """
+    if mode is None:
+        raise UsageError(
+            "an indicator read states its mode: real_time, as_of or latest "
+            "(ADR 0011, decision 9); none is a default"
+        )
+    if mode not in INDICATOR_MODES:
+        raise UsageError(
+            f"indicator read mode is one of {', '.join(INDICATOR_MODES)}, not {mode!r}"
+        )
+    if isinstance(codes, str) or not codes:
+        raise UsageError("an indicator read names its series: a list of codes, not one string")
+    if transform not in INDICATOR_TRANSFORMS:
+        raise UsageError(
+            f"transform is one of {', '.join(INDICATOR_TRANSFORMS)}, not {transform!r}"
+        )
+    if grid is not None and grid not in INDICATOR_GRIDS:
+        raise UsageError(f"grid is one of {', '.join(INDICATOR_GRIDS)}, not {grid!r}")
+    if start is not None and end is not None and end < start:
+        raise UsageError(f"end date {end} precedes start date {start}")
+    if mode == "real_time":
+        if grid not in ("session", "month_end"):
+            raise UsageError(
+                "a real-time read is on the session or month-end grid, each row as known on "
+                "its own session; say which"
+            )
+        if start is None or end is None:
+            raise UsageError("a real-time read needs its range: start and end")
+        if as_of is not None:
+            raise UsageError(
+                "a real-time read is as known on each session of its range and takes no "
+                "as-of date; an as-of read is mode as_of"
+            )
+    elif mode == "as_of":
+        if as_of is None:
+            raise UsageError("an as-of read needs its date")
+        grid = grid or "native"
+        if grid != "native":
+            raise UsageError(
+                "an as-of read is one vintage set, on the native grid; the session and "
+                "month-end grids are the real-time read (mode real_time)"
+            )
+    else:
+        if as_of is not None:
+            raise UsageError("a latest read takes no as-of date")
+        if include_lag_rule:
+            raise UsageError(
+                "a latest read has no real-time mode: it is the revised history, "
+                "latest (revised), and include_lag_rule does not apply"
+            )
+        grid = grid or "native"
+        if grid != "native" and (start is None or end is None):
+            raise UsageError(f"the {grid} grid needs its range: start and end")
+    assert grid is not None
+    return IndicatorRequest(
+        codes=tuple(sorted({str(c) for c in codes})),
+        mode=mode,
+        grid=grid,
+        transform=transform,
+        as_of=as_of,
+        start=start,
+        end=end,
+        include_lag_rule=bool(include_lag_rule),
+    )
+
+
+@dataclass
+class IndicatorRead(Read):
+    """An indicator read's answer: the table and lineage block as fafnir sent them,
+    the request, and ``summary``, the provenance every result built on it reports
+    (ADR 0011, decision 12): the mode and its label, whether ``lag_rule`` values were
+    included before their ``realtime_start``, and the share of observations by
+    ``vintage_source`` and ``dated_by_rule``."""
+
+    request: IndicatorRequest | None = None
+    summary: dict[str, Any] = field(default_factory=dict)
+
+
+def _count(mask: pa.ChunkedArray | pa.Array) -> int:
+    """Rows where ``mask`` is true (a null is not)."""
+    return int(pc.sum(pc.cast(pc.fill_null(mask, False), pa.int64())).as_py() or 0)
+
+
+def _validate_indicator_read(
+    request: IndicatorRequest, table: pa.Table, lineage: dict[str, Any]
+) -> None:
+    """Refuse an answer that is not the read asked for, or that could look ahead.
+
+    fafnir applies the availability rule and the transforms; fu does not re-derive
+    either (ADR 0011, decisions 10 and 11). It checks that what arrived keeps them:
+    the column contract; the lineage block's ``read``, ``as_of``, ``real_time``,
+    grid and transform against the request, and nothing ``withheld``; on an as-of
+    read, every value known before the date; on a real-time read, every value known
+    before its own session; a ``dated_by_rule`` value only when the read asked for
+    one; a gap carrying no value; one row per series and date.
+    """
+    check_contract("indicators", table)
+    problems: list[str] = []
+    want_as_of = "latest" if request.latest else str(request.duk_as_of)
+    if lineage.get("read") != "panel_indicators":
+        problems.append(f"lineage read is {lineage.get('read')!r}, not 'panel_indicators'")
+    if lineage.get("as_of") != want_as_of:
+        problems.append(f"lineage as_of is {lineage.get('as_of')!r}, asked {want_as_of!r}")
+    if lineage.get("real_time") != request.real_time:
+        problems.append(
+            f"lineage real_time is {lineage.get('real_time')!r}, asked {request.real_time!r}"
+        )
+    args = lineage.get("args") or {}
+    for key in ("grid", "transform"):
+        if args.get(key) != getattr(request, key):
+            problems.append(f"lineage {key} is {args.get(key)!r}, asked {getattr(request, key)!r}")
+    if lineage.get("withheld"):
+        names = sorted(str(w.get("code", w)) for w in lineage["withheld"])
+        problems.append("series withheld from this reader: " + ", ".join(names))
+    if problems:
+        raise InputError(
+            "the indicator read is not the read asked for: " + "; ".join(problems),
+            problems=problems,
+        )
+
+    n = table.num_rows
+    if not n:
+        return
+    if _count(pc.not_equal(table["transform"], request.transform)):
+        problems.append(f"rows of another transform than {request.transform}")
+    unknown = sorted(set(table["code"].to_pylist()) - set(request.codes))
+    if unknown:
+        problems.append("series not asked for: " + ", ".join(unknown))
+    keys = pa.table({"c": table["code"], "g": table["grid_date"]})
+    if keys.group_by(["c", "g"]).aggregate([]).num_rows != n:
+        problems.append("more than one row for a series and date")
+    av = table["available_on"]
+    if request.grid == "native":
+        if _count(pc.is_valid(table["session_date"])):
+            problems.append("a native-grid row carries a session")
+        if request.mode == "as_of":
+            cut = pa.scalar(request.as_of, pa.date32())
+            k = _count(pc.greater_equal(av, cut))
+            if k:
+                problems.append(
+                    f"{k} values known on or after {request.as_of}, the as-of date: a value is "
+                    "usable from the session after it is known (fafnir ADR 0032 section 3)"
+                )
+    else:
+        if _count(pc.is_null(table["session_date"])):
+            problems.append(f"a {request.grid}-grid row without its session")
+        lo = pa.scalar(request.start, pa.date32())
+        hi = pa.scalar(request.end, pa.date32())
+        if _count(pc.or_(pc.less(table["grid_date"], lo), pc.greater(table["grid_date"], hi))):
+            problems.append("rows outside the range asked for")
+        if request.grid == "session" and _count(
+            pc.not_equal(table["grid_date"], table["session_date"])
+        ):
+            problems.append("a session-grid row dated other than its session")
+        if not request.latest:
+            k = _count(pc.greater_equal(av, table["session_date"]))
+            if k:
+                problems.append(
+                    f"{k} values known on or after their own session: a value is usable "
+                    "from the session after it is known (fafnir ADR 0032 section 3)"
+                )
+    dated = _count(table["dated_by_rule"])
+    if dated and not request.include_lag_rule:
+        problems.append(
+            f"{dated} values dated_by_rule (lag_rule values before their realtime_start) "
+            "in a read that did not include them"
+        )
+    if _count(pc.and_(table["strict_gap"], pc.is_valid(table["value"]))):
+        problems.append("a strict gap carrying a value")
+    if request.latest and _count(table["strict_gap"]):
+        problems.append("a strict gap in a latest read")
+    if problems:
+        raise InputError(
+            "the indicator read could look ahead or is not what was asked: " + "; ".join(problems),
+            problems=problems,
+        )
+
+
+def _indicator_summary(request: IndicatorRequest, table: pa.Table) -> dict[str, Any]:
+    """The provenance every result built on the read reports (ADR 0011, decision 12)."""
+    has_value = pc.fill_null(pc.is_valid(table["value"]), False)
+    observed = table.filter(has_value)
+    n_obs = observed.num_rows
+    sources: dict[str, int] = {}
+    for src in observed["vintage_source"].to_pylist():
+        sources[str(src)] = sources.get(str(src), 0) + 1
+    dated = _count(observed["dated_by_rule"]) if n_obs else 0
+    return {
+        "read_mode": request.mode,
+        "label": request.label,
+        "as_of": None if request.duk_as_of is None else request.duk_as_of.isoformat(),
+        "start": None if request.start is None else request.start.isoformat(),
+        "end": None if request.end is None else request.end.isoformat(),
+        "grid": request.grid,
+        "transform": request.transform,
+        "real_time": request.real_time,
+        "include_lag_rule": request.include_lag_rule,
+        "rows": table.num_rows,
+        "observations": n_obs,
+        "strict_gaps": _count(table["strict_gap"]) if table.num_rows else 0,
+        "vintage_source_share": {k: sources[k] / n_obs for k in sorted(sources)},
+        "dated_by_rule": {
+            "included": request.include_lag_rule,
+            "observations": dated,
+            "share": dated / n_obs if n_obs else 0.0,
+        },
+    }
+
+
+def check_indicator_read(
+    request: IndicatorRequest, table: pa.Table, lineage: dict[str, Any]
+) -> IndicatorRead:
+    """An indicator read as fu takes it: checked (refused with exit 3 otherwise) and
+    summarized. Both sources end here."""
+    _validate_indicator_read(request, table, lineage)
+    return IndicatorRead(
+        table, lineage, request=request, summary=_indicator_summary(request, table)
+    )
+
+
+class IndicatorSource(Protocol):
+    """The indicator read. Separate from :class:`Source`: the exposure engine never
+    reads indicators, and the factor pipeline must not need the release that has them."""
+
+    def indicators(
+        self,
+        codes: Sequence[str],
+        *,
+        mode: str | None = None,
+        as_of: date | None = None,
+        start: date | None = None,
+        end: date | None = None,
+        grid: str | None = None,
+        transform: str = "level",
+        include_lag_rule: bool = False,
+    ) -> IndicatorRead: ...
+
+
+# -- fafnir's indicator read, computed from a file of vintages (FixtureSource) --------
+#
+# This is fafnir's ``mart.fn_indicator_transform`` (migration 0058) restated over a
+# Parquet file of every vintage, so the tests read what the warehouse would answer.
+# It is a test double, never a production path: DukSource asks fafnir, which applies
+# its rules once (ADR 0011, decision 10). Its arithmetic is in Decimal from the stored
+# text, as fafnir's is in NUMERIC, and rounds to a float once.
+_FAR = date(9999, 12, 31)
+
+
+def _known_before(available_on: date, before: date | None) -> bool:
+    """The next-session rule (fafnir ADR 0032 section 3): a value known on ``d`` is used
+    from the session after ``d``, so as of ``before`` only if ``d < before``. ``None``
+    is a latest read."""
+    return before is None or available_on < before
+
+
+def _year_earlier(d: date) -> date:
+    """PostgreSQL's ``d - interval '1 year'``: 29 February becomes 28 February."""
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:
+        return d.replace(year=d.year - 1, day=28)
+
+
+def _month_end(d: date) -> date:
+    nxt = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+    return nxt - timedelta(days=1)
+
+
+class _VintageBook:
+    """Every vintage of the fixture's series, indexed as fafnir's reads walk them."""
+
+    def __init__(self, vintages: pa.Table, series: pa.Table, sessions: list[date]) -> None:
+        self.series = {r["code"]: r for r in series.to_pylist()}
+        by: dict[tuple[str, date], list[dict[str, Any]]] = {}
+        for r in vintages.to_pylist():
+            by.setdefault((r["code"], r["obs_date"]), []).append(r)
+        for rows in by.values():  # newest first, fafnir's order
+            rows.sort(
+                key=lambda r: (r["available_on"], r["realtime_start"], r["vintage_id"]),
+                reverse=True,
+            )
+        self.vintages = by
+        self.obs: dict[str, list[date]] = {}
+        self.first_known: dict[tuple[str, date], date] = {}
+        for (code, obs), rows in sorted(by.items()):
+            self.obs.setdefault(code, []).append(obs)
+            self.first_known[(code, obs)] = min(r["available_on"] for r in rows)
+        self.sessions = sessions
+
+    def _known(self, code: str, obs: date, before: date | None) -> bool:
+        return _known_before(self.first_known[(code, obs)], before)
+
+    def obs_dates(
+        self, code: str, before: date | None, start: date | None, end: date | None
+    ) -> list[date]:
+        return [
+            o
+            for o in self.obs.get(code, [])
+            if (start is None or o >= start)
+            and (end is None or o <= end)
+            and self._known(code, o, before)
+        ]
+
+    def last_obs(self, code: str, before: date | None, on: date) -> date | None:
+        """The latest observation on or before ``on`` known before ``before``."""
+        dates = self.obs.get(code, [])
+        for i in range(bisect_right(dates, on) - 1, -1, -1):
+            if self._known(code, dates[i], before):
+                return dates[i]
+        return None
+
+    def value(
+        self, code: str, obs: date, before: date | None, strict: bool
+    ) -> dict[str, Any] | None:
+        """``mart.fn_indicator_stored_value``: the observation as known before
+        ``before``; under ``strict`` a ``lag_rule`` vintage read on or before its
+        ``realtime_start`` is skipped, and a gap is reported if nothing else is known."""
+        gap: dict[str, Any] | None = None
+        for r in self.vintages.get((code, obs), []):
+            if not _known_before(r["available_on"], before):
+                continue
+            early = (
+                before is not None
+                and r["vintage_source"] == "lag_rule"
+                and before <= r["realtime_start"]
+            )
+            if early and strict:
+                gap = gap or r
+                continue
+            text = r["value_exact"]
+            return {
+                "period_end": r["period_end"],
+                "value": None if text is None else Decimal(text),
+                "vintage_source": r["vintage_source"],
+                "realtime_start": r["realtime_start"],
+                "available_on": r["available_on"],
+                "dated_by_rule": early,
+                "strict_gap": False,
+            }
+        if gap is not None:
+            return {
+                "period_end": gap["period_end"],
+                "value": None,
+                "vintage_source": gap["vintage_source"],
+                "realtime_start": gap["realtime_start"],
+                "available_on": None,
+                "dated_by_rule": False,
+                "strict_gap": True,
+            }
+        return None
+
+    def base(
+        self, code: str, obs: date, before: date | None, strict: bool
+    ) -> dict[str, Any] | None:
+        """The observation a change is taken from, read in the same vintage set as the
+        value it is compared with: known before the same date (fafnir ADR 0033 section 3)."""
+        return self.value(code, obs, before, strict)
+
+    def grid_rows(
+        self, code: str, request: IndicatorRequest
+    ) -> list[tuple[date, date | None, date | None, date | None]]:
+        """(grid date, session, knowledge cutoff, observation) per row of the grid."""
+        latest = request.latest
+        if request.grid == "native":
+            cut = None if latest else request.as_of
+            return [
+                (o, None, cut, o) for o in self.obs_dates(code, cut, request.start, request.end)
+            ]
+        assert request.start is not None and request.end is not None
+        if request.grid == "session":
+            days = [s for s in self.sessions if request.start <= s <= request.end]
+            return [(s, s, None if latest else s, self.last_obs(code, s, _FAR)) for s in days]
+        out: list[tuple[date, date | None, date | None, date | None]] = []
+        month = date(request.start.year, request.start.month, 1)
+        while month <= request.end:
+            me = _month_end(month)
+            month = me + timedelta(days=1)
+            if not request.start <= me <= request.end:
+                continue
+            i = bisect_right(self.sessions, me) - 1
+            if i < 0 or self.sessions[i] <= me - timedelta(days=31):
+                continue
+            ms = self.sessions[i]
+            out.append((me, ms, None if latest else ms, self.last_obs(code, ms, _FAR)))
+        return out
+
+    def rows(self, request: IndicatorRequest) -> list[dict[str, Any]]:
+        strict = request.real_time == "strict"
+        out: list[dict[str, Any]] = []
+        for code in request.codes:
+            s = self.series.get(code)
+            if s is None:
+                raise InputError(f"no indicator series {code}")
+            if s["source"] == "derived":
+                raise InputError(
+                    f"{code} is derived; the fixture source computes stored series only"
+                )
+            units = (s["units"] or "").lower()
+            if request.transform == "yoy" and s["units"] is None:
+                raise InputError(
+                    f"yoy is a percent change, or a difference for a series in percent: the "
+                    f"units of {code} are not recorded, so neither can be chosen"
+                )
+            in_points = units.startswith("percent") or s["units"] == "pct_points"
+            for grid_date, session, cut, obs in self.grid_rows(code, request):
+                if obs is None:
+                    continue  # nothing known yet: no row, never a carried-back value
+                v = self.value(code, obs, cut, strict)
+                assert v is not None
+                bdate: date | None = None
+                if request.transform in ("diff", "pct", "log_diff"):
+                    bdate = self.last_obs(code, cut, obs - timedelta(days=1))
+                elif request.transform == "yoy":
+                    if s["frequency"] in ("M", "Q"):
+                        bdate = _year_earlier(obs)
+                    elif s["frequency"] == "W":
+                        bdate = obs - timedelta(days=364)
+                    else:
+                        bdate = self.last_obs(code, cut, _year_earlier(obs))
+                        if bdate is not None and bdate < _year_earlier(obs) - timedelta(days=7):
+                            bdate = None
+                b = self.base(code, bdate, cut, strict) if bdate is not None else None
+                if b is None:
+                    bdate = None
+                out.append(
+                    _transformed(code, grid_date, session, obs, v, bdate, b, request, in_points)
+                    | {"derivation_version": s["derivation_version"]}
+                )
+        return out
+
+
+def _transformed(
+    code: str,
+    grid_date: date,
+    session: date | None,
+    obs: date,
+    v: dict[str, Any],
+    bdate: date | None,
+    b: dict[str, Any] | None,
+    request: IndicatorRequest,
+    in_points: bool,
+) -> dict[str, Any]:
+    """One output row: the transform within one vintage set, and its flags."""
+    x = v["value"]
+    y = None if b is None else b["value"]
+    result: Decimal | None = None
+    with localcontext() as ctx:
+        ctx.prec = 34
+        t = request.transform
+        if t == "level":
+            result = x
+        elif x is not None and y is not None:
+            if t == "diff" or (t == "yoy" and in_points):
+                result = x - y
+            elif t in ("pct", "yoy") and y != 0:
+                result = 100 * (x - y) / y
+            elif t == "log_diff" and x > 0 and y > 0:
+                result = x.ln() - y.ln()
+    known = [d for d in (v["available_on"], None if b is None else b["available_on"]) if d]
+    available = None if v["available_on"] is None else max(known)
+    return {
+        "code": code,
+        "grid_date": grid_date,
+        "session_date": session,
+        "obs_date": obs,
+        "period_end": v["period_end"],
+        "transform": request.transform,
+        "value": None if result is None else float(result),
+        "base_obs_date": bdate,
+        "age_days": (session - available).days if session and available else None,
+        "vintage_source": v["vintage_source"],
+        "realtime_start": v["realtime_start"],
+        "available_on": available,
+        "dated_by_rule": bool(v["dated_by_rule"] or (b is not None and b["dated_by_rule"])),
+        "strict_gap": bool(v["strict_gap"] or (b is not None and b["strict_gap"])),
+        "hindsight": False,
+        "label_basis": None,
+    }
+
+
 class DukSource:
     """fafnir's bulk reads through duk, over a database connection (ADR 0006)."""
 
@@ -182,6 +831,61 @@ class DukSource:
             )
         self._panels = panels
         self._dsn = dsn
+        self._fafnir_version = str(fafnir.__version__)
+        self._version = version
+
+    def indicators(
+        self,
+        codes: Sequence[str],
+        *,
+        mode: str | None = None,
+        as_of: date | None = None,
+        start: date | None = None,
+        end: date | None = None,
+        grid: str | None = None,
+        transform: str = "level",
+        include_lag_rule: bool = False,
+    ) -> IndicatorRead:
+        """Indicator values through ``duk.datasource.macro.panel_indicators`` (fafnir
+        3.31.0 or later; ADR 0011, decisions 8 to 12).
+
+        ``mode`` is required: ``real_time`` (``grid`` session or month_end, ``start``
+        and ``end``: each row as known on its own session), ``as_of`` (``as_of``: every
+        value as known at that date, on the native grid, optionally observations in
+        ``start``..``end``) or ``latest`` (the revised history, labelled so). Reads are
+        fafnir's ``strict``: a ``lag_rule`` value is left out as of a date on or before
+        its ``realtime_start``. ``include_lag_rule`` reads it there too (fafnir's
+        ``dated``), and every row it reaches carries ``dated_by_rule``; the summary
+        says so. A refusal by duk, a fafnir too old for this read and an answer that
+        fails :func:`check_indicator_read` are :class:`~fu.errors.InputError` (exit 3).
+        """
+        request = indicator_request(
+            codes,
+            mode=mode,
+            as_of=as_of,
+            start=start,
+            end=end,
+            grid=grid,
+            transform=transform,
+            include_lag_rule=include_lag_rule,
+        )
+        if self._version < MIN_FAFNIR_INDICATORS:
+            raise InputError(
+                f"fafnir {self._fafnir_version} has no indicator reads fu can use; "
+                f"{'.'.join(map(str, MIN_FAFNIR_INDICATORS))} or later is required for "
+                "this read (the factor pipeline needs only "
+                f"{'.'.join(map(str, MIN_FAFNIR))})"
+            )
+        try:
+            from duk.datasource import macro
+            from duk.datasource.base import DataSourceError
+        except ImportError as exc:  # pragma: no cover - depends on the host
+            raise InputError(f"duk has no indicator reads: {exc}") from exc
+        try:
+            panel = macro.panel_indicators(dsn=self._dsn, **request.duk_kwargs())
+        except DataSourceError as exc:
+            raise InputError(f"duk refused the indicator read: {exc}") from exc
+        return check_indicator_read(request, panel.table, dict(panel.lineage))
 
     @staticmethod
     def _read(name: str, panel: Any) -> Read:  # pragma: no cover - needs a warehouse
@@ -226,12 +930,17 @@ class FixtureSource:
     ``filings.parquet`` and ``rates.parquet`` in the reads' schemas, each optionally with a
     ``NAME.lineage.json`` (``duk panel`` writes both). Each read filters its file
     exactly as fafnir's read filters the warehouse.
+
+    The indicator read is computed from ``indicator_vintages.parquet`` (every vintage,
+    fafnir's ``panel_indicator_vintages(latest=True)``) and ``indicator_series.parquet``
+    (the registry), by fafnir's rules, on the sessions of ``rates.parquet``.
     """
 
     def __init__(self, directory: str | Path, cache: bool = True) -> None:
         self.directory = Path(directory)
         self.cache = cache
         self._tables: dict[str, pa.Table] = {}
+        self._book: _VintageBook | None = None
 
     def table(self, name: str) -> pa.Table:
         """The whole file; held between reads unless ``cache`` is off (a timing run)."""
@@ -248,6 +957,84 @@ class FixtureSource:
     def replace(self, name: str, table: pa.Table) -> None:
         """Substitute a table (a test perturbing an input)."""
         self._tables[name] = check_contract(name, table)
+        self._book = None
+
+    def _vintage_book(self) -> _VintageBook:
+        if self._book is None:
+            sessions = sorted(self.table("rates")["date"].to_pylist())
+            self._book = _VintageBook(
+                self.table("indicator_vintages"), self.table("indicator_series"), sessions
+            )
+        return self._book
+
+    def panel_indicators(self, request: IndicatorRequest) -> tuple[pa.Table, dict[str, Any]]:
+        """fafnir's ``panel_indicators`` answer to ``request``, unchecked: the table and
+        lineage block DukSource would receive."""
+        book = self._vintage_book()
+        if request.grid != "native":
+            assert request.start is not None and request.end is not None
+            if not book.sessions or not (
+                book.sessions[0] <= request.start and request.end <= book.sessions[-1]
+            ):
+                raise InputError(
+                    f"the fixture's calendar (rates.parquet) does not cover "
+                    f"{request.start} to {request.end}"
+                )
+        schema = pa.schema(list(CONTRACT["indicators"].items()))
+        table = pa.Table.from_pylist(book.rows(request), schema=schema)
+        base = self._lineage("indicator_vintages", {})
+        lineage = {
+            "read": "panel_indicators",
+            "relations": [
+                "fixture:indicator_vintages.parquet",
+                "fixture:indicator_series.parquet",
+                "fixture:rates.parquet",
+            ],
+            "sources": base.get("sources", []),
+            "as_of": request.lineage_args()["as_of"],
+            "read_basis": "latest (revised)" if request.latest else "as of",
+            "real_time": request.real_time,
+            "series": list(request.codes),
+            "third_party": "served",
+            "withheld": [],
+            "flags": {
+                "strict_gaps": _count(table["strict_gap"]) if table.num_rows else 0,
+                "dated_by_rule": _count(table["dated_by_rule"]) if table.num_rows else 0,
+                "hindsight": 0,
+                "nber_announced": 0,
+                "nber_stated": 0,
+            },
+            "read_at": base["read_at"],
+            "fafnir_version": base["fafnir_version"],
+            "args": request.lineage_args(),
+        }
+        return table, lineage
+
+    def indicators(
+        self,
+        codes: Sequence[str],
+        *,
+        mode: str | None = None,
+        as_of: date | None = None,
+        start: date | None = None,
+        end: date | None = None,
+        grid: str | None = None,
+        transform: str = "level",
+        include_lag_rule: bool = False,
+    ) -> IndicatorRead:
+        """The indicator read, as :meth:`DukSource.indicators`, from the fixture."""
+        request = indicator_request(
+            codes,
+            mode=mode,
+            as_of=as_of,
+            start=start,
+            end=end,
+            grid=grid,
+            transform=transform,
+            include_lag_rule=include_lag_rule,
+        )
+        table, lineage = self.panel_indicators(request)
+        return check_indicator_read(request, table, lineage)
 
     def _lineage(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         path = self.directory / f"{name}.lineage.json"
