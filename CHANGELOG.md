@@ -7,6 +7,8 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-09
+
 The indicator read (EI-7.4, rtrimble13/fu#15; ADR 0011 decisions 8 to 12). No computed
 value changes: the factor pipeline and the golden outputs are untouched.
 
