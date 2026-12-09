@@ -10,7 +10,10 @@ the last trade, a restated quarter, an estimated knowledge date, a SIC change, a
 carried-back code, an unclassified security, an unmapped SIC code, a non-USD
 reporter, a secondary share class, an ETF, an ADR, negative equity, and SEC filer
 histories (a filer turning foreign, one turning
-domestic, an amendment, a late first filing, a same-day disagreement).
+domestic, an amendment, a late first filing, a same-day disagreement). Beside them, a
+synthetic indicator panel in the schemas of fafnir's indicator reads (``indicators()``
+below): vintages with revisions, a ``lag_rule`` stretch before ALFRED's coverage, one
+after the leakage test's cut, a same-day release and a withdrawn value.
 
     python scripts/make_golden_fixture.py            # inputs only
     python scripts/make_golden_fixture.py --expected # also the expected exposures
@@ -63,10 +66,10 @@ def sessions() -> list[date]:
     return list(nyse_sessions.sessions(g[0], g[-1]))
 
 
-def write(name: str, table: pa.Table) -> None:
+def write(name: str, table: pa.Table, read: str | None = None) -> None:
     pq.write_table(table, OUT / f"{name}.parquet", compression="zstd")
     lineage = {
-        "read": f"panel_{name}",
+        "read": read or f"panel_{name}",
         "relations": [f"fixture:{name}.parquet"],
         "sources": [],
         "read_at": "2020-06-30T22:00:00Z",
@@ -74,6 +77,171 @@ def write(name: str, table: pa.Table) -> None:
         "args": {},
     }
     (OUT / f"{name}.lineage.json").write_text(json.dumps(lineage, indent=1) + "\n")
+
+
+# ---- the indicator panel (fu ADR 0011, decision 14; fafnir ADRs 0032 and 0033) -------
+#: ALFRED's first vintage of SYN_PAYROLL: its back history is dated by the lag rule
+#: before it, and is ordinary as of every session after it.
+PAYROLL_ALFRED_START = date(2019, 6, 7)
+#: SYN_LATE's: after the leakage test's cut (2020-04-30), so its lag_rule values are in
+#: their window before realtime_start at the cut.
+LATE_ALFRED_START = date(2020, 5, 15)
+#: The last day a vintage is published in the fixture (its last session is 2020-06-16).
+LAST_PUBLISHED = date(2020, 6, 12)
+
+
+def _friday_on_or_after(d: date) -> date:
+    return d + timedelta(days=(4 - d.weekday()) % 7)
+
+
+def _add_months(d: date, n: int) -> date:
+    m = d.month - 1 + n
+    return date(d.year + m // 12, m % 12 + 1, 1)
+
+
+def _month_end(d: date) -> date:
+    return _add_months(d, 1) - timedelta(days=1)
+
+
+def _release(obs: date) -> date:
+    """A monthly release: the first Friday on or after the third day of the next month."""
+    return _friday_on_or_after(_add_months(obs, 1) + timedelta(days=2))
+
+
+def indicators(days: list[date]) -> None:
+    """Three synthetic series, every vintage, in fafnir's read schemas.
+
+    - SYN_PAYROLL, monthly, a level: first prints revised at the next two releases;
+      observations before ALFRED's coverage (2019-06-07) are ``lag_rule`` rows, dated
+      ``period_end`` plus 56 days with ``realtime_start`` 2019-06-07, then benchmarked
+      on 2020-02-07.
+    - SYN_LATE, monthly, in percent: ALFRED's coverage starts on 2020-05-15, after the
+      cut, so everything before 2020-03 is a ``lag_rule`` row in its window at the cut.
+    - SYN_SPREAD, daily, in percent: published on its own day (ALFRED's same-day
+      release), so usable from the next session; one value withdrawn two days later.
+    """
+    rng = np.random.default_rng(20261209)  # its own seed: the other files do not move
+    rows: list[dict] = []
+
+    def vintage(code, obs, period_end, realtime_start, available_on, text, source):
+        rows.append(
+            dict(
+                code=code,
+                obs_date=obs,
+                period_end=period_end,
+                realtime_start=realtime_start,
+                value_text=text,
+                vintage_source=source,
+                available_on=available_on,
+            )
+        )
+
+    def monthly(code, first, last, start, lag, level, step, fmt, noise, benchmark=None):
+        obs, x = first, level
+        while obs <= last:
+            x += float(rng.normal(*step))
+            truth = x
+            pe = _month_end(obs)
+            if pe + timedelta(days=lag) < start:
+                vintage(code, obs, pe, start, pe + timedelta(days=lag), fmt(truth), "lag_rule")
+                if benchmark and benchmark[1] <= obs:
+                    v = truth + float(rng.normal(0, noise))
+                    vintage(code, obs, pe, benchmark[0], benchmark[0], fmt(v), "alfred")
+            else:
+                first_print = max(_release(obs), start)
+                dates = [first_print] + [
+                    d
+                    for d in (_release(_add_months(obs, 1)), _release(_add_months(obs, 2)))
+                    if d > first_print
+                ]
+                for k, d in enumerate(dates):
+                    if d > LAST_PUBLISHED:
+                        break
+                    v = truth + (float(rng.normal(0, noise / (k + 1))) if k < 2 else 0.0)
+                    vintage(code, obs, pe, d, d, fmt(v), "alfred")
+            obs = _add_months(obs, 1)
+
+    monthly(
+        "SYN_PAYROLL",
+        date(2017, 1, 1),
+        date(2020, 5, 1),
+        PAYROLL_ALFRED_START,
+        56,
+        145000.0,
+        (180.0, 90.0),
+        lambda v: str(int(round(v))),
+        60.0,
+        benchmark=(date(2020, 2, 7), date(2018, 1, 1)),
+    )
+    monthly(
+        "SYN_LATE",
+        date(2018, 1, 1),
+        date(2020, 5, 1),
+        LATE_ALFRED_START,
+        49,
+        3.8,
+        (0.0, 0.08),
+        lambda v: f"{v:.1f}",
+        0.1,
+    )
+    y = 1.20
+    for d in days:  # the fixture's NYSE sessions
+        y += float(rng.normal(0.0, 0.03))
+        vintage("SYN_SPREAD", d, d, d, d, f"{y:.2f}", "alfred")
+        if d == date(2020, 2, 3):  # withdrawn two days later: a vintage with no value
+            vintage("SYN_SPREAD", d, d, date(2020, 2, 5), date(2020, 2, 5), ".", "alfred")
+
+    rows.sort(key=lambda r: (r["code"], r["obs_date"], r["realtime_start"]))
+    for i, r in enumerate(rows):
+        r["vintage_id"] = i + 1
+        r["value_exact"] = None if r["value_text"] == "." else r["value_text"]
+        r["value"] = None if r["value_exact"] is None else float(r["value_exact"])
+        r["available_at"] = None  # the fixture records no release times
+        r["dated_by_rule"] = False  # every vintage, read latest
+    for i, r in enumerate(rows):  # realtime_end: the next vintage's start, read latest
+        nxt = rows[i + 1] if i + 1 < len(rows) else None
+        same = nxt and (nxt["code"], nxt["obs_date"]) == (r["code"], r["obs_date"])
+        r["realtime_end"] = nxt["realtime_start"] if same else None
+    vintages = pa.Table.from_pylist(
+        rows,
+        schema=pa.schema(
+            [
+                ("code", pa.string()),
+                ("obs_date", pa.date32()),
+                ("period_end", pa.date32()),
+                ("realtime_start", pa.date32()),
+                ("realtime_end", pa.date32()),
+                ("value", pa.float64()),
+                ("value_exact", pa.string()),
+                ("value_text", pa.string()),
+                ("vintage_source", pa.string()),
+                ("available_on", pa.date32()),
+                ("available_at", pa.timestamp("us", tz="UTC")),
+                ("dated_by_rule", pa.bool_()),
+                ("vintage_id", pa.int64()),
+            ]
+        ),
+    )
+    write("indicator_vintages", vintages, read="panel_indicator_vintages")
+    series = pa.table(
+        {
+            "code": ["SYN_LATE", "SYN_PAYROLL", "SYN_SPREAD"],
+            "title": [
+                "Synthetic rate, ALFRED coverage from 2020-05-15 (not a real series)",
+                "Synthetic payrolls (not a real series)",
+                "Synthetic daily spread (not a real series)",
+            ],
+            "source": ["fred", "fred", "fred"],
+            "units": ["Percent", "Thousands of Persons", "Percent"],
+            "frequency": ["M", "M", "D"],
+            "panel": ["lagging", "coincident", "leading"],
+            "state": ["active", "active", "active"],
+            "derivation": pa.array([None, None, None], pa.string()),
+            "derivation_version": pa.array([None, None, None], pa.int32()),
+            "lag_rule_days": pa.array([49, 56, 7], pa.int32()),
+        }
+    )
+    write("indicator_series", series, read="indicator_series")
 
 
 def main() -> None:
@@ -485,6 +653,9 @@ def main() -> None:
         }
     )
     write("filings", filings)
+
+    # ---- the indicator panel ---------------------------------------------------------
+    indicators([days[i] for i in open_rows])
 
     # ---- the synthetic industry maps (not French's) --------------------------------
     (OUT / "siccodes_synthetic.txt").write_text(
