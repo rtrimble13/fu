@@ -2117,6 +2117,11 @@ class BaiPerronResult:
     break_indices: tuple[int, ...]
     distribution: str
     assumptions: str
+    #: Always False in this version: the F statistics assume serially uncorrelated,
+    #: homoskedastic errors, so on autocorrelated macro series they find too many
+    #: breaks. A caller reports this beside every break date (ADR 0011, amendment of
+    #: 2026-12-09, accepted by the owner); a HAC-robust version is a later issue.
+    robust: bool
 
 
 def _sequential_f(
@@ -2247,6 +2252,7 @@ def bai_perron(
             f"Perron (2003b), trimming {key}, q = {q}"
         ),
         assumptions="errors serially uncorrelated and homoskedastic, one variance across regimes",
+        robust=False,
     )
 
 

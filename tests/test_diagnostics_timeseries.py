@@ -697,6 +697,10 @@ def test_bai_perron_reproduces_the_published_real_rate_breaks() -> None:
     r = ts.bai_perron(y, np.ones((103, 1)), max_breaks=5, trim=0.15, alpha=0.05)
     assert r.min_segment == 15
     assert r.partitions[2] == (24, 47, 79)
+    # The owner's decision of 2026-12-09: every result says it is not robust to
+    # serially correlated or heteroskedastic errors.
+    assert r.robust is False
+    assert "serially uncorrelated" in r.assumptions
 
 
 def _brute_force_partition(
