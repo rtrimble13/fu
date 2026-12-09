@@ -27,6 +27,9 @@ dev = [
     "ruff>=0.17",
     "mypy>=1.11",
     "types-jsonschema",
+    # Test-only: an independent reference for HAC, ADF, KPSS, Granger,
+    # Benjamini-Hochberg and CUSUM (ADR 0011, Gate B). No module under src/ imports it.
+    "statsmodels>=0.14",
 ]
 
 [project.scripts]
