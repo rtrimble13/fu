@@ -107,15 +107,42 @@ One test per CLI command for its JSON shape and exit codes. The lifecycle comman
 (`tests/test_lifecycle.py`) are tested for what could silently change a number: a
 research factor moving the production hash or another style's exposure, a predecessor
 model file rewritten, a published version edited, a factor retired out of production,
-an index level that no longer follows its factor returns. One test that
-`fu.diagnostics.regression` imports nothing else from fu. One test that only `fu.data`
-imports duk. The indicator read (`tests/test_indicators.py`) is tested for what could
+an index level that no longer follows its factor returns. One test that the generic
+diagnostics layers, `fu.diagnostics.regression` and `fu.diagnostics.timeseries`, import
+nothing else from fu (shown to fail on an import of fu), one that no module under `src/`
+imports statsmodels, and one that only `fu.data` imports duk.
+The indicator read (`tests/test_indicators.py`) is tested for what could
 silently change a number: a read with no stated mode, a value used on the session it was
 known, a `dated_by_rule` value in a read that did not ask for one, a lineage block that
 does not answer the request or withholds a series, a column missing or retyped, and a
 fafnir too old for the read (which must not stop the factor pipeline). `DukSource` is
 exercised through a stand-in for duk; where duk is installed, fu's column contract is
 compared with duk's own, and CI, which has no fafnir, skips that one test.
+
+### 9. Reference values for statistical procedures
+
+A statistical procedure is checked against a number computed somewhere else, never
+against its own output (`tests/test_diagnostics_timeseries.py`, ADR 0011):
+
+- **Published values**: a paper's table or worked example (MacKinnon's critical values,
+  KPSS's Table 1, Bai and Perron's critical values and the real-rate break dates,
+  Benjamini and Hochberg's example, Brown, Durbin and Evans's boundary levels).
+- **Another program's output**, recorded with its source: Stata, R and gretl values on
+  statsmodels' bundled macro data.
+- **statsmodels**, a test-only dependency (Gate B, 2026-12-06), as an independent
+  implementation of HAC errors, ADF, KPSS, Granger, Benjamini-Hochberg and CUSUM.
+- **The formula written out** in the test, in loops, from the paper, where neither
+  exists (Hodrick, Diebold-Mariano, the Romano-Wolf step-down, every admissible
+  partition for Bai-Perron's dynamic programme).
+- **Seeded simulations with a known truth**: a planted effect found among nulls, a
+  null rejected no more often than a binomial bound on its level allows, a bias
+  removed. Each is small (a few hundred samples) and seeded, so the file runs in
+  seconds and gives the same answer every time.
+
+When a reference does not match, the test records why (Stata's single-precision data,
+for one) rather than widening a tolerance until it passes. A seeded procedure is run
+twice with the same seed and must give identical results, and with another seed must
+not.
 
 ## What fu does not write
 

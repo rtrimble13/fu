@@ -27,6 +27,7 @@ feature. When in doubt, refuse and explain.
 | Diagnostics and the analysis library | M8 | **built** (0.5.0); portfolio exposures (0.6.0) |
 | Manifest contract version 2 (`market_cap` in exposure files) | — | **built** (0.6.0) |
 | Factor lifecycle commands, the add-factor and retire-factor skills, runbooks | M10 (fu's part) | **built** (0.8.0); an end-to-end run on a real factor is open |
+| Generic time-series diagnostics (`fu.diagnostics.timeseries`) | EI-7.1 to 7.3 | **built** (0.9.0); the macro layer and `fu macro` are not started |
 
 Keep this table current. `ROADMAP.md` has the detail.
 
@@ -57,8 +58,10 @@ next ADR; do not work around it.
 7. **Deterministic.** The same inputs, configuration and code give the same artifact.
    No wall-clock or locale dependence in computed values, no unordered iteration in
    output.
-8. **`fu.diagnostics.regression` imports nothing else from fu** (ADR 0008). A test
-   holds it to that.
+8. **The generic diagnostics layers import nothing else from fu**:
+   `fu.diagnostics.regression` (ADR 0008) and `fu.diagnostics.timeseries` (ADR 0011).
+   A test holds both to that. statsmodels is a test-only reference: no module under
+   `src/` imports it, and a test holds that too.
 9. **The CLI is an interface.** `--format json` output and the exit codes
    (`fu.errors.ExitCode`) are read by the daily pipeline. Changing either is a breaking
    change.
@@ -141,7 +144,8 @@ src/fu/
                    modules, model files; factor add/retire, model new/publish, index check
   artifacts/       run artifacts: the writer, the manifest and the vendored schemas;
                    reader.py reads a published artifact back (diagnose, analysis commands)
-  diagnostics/     regression.py (generic, no fu imports) and factor.py
+  diagnostics/     regression.py and timeseries.py (generic, no fu imports, numpy and
+                   scipy only; timeseries holds its critical-value tables) and factor.py
   analysis.py      attribution, risk decomposition, candidate evaluation
   cli.py           the command; thin
   errors.py        exit codes and error classes
@@ -187,5 +191,6 @@ amendment).
   point-in-time rules, industries, the v1 factor set, data in and artifacts out, the
   risk model, diagnostics and analysis, versioning and lifecycle, agent operability,
   and, accepted at the Economic Indicators Gate B (2026-12-06), indicator diagnostics
+  (the generic time-series layer built in 0.9.0, ADR 0011's amendment of 2026-12-09)
   and the business-cycle regime model (ROADMAP.md, Economic Indicators; not built).
 - `docs/methodology.md`, `docs/test-strategy.md`, `docs/performance-budgets.md`.
