@@ -603,6 +603,62 @@ def _macro_premia(args: argparse.Namespace) -> Result:
     )
 
 
+def _industries_census(args: argparse.Namespace) -> Result:
+    from fu import census as cen
+    from fu.industries import load_sic_map
+    from fu.run import code_version
+
+    sic_map = load_sic_map(args.sic_map)
+    config = _config(args)
+    start, end = _day(args.date_from), _day(args.date_to)
+    gate_from = _day(args.gate_from) if args.gate_from else date.fromisoformat(config.start_date)
+    out = Path(args.out)
+    if out.exists() and any(out.iterdir()):
+        raise InputError(f"{out} is not empty: the census writes to an empty directory")
+    fu_version, git_sha = code_version(args.allow_dirty)
+    result = cen.industry_census(_source(args), config, sic_map, start, end)
+    files = cen.write_census(
+        result,
+        out,
+        sic_map=sic_map,
+        config=config,
+        start=start,
+        end=end,
+        code={"fu_version": fu_version, "fu_git_sha": git_sha},
+    )
+    thin = cen.thin_table(result.counts)
+    return {
+        "out": str(out),
+        "files": files,
+        "review_dates": int(len(result.coverage)),
+        "gate": cen.gate(result.coverage, gate_from),
+        "thin_industries": thin[thin["thin"]].drop(columns="thin").to_dict("records"),
+    }
+
+
+def _industries_build(args: argparse.Namespace) -> Result:
+    from fu import census as cen
+    from fu.industries import load_sic_map
+
+    sic_map = load_sic_map(args.sic_map)
+    counts, doc = cen.read_census(args.census, sic_map)
+    neighbours = cen.load_neighbours(args.neighbours, sic_map)
+    industry_map = cen.build_from_census(counts, neighbours, sic_map)
+    names = {0: "Unmapped", **sic_map.names}
+    if not args.dry_run:
+        cen.write_industry_map(industry_map, Path(args.out))
+    return {
+        "out": args.out,
+        "dry_run": args.dry_run,
+        "census": {k: doc.get(k) for k in ("date_from", "date_to", "review_dates", "model")},
+        "model_industries": len(industry_map.industries),
+        "merges": [
+            {"thin": f"{a} {names[a]}", "into": f"{b} {names[b]}"} for a, b in industry_map.merges
+        ],
+        "industries": cen.merged_counts(counts, industry_map).to_dict("records"),
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fu",
@@ -692,6 +748,39 @@ def build_parser() -> argparse.ArgumentParser:
     reg.add_argument("--model-file", help="a model version fu model new made")
     reg.add_argument("--out", help="file to write; without it the document is printed")
     reg.set_defaults(handler=_registry_export, name="registry export")
+
+    ind_help = "The model's industry map, built from ESTU counts (ADR 0004)"
+    census = group("industries", ind_help).add_parser(
+        "census",
+        help="Count ESTU names per Fama-French industry on every review date, and the "
+        "classification coverage of ESTU cap (the M0b gate)",
+    )
+    census.add_argument("--from", dest="date_from", required=True, help="first date")
+    census.add_argument("--to", dest="date_to", required=True, help="last date")
+    census.add_argument("--fixture", help="read Parquet files in the bulk reads' schemas")
+    census.add_argument("--dsn", help="read the warehouse through duk over this connection")
+    census.add_argument("--sic-map", required=True, help="the SIC to Fama-French 49 file")
+    census.add_argument("--config", help="JSON object of model settings to override")
+    census.add_argument(
+        "--gate-from", help="judge the coverage gate from this date (default: the model's start)"
+    )
+    census.add_argument("--out", required=True, help="an empty directory for the census")
+    census.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="run from a checkout with uncommitted changes (research only)",
+    )
+    census.set_defaults(handler=_industries_census, name="industries census")
+
+    ibuild = group("industries", ind_help).add_parser(
+        "build", help="Merge thin industries by the neighbour order; write the industry map"
+    )
+    ibuild.add_argument("--census", required=True, help="a directory fu industries census wrote")
+    ibuild.add_argument("--neighbours", required=True, help="the model's neighbour order (CSV)")
+    ibuild.add_argument("--sic-map", required=True, help="the SIC map the census was taken with")
+    ibuild.add_argument("--out", required=True, help="the industry map file to write")
+    ibuild.add_argument("--dry-run", action="store_true", help="report the merges; write nothing")
+    ibuild.set_defaults(handler=_industries_build, name="industries build")
 
     diag = top.add_parser(
         "diagnose", help="Report a run's diagnostics and breaches (exit 5 on a breach)"

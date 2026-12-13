@@ -251,12 +251,19 @@ def estimation_universe(
     state: EstuState,
     complete_through: np.datetime64,
     filer: np.ndarray,
+    *,
+    require_industry: bool = True,
 ) -> tuple[np.ndarray, EstuState]:
     """ESTU membership on every session from the first one a review covers.
 
     Rows before the first review the frame can make (and with no state) are all
     False and are not valid output dates; :func:`estu_valid_from` says where
     membership starts.
+
+    ``require_industry=False`` drops the one condition on classification (ADR 0004,
+    decision 7). The model never runs that way: it is the universe the M0b review
+    measures classification coverage on (:mod:`fu.census`), since the model's own
+    ESTU is classified by definition.
     """
     t, n = frame.shape
     mask = np.zeros((t, n), bool)
@@ -298,7 +305,7 @@ def estimation_universe(
             & (np.nan_to_num(median_price, nan=0.0) >= rule.min_median_price)
             & (history_count[m] >= rule.min_history_sessions)
             & (traded[m] >= rule.min_traded_share * rule.trading_window - 1e-9)
-            & (industries.code[m] >= 0)
+            & ((industries.code[m] >= 0) | (not require_industry))
         )
         # Members from the previous review apply up to this review's session.
         if have_state:
