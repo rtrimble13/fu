@@ -98,3 +98,26 @@ Written when the engine was built (milestone M4). R-IDs: R1, R2, R6.
    the previous code is not carried on.
 5. **The interval's end is never read.** The code in force on a date is that of the
    latest interval starting on or before it.
+
+## Amendment 2026-12-13: the census the map is built from
+
+Written when the build was given its tools (0.13.0), before the pilot. R-IDs: R1, R2, R6.
+
+1. **The counts are the engine's.** `fu industries census` runs the engine's reads and
+   ESTU rule one calendar month at a time, carrying the ESTU state, through the same
+   function the engine uses (`fu.exposures.chunk_inputs`). The count for an industry on a
+   review date is the number of ESTU members whose code falls in it. Which model industry
+   a code is merged into does not change who is eligible (every code maps to one), so the
+   counts do not depend on the map they build.
+2. **Review dates** are the ESTU's: the last session of each month, once a full trading
+   window lies before it. The thin rule of the 2026-12-03 amendment is judged over the
+   census's range, which for the first model version is the whole history from its start.
+3. **The coverage the M0b gate asks for** (fafnir's roadmap: 95% of ESTU market cap with a
+   `filed` or `carried_back` interval on every month-end from 1999) is measured on the
+   ESTU *without* decision 7's condition: the model's ESTU holds only classified names, so
+   measured there the share would be 100% by construction. The census follows both
+   universes side by side and reports the share and the carried-back part of it.
+4. **The neighbour order is a file**, `maps/ff49_neighbours.csv`: every industry and the
+   unmapped bucket, each with a fallback, its names checked against the SIC map so a file
+   written for another numbering is refused. It is a model decision and is approved by the
+   owner before the map it produces is used; the build records every merge.

@@ -7,6 +7,31 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-13
+
+The tools that build the model's industry map from real ESTU counts, and the measurement
+for fafnir's M0b gate. New commands, so a minor release; no model output changes and the
+golden outputs are unchanged.
+
+- `fu industries census`: the ESTU's names per Fama-French industry (and the unmapped
+  bucket) on every review date over a range, the counts the industry map is built from
+  (ADR 0004, amendment 2026-12-13). It runs the engine's own reads and ESTU rule one
+  month at a time (`fu.exposures.chunk_inputs`, shared with the engine), so a count is
+  what a run sees. Alongside the model's ESTU it follows the ESTU without the
+  classification condition and reports the share of its market cap with a `filed` or
+  `carried_back` SIC interval on each review date: fafnir's M0b gate (95% from 1999),
+  which the model's own ESTU meets by construction. Writes `industry_counts.csv`,
+  `coverage.csv` and `census.json` (the SIC map's checksum, the ESTU rule, the code and
+  every read's lineage) to an empty directory; prints the gate and the thin industries.
+- `fu industries build`: ADR 0004's merge on a census's counts with the model's
+  neighbour order; writes the `ff_code,model_industry` file `--industry-map` reads, and
+  reports each merge and each model industry's counts after it. Refuses a census taken
+  with another SIC map, and a neighbour file whose names are not the SIC map's.
+- `maps/ff49_neighbours.csv`: a draft neighbour order for the 49 industries and the
+  unmapped bucket, every industry with a fallback. A model decision for the owner.
+- `fu.universe.estimation_universe` takes `require_industry` (default True, the
+  model's rule). No model output changes: the golden outputs are unchanged.
+
 - Tests: the robust Bai-Perron is checked against Bai and Perron's own published table
   for the U.S. real rate (Table 8 of their 1998 working paper, Cahier 9807, the version
   of their 2003a paper the session could read): the three break dates, the number of

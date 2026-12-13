@@ -30,6 +30,7 @@ feature. When in doubt, refuse and explain.
 | Indicator read through `duk` and its leakage test (`fu.data`) | EI-7.4 | **built** (0.9.0); needs fafnir 3.31.0 for this read only |
 | Generic time-series diagnostics (`fu.diagnostics.timeseries`) | EI-7.1 to 7.3 | **built** (0.10.0) |
 | Macro diagnostics (`fu.diagnostics.macro`) and `fu macro series\|betas\|predict\|premia`; the factor-return read | EI-7.5, 7.6 | **built** (0.11.0); factor returns through duk need fafnir 3.22.2; the first run on the warehouse (EI-7.7) is open |
+| The industry census and map build (`fu industries census\|build`), a draft neighbour order | M4 open item 3, M0b gate | **built** (0.13.0); the census on the host, the order's approval and the built map are open |
 | HAC-robust Bai-Perron (`bai_perron_robust`), reported by `fu macro series` | #25 | **built** (0.12.0); checked against Bai and Perron's own table (1998 working paper): dates, breaks, verdicts and means exact, statistics within 2.8% |
 
 Keep this table current. `ROADMAP.md` has the detail.
@@ -96,6 +97,10 @@ fu --format json compute --from D --to D --dsn DSN --sic-map F --industry-map F 
 fu --format json backfill --from D --to D --chunk year ...   # resumable chunks
 fu --format json run reproduce DIR/manifest.json ...          # exit 6 on a mismatch
 fu --format json registry export --sic-map F --industry-map F --out registry.json
+# The industry map (ADR 0004): count the ESTU per Fama-French industry, then merge
+fu --format json industries census --from D --to D --dsn DSN --sic-map F --out DIR
+fu --format json industries build --census DIR --neighbours maps/ff49_neighbours.csv \
+   --sic-map F --out maps/industry_map.csv [--dry-run]
 # The factor lifecycle (ADR 0009, amendment); every writing command takes --dry-run
 fu --format json factor add CODE --descriptor D[:W] [--from-module F] --out DIR \
    [--from D --to D --fixture DIR|--dsn DSN --sic-map F --industry-map F]
@@ -144,6 +149,7 @@ src/fu/
   frames.py        reads pivoted to session x security arrays; rolling helpers
   fundamentals.py  statement values as known on each date (TTM, stocks, growth)
   industries.py    SIC -> Fama-French -> model industry, as of each date
+  census.py        the ESTU's industry counts and classification coverage; the map build
   universe.py      coverage universe, ESTU, SEC filer status, delisting imputation
   descriptors.py   raw, model-independent descriptors (a registry)
   exposures.py     winsorize, standardize, orthogonalize, impute; the chunked engine
@@ -170,6 +176,7 @@ tests/             tests; fixtures/golden is the frozen fixture (make_golden_fix
 scripts/           bootstrap, install, the version gate, the bump, the golden fixture,
                    the screening-panel cross-check, the timing run, the ESTU
                    attribute measurement (the M9 pilot gate)
+maps/              the model's map files: the neighbour order (draft until approved)
 docs/adr/          decisions; docs/ holds methodology, test strategy, budgets
 docs/runbooks/     adding and retiring a factor, a new model version, reproducing a run
 .claude/skills/    add-factor and retire-factor; host steps go to fafnir's fafnir-factors

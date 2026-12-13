@@ -40,12 +40,13 @@ import pandas as pd
 from fu import descriptors as desc
 from fu.data import V1_ITEMS, Source
 from fu.errors import InputError
-from fu.frames import build_price_frame
-from fu.fundamentals import fundamental_panel
-from fu.industries import IndustryMap, SicMap, industry_panel
+from fu.frames import PriceFrame, build_price_frame
+from fu.fundamentals import FundamentalPanel, fundamental_panel
+from fu.industries import IndustryMap, IndustryPanel, SicMap, industry_panel
 from fu.model import IMPUTATION_ANCHOR, ModelConfig
 from fu.universe import (
     EstuState,
+    Universe,
     align_universe,
     carried_cap,
     coverage_mask,
@@ -318,7 +319,29 @@ def build_exposures(
         yield chunk
 
 
-def _build_chunk(
+@dataclass
+class ChunkInputs:
+    """A chunk's reads, aligned on its frame: everything the ESTU is decided from.
+
+    Shared by the engine (:func:`build_exposures`) and the industry census
+    (:mod:`fu.census`), so the census sees the universe exactly as a run does.
+    """
+
+    frame: PriceFrame
+    universe: Universe
+    fundamentals: FundamentalPanel
+    industries: IndustryPanel
+    cap: np.ndarray
+    coverage: np.ndarray
+    filer: np.ndarray
+    lineage: list[dict[str, Any]]
+    #: The chunk's first row in the frame (rows before it are lookback).
+    lo: int
+    #: The day the chunk's calendar is complete through (its last day).
+    complete: np.datetime64
+
+
+def chunk_inputs(
     source: Source,
     config: ModelConfig,
     sic_map: SicMap,
@@ -326,8 +349,8 @@ def _build_chunk(
     chunk_start: date,
     chunk_end: date,
     state: EstuState,
-    codes: tuple[str, ...],
-) -> ExposureChunk:
+) -> ChunkInputs:
+    """Read one chunk with its lookback and build the panels the ESTU needs."""
     read_from = chunk_start - timedelta(days=LOOKBACK_DAYS)
     # Each read is released as soon as it is consumed: memory follows the chunk's
     # arrays, not the reads behind them. Only the lineage blocks are kept.
@@ -363,6 +386,25 @@ def _build_chunk(
     )
     cap = carried_cap(frame, config.max_stale_sessions)
     coverage = coverage_mask(frame, universe, fundamentals, cap)
+    return ChunkInputs(
+        frame, universe, fundamentals, industries, cap, coverage, filer, lineage, lo, complete
+    )
+
+
+def _build_chunk(
+    source: Source,
+    config: ModelConfig,
+    sic_map: SicMap,
+    industry_map: IndustryMap,
+    chunk_start: date,
+    chunk_end: date,
+    state: EstuState,
+    codes: tuple[str, ...],
+) -> ExposureChunk:
+    inputs = chunk_inputs(source, config, sic_map, industry_map, chunk_start, chunk_end, state)
+    frame, universe, fundamentals = inputs.frame, inputs.universe, inputs.fundamentals
+    industries, cap, coverage = inputs.industries, inputs.cap, inputs.coverage
+    lineage, lo, complete = inputs.lineage, inputs.lo, inputs.complete
     first_valid = estu_valid_from(frame, state, config.estu, complete)
     estu, new_state = estimation_universe(
         frame,
@@ -374,8 +416,9 @@ def _build_chunk(
         config.estu,
         state,
         complete,
-        filer,
+        inputs.filer,
     )
+    del inputs
     if first_valid > lo:
         raise InputError(
             f"no ESTU review covers {chunk_start}: the frame holds no full trading window "
