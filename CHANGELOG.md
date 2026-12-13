@@ -7,6 +7,14 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- `scripts/compare_french_factors.py`, for the M9 pilot review: the model's market,
+  size, value and momentum returns (run artifacts, or the stored returns through duk)
+  against Kenneth French's published daily factors (Mkt-RF, SMB, HML, Mom; his CSV
+  files as downloaded), with the expected sign of each pair (size against SMB is
+  negative). Per pair: sessions in common, daily and monthly correlation, the slope of
+  fu's return on French's, annualised volatility, and whether the sign is the expected
+  one. No pass mark. A script: nothing that ships changes.
+
 ## [0.13.0] - 2026-12-13
 
 The tools that build the model's industry map from real ESTU counts, and the measurement
