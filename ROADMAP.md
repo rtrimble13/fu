@@ -142,6 +142,11 @@ Open, needing the warehouse:
 3. **The Fama-French map** (`Siccodes49`) and the model-industry merge order: loaded from
    French's library and built with `fu.industries.build_industry_map` on real ESTU
    counts before M9. Until then the industry step is tested on a synthetic map only.
+   The tools are built (0.13.0): `fu industries census` counts the ESTU's names per
+   Fama-French industry on every review date and measures the M0b gate's coverage, and
+   `fu industries build` merges by the neighbour order in `maps/ff49_neighbours.csv`
+   (a draft for the owner's approval). Open: French's file copied into `maps/`, the
+   census run on the host from 1999, the order approved and the map built.
 4. **The ESTU's vendor categories** (`EstuRule.common_stock_categories` since M4b) are
    to be checked against the warehouse's vocabulary.
 5. **Timing on real reads**: the engine's time above excludes reading; fafnir's
