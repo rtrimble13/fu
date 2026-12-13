@@ -7,6 +7,14 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- `scripts/compare_french_factors.py`, for the M9 pilot review: the model's market,
+  size, value and momentum returns (run artifacts, or the stored returns through duk)
+  against Kenneth French's published daily factors (Mkt-RF, SMB, HML, Mom; his CSV
+  files as downloaded), with the expected sign of each pair (size against SMB is
+  negative). Per pair: sessions in common, daily and monthly correlation, the slope of
+  fu's return on French's, annualised volatility, and whether the sign is the expected
+  one. No pass mark. A script: nothing that ships changes.
+
 - Tests: the robust Bai-Perron is checked against Bai and Perron's own published table
   for the U.S. real rate (Table 8 of their 1998 working paper, Cahier 9807, the version
   of their 2003a paper the session could read): the three break dates, the number of

@@ -169,7 +169,8 @@ src/fu/
 tests/             tests; fixtures/golden is the frozen fixture (make_golden_fixture.py)
 scripts/           bootstrap, install, the version gate, the bump, the golden fixture,
                    the screening-panel cross-check, the timing run, the ESTU
-                   attribute measurement (the M9 pilot gate)
+                   attribute measurement (the M9 pilot gate), the comparison with
+                   French's published factors (the M9 pilot review)
 docs/adr/          decisions; docs/ holds methodology, test strategy, budgets
 docs/runbooks/     adding and retiring a factor, a new model version, reproducing a run
 .claude/skills/    add-factor and retire-factor; host steps go to fafnir's fafnir-factors

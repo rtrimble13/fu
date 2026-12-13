@@ -279,6 +279,10 @@ R-IDs: R1, R2, R3, R4, R6, R8.
    security-dates on which the filer rule and the category rule disagree and the
    factor-return difference, and, with fafnir's snapshot, the securities whose
    attributes changed. A material difference stops the backfill for a decision.
+   `scripts/compare_french_factors.py` sets the model's market, size, value and
+   momentum returns over the pilot against Kenneth French's published Mkt-RF, SMB, HML
+   and Mom: daily and monthly correlation, slope, volatility and the expected sign. It
+   sets no pass mark; the review judges.
 3. An independent audit: a reviewer with no part in writing the estimation code checks it
    against the methodology and the point-in-time rules.
 4. The full history from 1999-01-04, in resumable chunks.
