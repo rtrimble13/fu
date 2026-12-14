@@ -7,7 +7,7 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
-## [0.17.0] - 2026-12-14
+## [0.18.0] - 2026-12-14
 
 - Regime runs and their artifacts, EI-14.3 (`fu.regime.run`; ADR 0012, decisions 8, 11
   to 13, 16, 19 to 21, and its amendment of 2026-12-14). `fu regime compute --as-of T`
@@ -28,7 +28,7 @@ them; `make bump` turns that section into the release's dated one.
   artifact's contents (EI-R15), the contract, determinism, reproduction, refusal and
   the backfill. No factor run's output changes.
 
-## [0.16.0] - 2026-12-14
+## [0.17.0] - 2026-12-14
 
 - The regime model kind, EI-14.2 (`fu.regime.model`; ADR 0012, decisions 17 and 18,
   and its amendment of 2026-12-14). fafnir's regime manifest contract
@@ -43,7 +43,7 @@ them; `make bump` turns that section into the release's dated one.
   changes nothing. `fu regime publish FILE --yes` publishes it once, the owner's
   decision; without `--yes` or `--dry-run` it exits 2. An edited file is refused.
 
-## [0.15.0] - 2026-12-14
+## [0.16.0] - 2026-12-14
 
 - The Markov-switching estimator of the business-cycle regime model, EI-14.1
   (`fu.regime.switching`; ADR 0012, decisions 5 to 10). Two states, contraction and
@@ -62,6 +62,32 @@ them; `make bump` turns that section into the release's dated one.
   degenerate and non-converging inputs refused. statsmodels' Markov-switching regression
   is the test-only cross-check of the likelihood, filter and smoother (settled here).
   Nothing calls the estimator yet; no computed value elsewhere changes.
+
+## [0.15.0] - 2026-12-14
+
+- The engine and the industry census read statements, the universe and filings about
+  once a year instead of once a month (`fu.data.ReadAhead`, composed with
+  `CarriedPrices` by `fu.data.chunk_source`). Each chunk asked fafnir for all three
+  again with its 460 days of lookback. On the host that came to about 2 minutes a
+  month after the price fix of 0.14.0 (fu#32). Unlike `panel_prices`, none of the
+  three derives a value from its range: fafnir returns a row or not by a plain filter
+  on its own columns. So one read reaching up to 366 days past a chunk (never past the
+  run's last day) serves the chunks after it, each sliced by fafnir's own test:
+  a statement version where `known_from <= end` and `known_to` is null or after the
+  start, with the splits of the securities kept; a filing dated on or before the end.
+  The universe and filings answers can also hold securities with no bar in a chunk;
+  the engine reads both only through the chunk's own securities, so those rows never
+  reach a value. `panel_classification` takes no range and is read once per run. A
+  test source applying fafnir's rules checks every chunk of a 36-month run, over
+  knowledge intervals that open and close on the chunks' edges, against the plain read
+  row for row, and every golden chunk's inputs (fundamentals, filer status, universe,
+  coverage) are compared with those read plainly. No computed value changes; golden
+  outputs and the leakage test are unchanged. As in 0.14.0, a manifest still records
+  every read as duk returned it, but a run of more than one month makes fewer and
+  longer reads, so its run id differs from 0.14.0's for the same range. Memory: the
+  held statements read is kept with its low-cardinality text columns
+  dictionary-encoded; for a read of about 3 million versions that is about 170 MB
+  held across chunks (310 MB plain), so a run's peak rises by about that much.
 
 ## [0.14.0] - 2026-12-14
 

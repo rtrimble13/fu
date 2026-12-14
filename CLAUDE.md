@@ -32,9 +32,9 @@ feature. When in doubt, refuse and explain.
 | Macro diagnostics (`fu.diagnostics.macro`) and `fu macro series\|betas\|predict\|premia`; the factor-return read | EI-7.5, 7.6 | **built** (0.11.0); factor returns through duk need fafnir 3.22.2; the first run on the warehouse (EI-7.7) is open |
 | The industry census and map build (`fu industries census\|build`), a draft neighbour order | M4 open item 3, M0b gate | **built** (0.13.0); the census on the host, the order's approval and the built map are open |
 | HAC-robust Bai-Perron (`bai_perron_robust`), reported by `fu macro series` | #25 | **built** (0.12.0); checked against Bai and Perron's own table (1998 working paper): dates, breaks, verdicts and means exact, statistics within 2.8% |
-| The regime model's Markov-switching estimator (`fu.regime.switching`) | EI-14.1 | **built** (0.15.0) |
-| The regime model kind: document, hash, model files, `fu regime new\|publish`; fafnir's regime contract vendored | EI-14.2 | **built** (0.16.0) |
-| Regime runs and artifacts: `fu regime compute\|backfill`, `fu run reproduce` of a regime run, the composite's vintage dates in `fu.data` | EI-14.3 | **built** (0.17.0); fafnir's loader (rtrimble13/fafnir#349), `fu regime evaluate` and the first version's review (EI-14.4) are open |
+| The regime model's Markov-switching estimator (`fu.regime.switching`) | EI-14.1 | **built** (0.16.0) |
+| The regime model kind: document, hash, model files, `fu regime new\|publish`; fafnir's regime contract vendored | EI-14.2 | **built** (0.17.0) |
+| Regime runs and artifacts: `fu regime compute\|backfill`, `fu run reproduce` of a regime run, the composite's vintage dates in `fu.data` | EI-14.3 | **built** (0.18.0); fafnir's loader (rtrimble13/fafnir#349), `fu regime evaluate` and the first version's review (EI-14.4) are open |
 
 Keep this table current. `ROADMAP.md` has the detail.
 

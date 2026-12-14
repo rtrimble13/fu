@@ -291,7 +291,7 @@ B"). What that settled for it:
 
 ## Amendment, 2026-12-14: as built in EI-14.1 and 14.2
 
-- **The estimator** (`fu.regime.switching`, 0.15.0) is as decisions 5 to 10, with two
+- **The estimator** (`fu.regime.switching`, 0.16.0) is as decisions 5 to 10, with two
   choices stated here. The standard deviations are parameterized as
   `floor + exp(u)`, the log of each above its configured floor, so the floor is a
   bound the search cannot cross and a solution at it is recognised (decision 10's
@@ -313,7 +313,7 @@ B"). What that settled for it:
   its predecessor and is refused (`fu regime new` refuses it here too).
 - **The hash** is `fu.artifacts.registry.regime_config_hash`: the sha256 of the
   canonical JSON of the whole document, fafnir's rule; a test pins fafnir's example.
-- **Model files** (`fu.regime.model`, 0.16.0): `fu regime new` writes a draft, the first
+- **Model files** (`fu.regime.model`, 0.17.0): `fu regime new` writes a draft, the first
   version's proposal (`FIRST_DRAFT`) or a version made from another with `--set` (its
   predecessor recorded); it never writes over an existing file. `fu regime publish FILE
   --yes` publishes, once; without `--yes` or `--dry-run` it exits 2. A file whose
