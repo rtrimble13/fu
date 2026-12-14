@@ -604,6 +604,21 @@ def _regime_backfill(args: argparse.Namespace) -> Result:
     )
 
 
+def _regime_evaluate(args: argparse.Namespace) -> Result:
+    from fu.regime.evaluate import evaluate
+
+    return evaluate(
+        _source(args),
+        _regime_model(args),
+        args.runs,
+        nber=args.nber,
+        level=args.level,
+        out=args.out,
+        report=args.report,
+        dry_run=args.dry_run,
+    )
+
+
 def _index_rebuild(args: argparse.Namespace) -> Result:
     from fu.library import rebuild_indices
 
@@ -1067,6 +1082,32 @@ def build_parser() -> argparse.ArgumentParser:
     rback.add_argument("--to", dest="date_to", required=True)
     regime_run_args(rback)
     rback.set_defaults(handler=_regime_backfill, name="regime backfill")
+
+    reval = group("regime", regime_help).add_parser(
+        "evaluate",
+        help="The review report: the runs' real-time path against NBER's dates (labels "
+        "only), turning points, false signals, scores, the parameters' path, and the "
+        "smoothed probabilities, labelled; research outputs in an empty --out",
+    )
+    reval.add_argument(
+        "--runs", nargs="+", required=True, help="run artifacts, or directories of them"
+    )
+    reval.add_argument("--model-file", required=True, help="the regime model file")
+    reval.add_argument("--fixture", help="read Parquet files in the bulk reads' schemas")
+    reval.add_argument("--dsn", help="read the warehouse through duk over this connection")
+    reval.add_argument(
+        "--nber", required=True, choices=("USREC", "USRECM"), help="NBER's label (ex post)"
+    )
+    reval.add_argument(
+        "--level",
+        required=True,
+        type=float,
+        help="P(contraction) at or above it is the model's contraction state",
+    )
+    reval.add_argument("--out", required=True, help="an empty directory for the outputs")
+    reval.add_argument("--report", help="also write a Markdown report here")
+    reval.add_argument("--dry-run", action="store_true", help="compute; publish nothing")
+    reval.set_defaults(handler=_regime_evaluate, name="regime evaluate")
 
     rebuild = group("index", group_help["index"]).add_parser(
         "rebuild",
