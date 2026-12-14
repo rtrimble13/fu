@@ -11,7 +11,8 @@ and ``fu factor evaluate`` (M8); the factor lifecycle, ``fu factor add``,
 (M10; ADR 0009, amendment). Every command that writes takes ``--dry-run``. The
 ``fu macro`` group, ``series``, ``betas``, ``predict`` and ``premia`` (ADR 0011,
 amendment for EI-7.5 and 7.6), writes research outputs to an empty ``--out``
-directory; it never writes a run artifact.
+directory; it never writes a run artifact. ``fu regime new`` and ``fu regime publish``
+(EI-14.2; ADR 0012, decision 18) write and publish regime model files.
 
 The computing commands read the warehouse through duk over a database connection
 (``--dsn``), or a directory of Parquet files in the same schemas (``--fixture``), and
@@ -505,6 +506,30 @@ def _model_publish(args: argparse.Namespace) -> Result:
     return publish_model(Path(args.path), dry_run=args.dry_run)
 
 
+def _regime_new(args: argparse.Namespace) -> Result:
+    from fu.regime.model import new_regime_model
+
+    return new_regime_model(
+        out=Path(args.out),
+        version=args.model_version,
+        source=Path(args.source) if args.source else None,
+        name=args.model_name,
+        sets=list(args.set),
+        dry_run=args.dry_run,
+    )
+
+
+def _regime_publish(args: argparse.Namespace) -> Result:
+    from fu.regime.model import publish_regime_model
+
+    if not args.dry_run and not args.yes:
+        raise UsageError(
+            "publishing a regime model version is the owner's decision and is never undone: "
+            "run with --dry-run, then with --yes once the owner has approved"
+        )
+    return publish_regime_model(Path(args.path), dry_run=args.dry_run)
+
+
 def _index_rebuild(args: argparse.Namespace) -> Result:
     from fu.library import rebuild_indices
 
@@ -888,6 +913,33 @@ def build_parser() -> argparse.ArgumentParser:
     pub.add_argument("--dry-run", action="store_true")
     pub.add_argument("--yes", action="store_true", help="publish it: the owner has approved")
     pub.set_defaults(handler=_model_publish, name="model publish")
+
+    regime_help = "The business-cycle regime model (ADR 0012)"
+    rnew = group("regime", regime_help).add_parser(
+        "new",
+        help="Write a draft regime model file: the first version's proposal, or a version "
+        "made from another with --set",
+    )
+    rnew.add_argument("--from", dest="source", help="the regime model file to start from")
+    rnew.add_argument("--version", dest="model_version", required=True, help="the version label")
+    rnew.add_argument("--name", dest="model_name", help="the model's name (default: the source's)")
+    rnew.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        help="KEY=VALUE, KEY a dotted path in the document (estimation.sigma_floor=1e-5)",
+    )
+    rnew.add_argument("--out", required=True, help="the model file to write (never overwritten)")
+    rnew.add_argument("--dry-run", action="store_true", help="check and hash; write nothing")
+    rnew.set_defaults(handler=_regime_new, name="regime new")
+
+    rpub = group("regime", regime_help).add_parser(
+        "publish", help="Mark a draft regime model file published (the owner's decision)"
+    )
+    rpub.add_argument("path", help="the regime model file")
+    rpub.add_argument("--dry-run", action="store_true")
+    rpub.add_argument("--yes", action="store_true", help="publish it: the owner has approved")
+    rpub.set_defaults(handler=_regime_publish, name="regime publish")
 
     rebuild = group("index", group_help["index"]).add_parser(
         "rebuild",

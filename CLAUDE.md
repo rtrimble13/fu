@@ -32,7 +32,8 @@ feature. When in doubt, refuse and explain.
 | Macro diagnostics (`fu.diagnostics.macro`) and `fu macro series\|betas\|predict\|premia`; the factor-return read | EI-7.5, 7.6 | **built** (0.11.0); factor returns through duk need fafnir 3.22.2; the first run on the warehouse (EI-7.7) is open |
 | The industry census and map build (`fu industries census\|build`), a draft neighbour order | M4 open item 3, M0b gate | **built** (0.13.0); the census on the host, the order's approval and the built map are open |
 | HAC-robust Bai-Perron (`bai_perron_robust`), reported by `fu macro series` | #25 | **built** (0.12.0); checked against Bai and Perron's own table (1998 working paper): dates, breaks, verdicts and means exact, statistics within 2.8% |
-| The regime model's Markov-switching estimator (`fu.regime.switching`) | EI-14.1 | **built** (0.15.0); the model kind, runs and evaluation (EI-14.2 to 14.4) are open |
+| The regime model's Markov-switching estimator (`fu.regime.switching`) | EI-14.1 | **built** (0.15.0) |
+| The regime model kind: document, hash, model files, `fu regime new\|publish`; fafnir's regime contract vendored | EI-14.2 | **built** (0.16.0); runs and evaluation (EI-14.3, 14.4) are open |
 
 Keep this table current. `ROADMAP.md` has the detail.
 
@@ -66,20 +67,22 @@ next ADR; do not work around it.
 8. **The generic diagnostics layers import nothing else from fu**:
    `fu.diagnostics.regression` (ADR 0008), `fu.diagnostics.timeseries` (ADR 0011) and
    the regime estimator `fu.regime.switching` (ADR 0012).
-   A test holds both to that. statsmodels is a test-only reference: no module under
+   A test holds all three to that. statsmodels is a test-only reference: no module under
    `src/` imports it, and a test holds that too.
 9. **The CLI is an interface.** `--format json` output and the exit codes
    (`fu.errors.ExitCode`) are read by the daily pipeline. Changing either is a breaking
    change.
 10. **The contracts with fafnir are fafnir's.** `src/fu/artifacts/schema/` holds
-    byte-for-byte copies of fafnir's `doc/schemas/factor-manifest.schema.json` and
-    `factor-registry.schema.json`, and `tests/fixtures/factor-*.example.json` are
-    fafnir's examples. Never edit the copies: change fafnir's files first (a breaking
+    byte-for-byte copies of fafnir's `doc/schemas/factor-manifest.schema.json`,
+    `factor-registry.schema.json` and `regime-manifest.schema.json`, and
+    `tests/fixtures/{factor,regime}-*.example.json` are fafnir's examples. Never edit the copies: change fafnir's files first (a breaking
     change is a new `contract_version` or `registry_version`), copy them here, and
     update the checksums in `tests/test_registry.py`, which also says how to refresh.
-11. **The model hash is computed in one place**, `fu.artifacts.registry.config_hash`,
-    by fafnir's rule (the model document: family, start date, configuration and factor
-    list). A manifest names its model by name, version and that hash, never by
+11. **The model hash is computed in one place**, `fu.artifacts.registry`, by fafnir's
+    rules: `config_hash` for a factor model (the model document: family, start date,
+    configuration and factor list) and `regime_config_hash` for a regime model (the
+    whole regime model document, whose fields fafnir's regime contract fixes; ADR 0012,
+    decision 17). A manifest names its model by name, version and that hash, never by
     fafnir's `model_id` (ADR 0006, amendment).
 
 ## Commands
@@ -123,6 +126,10 @@ fu --format json macro betas --indicators C:T,... --from D --to D \
 fu --format json macro predict ... --horizons 1,3,12 --se newey-west|hodrick \
    --min-window M [--compare-revised] ...
 fu --format json macro premia --label-rule F|--nber USREC ... --lags L --seed N ...
+# The regime model (ADR 0012): model files; publishing is the owner's decision only
+fu --format json regime new --version 1 --out models/regime/us_cycle_v1-1.json [--dry-run]
+fu --format json regime new --from F --version 2 --set estimation.sigma_floor=2e-5 --out F2
+fu --format json regime publish models/regime/us_cycle_v1-1.json --yes
 ```
 
 Computing commands and `registry export` take `--model-file` for a version `fu model new`
@@ -172,7 +179,9 @@ src/fu/
   macro.py         the fu macro commands: reads (indicators, calendar, factor returns
                    from artifacts or duk), calls diagnostics/macro.py, writes the outputs
   regime/          the business-cycle regime model (ADR 0012): switching.py is the
-                   generic Markov-switching estimator (numpy and scipy, no fu imports)
+                   generic Markov-switching estimator (numpy and scipy, no fu imports);
+                   model.py the model document, the first draft and the model files
+                   (regime new/publish)
   analysis.py      attribution, risk decomposition, candidate evaluation
   cli.py           the command; thin
   errors.py        exit codes and error classes
@@ -207,7 +216,8 @@ amendment).
 - **Never commit real warehouse data, run artifacts or credentials.** Fixtures are
   synthetic. The one exception is a published reference dataset that a test uses to
   reproduce a published result (`docs/test-strategy.md` §9, accepted 2026-12-09).
-- **Ask before** publishing a model version (`fu model publish --yes`), promoting one,
+- **Ask before** publishing a model version (`fu model publish --yes`, `fu regime
+  publish --yes`), promoting one,
   any full-history load, a hard purge (fafnir's, never fu's), anything that changes a
   published model version, and any change to the manifest contract.
 - **Before declaring a task done:** `make check` is green, and a change to what ships

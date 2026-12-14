@@ -6,10 +6,16 @@ sides must compute it the same way, so the rule is fafnir's (its
 ``doc/operations.md``, "The model hash"; ``fafnir.factor.registry.config_hash``) and
 this module reproduces it. A test pins the hash of fafnir's example registry model.
 
-This is the only place fu computes the hash.
+This is the only place fu computes the hash, for both model kinds: ``config_hash`` for
+a factor model (fafnir's factor rule, over the four-key document built here) and
+``regime_config_hash`` for a regime model (fafnir's regime contract, over the whole
+regime model document; its ``doc/schemas/README.md``, "The regime model hash"). Both
+are the sha256 of the same canonical JSON.
 
 The registry file's JSON Schema, ``schema/factor-registry.schema.json``, is a
-byte-for-byte copy of fafnir's ``doc/schemas/factor-registry.schema.json``.
+byte-for-byte copy of fafnir's ``doc/schemas/factor-registry.schema.json``; the regime
+manifest's, ``schema/regime-manifest.schema.json``, of its
+``doc/schemas/regime-manifest.schema.json``.
 """
 
 from __future__ import annotations
@@ -90,6 +96,29 @@ def model_document(model: Mapping[str, Any]) -> dict[str, Any]:
 def config_hash(model: Mapping[str, Any]) -> str:
     """sha256, as lower-case hex, of the UTF-8 canonical JSON of the model document."""
     return hashlib.sha256(canonical_json(model_document(model)).encode("utf-8")).hexdigest()
+
+
+def regime_config_hash(document: Mapping[str, Any]) -> str:
+    """sha256, as lower-case hex, of the UTF-8 canonical JSON of a regime model document.
+
+    The whole document is hashed: its ``kind``, ``name``, input, specification, window,
+    estimation, starts and refusal rules (fu ADR 0012, decision 17; fafnir's regime
+    contract). The version label is not in it, so a version that changes nothing hashes
+    as its predecessor.
+    """
+    return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()
+
+
+@cache
+def regime_manifest_schema() -> dict[str, Any]:
+    """The vendored JSON Schema of a regime run's manifest, contract version 1."""
+    text = (
+        resources.files("fu.artifacts")
+        .joinpath("schema/regime-manifest.schema.json")
+        .read_text(encoding="utf-8")
+    )
+    schema: dict[str, Any] = json.loads(text)
+    return schema
 
 
 @cache
