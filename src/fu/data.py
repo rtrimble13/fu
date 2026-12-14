@@ -1530,3 +1530,176 @@ class CarriedPrices:
         self._read_from = np.concatenate(
             [self._read_from[~drop], np.full(fresh.num_rows, _day_number(start), np.int64)]
         )
+
+
+# ---------------------------------------------------------------------------
+# Reading the slow-moving reads ahead and slicing them per chunk
+# ---------------------------------------------------------------------------
+#: How far past a request's end :class:`ReadAhead` reads, so that the chunks after it
+#: are served from one read: a year of monthly chunks.
+READ_AHEAD_DAYS = 366
+
+#: The string columns of a held statements read kept dictionary-encoded: each takes a
+#: handful of values, and the held table lives for a year of chunks.
+_STATEMENT_CODES = (
+    "statement",
+    "item",
+    "item_class",
+    "period_type",
+    "knowledge_source",
+    "reported_currency",
+)
+
+
+@dataclass
+class _Held:
+    """One inner read that later requests are sliced from."""
+
+    key: tuple[Any, ...]
+    start: date
+    end: date
+    table: pa.Table
+    lineage: dict[str, Any]
+    splits: pa.Table | None = None
+
+
+class ReadAhead:
+    """A source whose statements, universe and filings reads serve the chunks after them.
+
+    The engine reads each month with ``LOOKBACK_DAYS`` before it, and each of these
+    reads used to be made again in full every month. Unlike ``panel_prices``
+    (:class:`CarriedPrices`), none of the three derives a value from where its range
+    starts or ends: each row is returned or not by a plain filter on its own columns,
+    and is the same row whichever range returns it. So a read of ``[R, H]`` with ``H``
+    up to :data:`READ_AHEAD_DAYS` past the request's end (never past ``until``, the
+    run's last day) answers every later request ``[R', E']`` with ``R <= R'`` and
+    ``E' <= H`` by filtering it, and the read is made about once a year instead of
+    once a month.
+
+    What each answer is, against the inner source's own answer to the same request:
+
+    - **statements**: the same rows in the same order. fafnir returns a version when
+      ``known_from <= end`` and ``known_to`` is null or after ``start`` (its knowledge
+      interval is half-open and overlaps the range); the held rows are filtered by the
+      same test. ``extras["splits"]`` are the held read's splits of the securities the
+      answer has, which are fafnir's splits for them: that read is by security only.
+      The columns are those of :data:`CONTRACT`; fafnir's others are not kept.
+    - **filings**: fafnir returns every filing dated on or before ``end`` of the
+      securities with a bar in the range. The held rows are filtered by date. The
+      securities are those with a bar anywhere in ``[R, H]``, so the answer can also
+      hold filings of securities with no bar in ``[R', E']``.
+    - **universe**: one row per security with a bar in the range, none of whose
+      columns depends on the range. The held rows are returned unfiltered, so they can
+      also hold securities with no bar in ``[R', E']``.
+
+    The extra securities never reach a value: the engine reads both tables only through
+    the chunk's own securities (:func:`fu.universe.align_universe`,
+    :func:`fu.universe.filer_status_panel`), which are those with a price row in the
+    range. ``panel_prices`` and the universe and filings reads all take their bars from
+    ``core.daily_price``, so each of those securities has its rows in both answers.
+
+    ``classification`` takes no range, and is read once.
+
+    Nothing in a held read is used before the date it was known: a version known after
+    a chunk's end is filtered out of that chunk exactly as fafnir leaves it out of a
+    read ending there, and the leakage test reads ahead across its cut. The lineage of
+    an answer served from a held read is that read's block, as duk returned it; a
+    run's manifest therefore still records every read the run made, with the range it
+    was made over. Prices and rates pass through unchanged.
+    """
+
+    def __init__(self, inner: Source, until: date | None = None, ahead_days: int = READ_AHEAD_DAYS):
+        self.inner = inner
+        self.until = until
+        self.ahead_days = ahead_days
+        self.prior_days: int | None = getattr(inner, "prior_days", None)
+        self._held: dict[str, _Held] = {}
+        self._classification: Read | None = None
+        #: Each inner read made: (read, start, end). For tests and the timing scripts.
+        self.reads: list[tuple[str, date | None, date | None]] = []
+
+    # -- pass-through ------------------------------------------------------------
+    def prices(self, start: date, end: date, security_ids: Sequence[int] | None = None) -> Read:
+        if security_ids is None:
+            return self.inner.prices(start, end)
+        return self.inner.prices(start, end, security_ids)
+
+    def rates(self, start: date, end: date) -> Read:
+        return self.inner.rates(start, end)
+
+    def classification(self) -> Read:
+        if self._classification is None:
+            self.reads.append(("classification", None, None))
+            self._classification = self.inner.classification()
+        return self._classification
+
+    # -- the reads held --------------------------------------------------------------
+    def _horizon(self, end: date) -> date:
+        """The end a read for a request ending at ``end`` is made to."""
+        ahead = end + timedelta(days=self.ahead_days)
+        if self.until is not None:
+            ahead = min(ahead, self.until)
+        return max(ahead, end)
+
+    def _covering(self, name: str, key: tuple[Any, ...], start: date, end: date) -> _Held | None:
+        held = self._held.get(name)
+        if held is None or held.key != key or start < held.start or end > held.end:
+            return None
+        return held
+
+    def statements(self, items: tuple[str, ...], start: date, end: date) -> Read:
+        key = tuple(sorted(set(items)))
+        held = self._covering("statements", key, start, end)
+        if held is None:
+            hi = self._horizon(end)
+            self.reads.append(("statements", start, hi))
+            read = self.inner.statements(items, start, hi)
+            table = read.table.select(list(CONTRACT["statements"]))
+            for name in _STATEMENT_CODES:
+                i = table.schema.get_field_index(name)
+                table = table.set_column(i, name, pc.dictionary_encode(table[name]))
+            held = _Held(key, start, hi, table, read.lineage, read.extras["splits"])
+            self._held["statements"] = held
+            del read
+        t = held.table
+        known = pc.less_equal(t["known_from"], pa.scalar(end, pa.date32()))
+        open_after = pc.or_kleene(
+            pc.is_null(t["known_to"]), pc.greater(t["known_to"], pa.scalar(start, pa.date32()))
+        )
+        table = t.filter(pc.and_kleene(known, open_after))
+        for name in _STATEMENT_CODES:
+            i = table.schema.get_field_index(name)
+            table = table.set_column(i, name, table[name].cast(pa.string()))
+        assert held.splits is not None
+        returned = pc.unique(table["security_id"])
+        splits = held.splits.filter(pc.is_in(held.splits["security_id"], value_set=returned))
+        return Read(table, held.lineage, {"splits": splits})
+
+    def universe(self, start: date, end: date) -> Read:
+        held = self._covering("universe", (), start, end)
+        if held is None:
+            hi = self._horizon(end)
+            self.reads.append(("universe", start, hi))
+            read = self.inner.universe(start, hi)
+            held = _Held((), start, hi, read.table, read.lineage)
+            self._held["universe"] = held
+        return Read(held.table, held.lineage)
+
+    def filings(self, start: date, end: date) -> Read:
+        held = self._covering("filings", (), start, end)
+        if held is None:
+            hi = self._horizon(end)
+            self.reads.append(("filings", start, hi))
+            read = self.inner.filings(start, hi)
+            held = _Held((), start, hi, read.table, read.lineage)
+            self._held["filings"] = held
+        t = held.table
+        return Read(
+            t.filter(pc.less_equal(t["filing_date"], pa.scalar(end, pa.date32()))), held.lineage
+        )
+
+
+def chunk_source(source: Source, until: date) -> CarriedPrices:
+    """The source the chunked engine reads through, for chunks ending by ``until``:
+    prices carried from chunk to chunk, the other reads read ahead and sliced."""
+    return CarriedPrices(ReadAhead(source, until=until))
