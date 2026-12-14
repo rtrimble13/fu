@@ -440,7 +440,7 @@ out-of-sample, and the share of its indicator observations by `vintage_source` a
 
 ### The regime estimator
 
-`fu.regime.switching` (fu 0.15.0) is the estimator of the business-cycle regime model
+`fu.regime.switching` (fu 0.16.0) is the estimator of the business-cycle regime model
 ([ADR 0012](adr/0012-business-cycle-regime-model.md), decisions 5 to 10). It takes an
 array and returns an estimate, and like the generic diagnostics layers it imports
 nothing else from fu (a test holds it to that); it is written on numpy and scipy.

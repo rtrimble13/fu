@@ -38,7 +38,7 @@ import numpy as np
 import pandas as pd
 
 from fu import descriptors as desc
-from fu.data import V1_ITEMS, CarriedPrices, Source
+from fu.data import V1_ITEMS, Source, chunk_source
 from fu.errors import InputError
 from fu.frames import PriceFrame, build_price_frame
 from fu.fundamentals import FundamentalPanel, fundamental_panel
@@ -310,11 +310,14 @@ def build_exposures(
 ) -> Iterator[ExposureChunk]:
     """Exposures for every session in [start, end], one calendar month per chunk.
 
-    The chunks read prices through one :class:`~fu.data.CarriedPrices`: each reads
-    only the dates the chunk before it did not, and gets the same rows."""
+    The chunks read through one :func:`~fu.data.chunk_source`: prices are carried
+    (:class:`~fu.data.CarriedPrices`), so each chunk reads only the dates the chunk
+    before it did not, and statements, the universe and filings are read about once a
+    year and sliced (:class:`~fu.data.ReadAhead`). Every chunk gets the same rows as
+    its own reads would give."""
     state = state or EstuState()
     codes = config.descriptor_codes
-    source = CarriedPrices(source)
+    source = chunk_source(source, end)
     for chunk_start, chunk_end in _months(start, end):
         chunk = _build_chunk(
             source, config, sic_map, industry_map, chunk_start, chunk_end, state, codes
