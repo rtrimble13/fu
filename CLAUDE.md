@@ -81,8 +81,8 @@ next ADR; do not work around it.
 11. **The model hash is computed in one place**, `fu.artifacts.registry`, by fafnir's
     rules: `config_hash` for a factor model (the model document: family, start date,
     configuration and factor list) and `regime_config_hash` for a regime model (the
-    whole regime model document, whose fields fafnir's regime contract fixes; ADR 0012,
-    decision 17). A manifest names its model by name, version and that hash, never by
+    whole regime model document, whose fields fafnir's regime contract fixes, without
+    the version label; ADR 0012, decision 17 as amended 2026-12-14). A manifest names its model by name, version and that hash, never by
     fafnir's `model_id` (ADR 0006, amendment).
 
 ## Commands
