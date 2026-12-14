@@ -326,3 +326,28 @@ B"). What that settled for it:
   predecessor recorded); it never writes over an existing file. `fu regime publish FILE
   --yes` publishes, once; without `--yes` or `--dry-run` it exits 2. A file whose
   document no longer hashes to its recorded hash is refused as edited.
+
+## Amendment, 2026-12-14: runs as built in EI-14.3
+
+- **The read** is fafnir's as-of read of the composite (`panel_indicators`, native
+  grid, the model's transform, from its start month), strict unless a research run
+  passes `--include-lag-rule`. The window runs from the first month with a value to
+  the last; a month inside it with no value, or any strict gap (a month that rests on
+  a `lag_rule` value not yet published at `T`), is refused (exit 3): nothing is
+  filled. A research run that includes such values records the dated read and the
+  rows it reached in its manifest (`input.real_time`, `input.dated_by_rule`), which
+  marks every row the run wrote; the contract's files have no per-row flag.
+- **The manifest's input record** is the read's arguments and what it returned: the
+  months, the latest `realtime_start`, and the digest of `[obs_date, value_exact]` over
+  every row read (fafnir's rule), which fafnir's loader repeats.
+- **The run id** is derived from the model's hash, `T`, the run type, that input record
+  and fu's version and commit, not from the lineage blocks' table state, which changes
+  whenever any series loads. The same composite as of the same `T` is the same run,
+  and a run whose artifact exists writes nothing new.
+- **The backfill's dates** are the day after each `available_on` of the composite's
+  vintages (fafnir's `panel_indicator_vintages`, read through `fu.data`). A date whose
+  window is shorter than the model's minimum is recorded as skipped; a refused estimate
+  is recorded and the backfill goes on, then exits 4.
+- **Refusal leaves no artifact** (decision 10): fafnir's contract allows a manifest
+  with status `refused` and no files so its loader can be tested on one, but fu never
+  writes one.

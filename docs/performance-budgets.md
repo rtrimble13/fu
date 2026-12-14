@@ -11,6 +11,8 @@ code was written. Requirements served: R5, R11.
 | Full-history backfill, 1999 to date | 8 hours or less, resumable |
 | Memory, daily run | Under 1 GB expected; hard cap 2 GB |
 | Memory, backfill | 1 to 1.5 GB peak expected; hard cap 2 GB |
+| Regime run, one as-of date (`fu regime compute`; ADR 0012, Gate B) | Under one minute and under 0.5 GB |
+| Regime backfill of the real-time series (`fu regime backfill`) | Under one hour, resumable |
 
 The 2 GB cap is enforced by the scheduler (`MemoryMax=2G` on the systemd unit), because
 fu shares its host with the database.
@@ -72,6 +74,8 @@ float64. A descriptor stage holding 30 such fields is under 400 MB.
 | 2026-12-03 | M8 | The same whole run with the diagnostics computed in it (two runs) | 88.4 s and 89.0 s; peak 1.51 and 1.53 GB; artifact unchanged in size (diagnostic rows 0.27 MB of small files). Against the M5 row above: a few seconds and about 0.1 GB, over the 1.5 GB expected peak and under the 2 GB cap. `fu diagnose` reads only `diagnostic.parquet` and takes well under a second |
 | 2026-12-14 | M0b | `fu industries census` 1999 to date on the host (0.13.0): 57 of 336 months in 21.5 hours | About 22 minutes a month, 95% of it the price read, each month re-reading 460 days of lookback (about 16 months of bars). 0.14.0 reads each date once (`fu.data.CarriedPrices`). On the host, `panel_prices` for 1,000 securities took about 6 s for one month and 29 s for 16 months |
 | 2026-12-14 | M9 | The same census's other reads (fu#32): statements, universe and filings, each re-read with its 460-day lookback every month | About 2 minutes a month together, from `pg_stat_statements` (one read of about 3 million rows, 49 s a call). 0.15.0 reads them about once a year and slices each month (`fu.data.ReadAhead`); classification once a run. The held statements read costs memory across chunks: about 170 MB for 3 million versions with its text columns dictionary-encoded (310 MB plain), measured on a synthetic table of that size, not on the host |
+
+| 2026-12-14 | EI-14.1, 14.3 | The regime estimator on 800 simulated months of log changes, 10 starts (the size ADR 0012 estimates), and a whole `fu regime compute` on the synthetic composite (362 months, from Parquet) | Estimation 0.2 to 0.4 s, peak resident memory 113 MB; the whole run 0.2 s. At that rate 2,000 as-of dates take under 15 minutes of estimation, before the warehouse reads (one as-of read per date), which are measured on the host at EI-14's exit check |
 
 Reading from the warehouse is not in that figure; fafnir's `scripts/time_panel_reads.py`
 measures it on the host. Two changes found by measuring: fundamentals are derived only

@@ -7,6 +7,27 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-14
+
+- Regime runs and their artifacts, EI-14.3 (`fu.regime.run`; ADR 0012, decisions 8, 11
+  to 13, 16, 19 to 21, and its amendment of 2026-12-14). `fu regime compute --as-of T`
+  reads the coincident composite as known at `T` through `fu.data` (strict; a month
+  resting on a `lag_rule` value not yet published at `T` is refused, and a research
+  run may include it with `--include-lag-rule`, which its manifest marks), estimates on
+  the expanding window ending at the last month known, and writes an artifact under
+  fafnir's regime contract: the reference month's filtered probabilities, the
+  parameters and the manifest (the model document, the input record and its digest,
+  the window, every start's convergence record, the lineage). A refused estimate exits 4
+  with the record and no artifact; a draft runs only as research. `fu regime backfill`
+  runs each as-of date at which the composite's usable vintage changed, resumably.
+  `fu run reproduce` reproduces a regime run (exit 6 on a mismatch) and needs no maps
+  for one; for a factor run it now says which maps are missing instead of failing to
+  parse. `fu.data`: the fixture serves a stored composite and `value_exact`, and both
+  sources read a series' vintage dates. Tests: the four leakage perturbations and the
+  truncation check, the `lag_rule` refusal and marking, `USREC` isolation, the
+  artifact's contents (EI-R15), the contract, determinism, reproduction, refusal and
+  the backfill. No factor run's output changes.
+
 ## [0.17.0] - 2026-12-14
 
 - The regime model kind, EI-14.2 (`fu.regime.model`; ADR 0012, decisions 17 and 18,
