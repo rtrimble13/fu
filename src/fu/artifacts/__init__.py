@@ -18,6 +18,8 @@ from fu.artifacts.registry import (
     canonical_json,
     config_hash,
     model_document,
+    regime_config_hash,
+    regime_manifest_schema,
     registry_schema,
 )
 from fu.artifacts.writer import ArtifactWriter
@@ -32,6 +34,8 @@ __all__ = [
     "manifest_schema",
     "model_document",
     "model_path_token",
+    "regime_config_hash",
+    "regime_manifest_schema",
     "registry_schema",
     "validate_manifest",
 ]

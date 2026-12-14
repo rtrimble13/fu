@@ -288,3 +288,66 @@ B"). What that settled for it:
 - **No recession probit** is built, in fu or anywhere in the operation. The regime
   model is the only estimated business-cycle model, and it classifies the present.
 - The budgets in `ROADMAP.md`, as proposed; they stay estimates until measured.
+
+## Amendment, 2026-12-14: as built in EI-14.1 and 14.2
+
+- **The estimator** (`fu.regime.switching`, 0.16.0) is as decisions 5 to 10, with two
+  choices stated here. The standard deviations are parameterized as
+  `floor + exp(u)`, the log of each above its configured floor, so the floor is a
+  bound the search cannot cross and a solution at it is recognised (decision 10's
+  degenerate case). The search runs on the series standardized by its sample mean and
+  standard deviation, and the estimate is scaled back exactly (the model is
+  affine-equivariant), so the optimizer's tolerances and the gradient check mean the
+  same in any units. Starts within the log-likelihood tolerance of the best are a tie,
+  and the earliest of them that converged is chosen. statsmodels is the test-only
+  cross-check of the likelihood, the filter and the smoother at stated parameters.
+- **The document's fields** are fafnir's regime contract (rtrimble13/fafnir#348,
+  `$defs/model_document` of `regime-manifest.schema.json`, vendored here): `kind`,
+  `name`, `input` (code, the composite's derivation version, transform),
+  `specification`, `window` (the start month and the minimum months), `estimation`
+  (method, optimizer, iteration cap, gradient tolerance, the standard deviations' floor
+  and its margin), `starts` (split quantiles, random draws, seed) and `refusal`
+  (gradient tolerance, log-likelihood tolerance, agreeing starts). Decision 17 listed
+  the version among the document's fields; fafnir's contract leaves the version label
+  out, as the factor and forecast rules do, so a version that changes nothing hashes as
+  its predecessor and is refused (`fu regime new` refuses it here too). **The owner
+  decided this on 2026-12-14** (the hash says what the model is, not what it is
+  called): decision 17 is amended to hash the document without the version. A rename
+  or relabel of an identical model keeps its hash, so lineage and `fu run reproduce`
+  keep matching, and regime and factor models follow one rule. The hash does not
+  protect the label; the registry does. The manifest names a model by name, version
+  and hash, `fu regime publish` treats `name@version` as the key, and fafnir's
+  `core.regime_model` holds `(name, version)` unique and a hash to one label, so a
+  label can never be pointed at a different document.
+- **The hash** is `fu.artifacts.registry.regime_config_hash`: the sha256 of the
+  canonical JSON of the whole document, fafnir's rule; a test pins fafnir's example.
+- **Model files** (`fu.regime.model`, 0.17.0): `fu regime new` writes a draft, the first
+  version's proposal (`FIRST_DRAFT`) or a version made from another with `--set` (its
+  predecessor recorded); it never writes over an existing file. `fu regime publish FILE
+  --yes` publishes, once; without `--yes` or `--dry-run` it exits 2. A file whose
+  document no longer hashes to its recorded hash is refused as edited.
+
+## Amendment, 2026-12-14: runs as built in EI-14.3
+
+- **The read** is fafnir's as-of read of the composite (`panel_indicators`, native
+  grid, the model's transform, from its start month), strict unless a research run
+  passes `--include-lag-rule`. The window runs from the first month with a value to
+  the last; a month inside it with no value, or any strict gap (a month that rests on
+  a `lag_rule` value not yet published at `T`), is refused (exit 3): nothing is
+  filled. A research run that includes such values records the dated read and the
+  rows it reached in its manifest (`input.real_time`, `input.dated_by_rule`), which
+  marks every row the run wrote; the contract's files have no per-row flag.
+- **The manifest's input record** is the read's arguments and what it returned: the
+  months, the latest `realtime_start`, and the digest of `[obs_date, value_exact]` over
+  every row read (fafnir's rule), which fafnir's loader repeats.
+- **The run id** is derived from the model's hash, `T`, the run type, that input record
+  and fu's version and commit, not from the lineage blocks' table state, which changes
+  whenever any series loads. The same composite as of the same `T` is the same run,
+  and a run whose artifact exists writes nothing new.
+- **The backfill's dates** are the day after each `available_on` of the composite's
+  vintages (fafnir's `panel_indicator_vintages`, read through `fu.data`). A date whose
+  window is shorter than the model's minimum is recorded as skipped; a refused estimate
+  is recorded and the backfill goes on, then exits 4.
+- **Refusal leaves no artifact** (decision 10): fafnir's contract allows a manifest
+  with status `refused` and no files so its loader can be tested on one, but fu never
+  writes one.

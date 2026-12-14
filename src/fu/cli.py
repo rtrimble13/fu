@@ -11,7 +11,8 @@ and ``fu factor evaluate`` (M8); the factor lifecycle, ``fu factor add``,
 (M10; ADR 0009, amendment). Every command that writes takes ``--dry-run``. The
 ``fu macro`` group, ``series``, ``betas``, ``predict`` and ``premia`` (ADR 0011,
 amendment for EI-7.5 and 7.6), writes research outputs to an empty ``--out``
-directory; it never writes a run artifact.
+directory; it never writes a run artifact. ``fu regime new`` and ``fu regime publish``
+(EI-14.2; ADR 0012, decision 18) write and publish regime model files.
 
 The computing commands read the warehouse through duk over a database connection
 (``--dsn``), or a directory of Parquet files in the same schemas (``--fixture``), and
@@ -175,6 +176,18 @@ def _backfill(args: argparse.Namespace) -> Result:
 def _reproduce(args: argparse.Namespace) -> Result:
     from fu.reproduce import reproduce
 
+    try:
+        kind = json.loads(Path(args.manifest).read_text(encoding="utf-8")).get("kind")
+    except (OSError, json.JSONDecodeError, AttributeError) as exc:
+        raise InputError(f"cannot read the manifest {args.manifest}: {exc}") from exc
+    if kind == "regime":
+        from fu.regime.run import reproduce_regime
+
+        return reproduce_regime(Path(args.manifest), _source(args), allow_dirty=args.allow_dirty)
+    if not (args.sic_map and args.industry_map and args.state_dir):
+        raise UsageError(
+            "a factor run's reproduction needs --sic-map, --industry-map and --state-dir"
+        )
     sic_map, industry_map = _maps(args)
     return reproduce(
         Path(args.manifest),
@@ -505,6 +518,92 @@ def _model_publish(args: argparse.Namespace) -> Result:
     return publish_model(Path(args.path), dry_run=args.dry_run)
 
 
+def _regime_new(args: argparse.Namespace) -> Result:
+    from fu.regime.model import new_regime_model
+
+    return new_regime_model(
+        out=Path(args.out),
+        version=args.model_version,
+        source=Path(args.source) if args.source else None,
+        name=args.model_name,
+        sets=list(args.set),
+        dry_run=args.dry_run,
+    )
+
+
+def _regime_publish(args: argparse.Namespace) -> Result:
+    from fu.regime.model import publish_regime_model
+
+    if not args.dry_run and not args.yes:
+        raise UsageError(
+            "publishing a regime model version is the owner's decision and is never undone: "
+            "run with --dry-run, then with --yes once the owner has approved"
+        )
+    return publish_regime_model(Path(args.path), dry_run=args.dry_run)
+
+
+def _regime_model(args: argparse.Namespace) -> Any:
+    from fu.regime.model import load_regime_model
+
+    return load_regime_model(args.model_file)
+
+
+def _regime_compute(args: argparse.Namespace) -> Result:
+    from fu.regime.run import compute_regime
+
+    result = compute_regime(
+        _source(args),
+        _regime_model(args),
+        _day(args.as_of),
+        args.run_type,
+        Path(args.out),
+        include_lag_rule=args.include_lag_rule,
+        allow_dirty=args.allow_dirty,
+    )
+    m = result.manifest
+    probability = {
+        state: p
+        for state, p in zip(
+            m["model"]["document"]["specification"]["states"],
+            _probabilities(result.artifact),
+            strict=True,
+        )
+    }
+    return {
+        "run_id": result.run_id,
+        "artifact": str(result.artifact),
+        "new": result.new,
+        "as_of": m["as_of"],
+        "reference_month": m["reference_month"],
+        "reference_age_months": m["reference_age_months"],
+        "filtered_probability": probability,
+        "label": "filtered probability; not a forecast",
+        "window_months": m["window"]["months"],
+        "agreeing_starts": m["convergence"]["agreeing_starts"],
+    }
+
+
+def _probabilities(artifact: Path) -> list[float]:
+    import pyarrow.parquet as pq
+
+    return [float(x) for x in pq.read_table(artifact / "probability.parquet")["probability"]]
+
+
+def _regime_backfill(args: argparse.Namespace) -> Result:
+    from fu.regime.run import backfill_regime
+
+    return backfill_regime(
+        _source(args),
+        _regime_model(args),
+        _day(args.date_from),
+        _day(args.date_to),
+        args.run_type,
+        Path(args.out),
+        include_lag_rule=args.include_lag_rule,
+        allow_dirty=args.allow_dirty,
+    )
+
+
 def _index_rebuild(args: argparse.Namespace) -> Result:
     from fu.library import rebuild_indices
 
@@ -733,10 +832,22 @@ def build_parser() -> argparse.ArgumentParser:
         "run": "Runs",
     }
     rep = group("run", group_help["run"]).add_parser(
-        "reproduce", help="Re-run a manifest and compare with the original"
+        "reproduce",
+        help="Re-run a manifest (a factor or a regime run) and compare with the original",
     )
     rep.add_argument("manifest", help="the original run's manifest.json")
-    data_args(rep, out=False)
+    rep.add_argument("--fixture", help="read Parquet files in the bulk reads' schemas")
+    rep.add_argument("--dsn", help="read the warehouse through duk over this connection")
+    rep.add_argument("--sic-map", help="the SIC to Fama-French 49 file (a factor run)")
+    rep.add_argument("--industry-map", help="Fama-French to model industry (a factor run)")
+    rep.add_argument("--config", help="JSON object of model settings to override")
+    rep.add_argument("--model-file", help="a model version fu model new made")
+    rep.add_argument("--state-dir", help="where runs store their state (a factor run)")
+    rep.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="run from a checkout with uncommitted changes (research only)",
+    )
     rep.set_defaults(handler=_reproduce, name="run reproduce")
 
     reg = group("registry", "The factor registry file fafnir reads").add_parser(
@@ -888,6 +999,74 @@ def build_parser() -> argparse.ArgumentParser:
     pub.add_argument("--dry-run", action="store_true")
     pub.add_argument("--yes", action="store_true", help="publish it: the owner has approved")
     pub.set_defaults(handler=_model_publish, name="model publish")
+
+    regime_help = "The business-cycle regime model (ADR 0012)"
+    rnew = group("regime", regime_help).add_parser(
+        "new",
+        help="Write a draft regime model file: the first version's proposal, or a version "
+        "made from another with --set",
+    )
+    rnew.add_argument("--from", dest="source", help="the regime model file to start from")
+    rnew.add_argument("--version", dest="model_version", required=True, help="the version label")
+    rnew.add_argument("--name", dest="model_name", help="the model's name (default: the source's)")
+    rnew.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        help="KEY=VALUE, KEY a dotted path in the document (estimation.sigma_floor=1e-5)",
+    )
+    rnew.add_argument("--out", required=True, help="the model file to write (never overwritten)")
+    rnew.add_argument("--dry-run", action="store_true", help="check and hash; write nothing")
+    rnew.set_defaults(handler=_regime_new, name="regime new")
+
+    rpub = group("regime", regime_help).add_parser(
+        "publish", help="Mark a draft regime model file published (the owner's decision)"
+    )
+    rpub.add_argument("path", help="the regime model file")
+    rpub.add_argument("--dry-run", action="store_true")
+    rpub.add_argument("--yes", action="store_true", help="publish it: the owner has approved")
+    rpub.set_defaults(handler=_regime_publish, name="regime publish")
+
+    def regime_run_args(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument("--model-file", required=True, help="the regime model file")
+        sub.add_argument("--fixture", help="read Parquet files in the bulk reads' schemas")
+        sub.add_argument("--dsn", help="read the warehouse through duk over this connection")
+        sub.add_argument(
+            "--run-type",
+            required=True,
+            choices=("daily", "backfill", "research"),
+            help="a draft model runs only as research",
+        )
+        sub.add_argument("--out", required=True, help="directory artifacts are published in")
+        sub.add_argument(
+            "--include-lag-rule",
+            action="store_true",
+            help="research only: read lag_rule values before their realtime_start "
+            "(fafnir's dated mode); the manifest marks the run",
+        )
+        sub.add_argument(
+            "--allow-dirty",
+            action="store_true",
+            help="run from a checkout with uncommitted changes (research only)",
+        )
+
+    rcompute = group("regime", regime_help).add_parser(
+        "compute",
+        help="One run as of a date: the reference month's filtered probabilities "
+        "(exit 4 and no artifact on a refused estimate)",
+    )
+    rcompute.add_argument("--as-of", required=True, help="T: every value known before it")
+    regime_run_args(rcompute)
+    rcompute.set_defaults(handler=_regime_compute, name="regime compute")
+
+    rback = group("regime", regime_help).add_parser(
+        "backfill",
+        help="One run per as-of date at which the input's usable vintage changed; resumable",
+    )
+    rback.add_argument("--from", dest="date_from", required=True)
+    rback.add_argument("--to", dest="date_to", required=True)
+    regime_run_args(rback)
+    rback.set_defaults(handler=_regime_backfill, name="regime backfill")
 
     rebuild = group("index", group_help["index"]).add_parser(
         "rebuild",
