@@ -46,6 +46,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, Protocol
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -222,17 +223,21 @@ V1_ITEMS: tuple[str, ...] = (
 
 @dataclass
 class Read:
-    """One read's answer: an Arrow table, its lineage block, and supporting tables."""
+    """One read's answer: an Arrow table, its lineage block, and supporting tables.
+
+    ``more_lineage`` holds the blocks of further reads the answer was made from, each as
+    duk returned it (:class:`CarriedPrices`); a run's manifest records them all."""
 
     table: pa.Table
     lineage: dict[str, Any]
     extras: dict[str, pa.Table] = field(default_factory=dict)
+    more_lineage: list[dict[str, Any]] = field(default_factory=list)
 
 
 class Source(Protocol):
     """What the exposure engine reads, and nothing else."""
 
-    def prices(self, start: date, end: date) -> Read: ...
+    def prices(self, start: date, end: date, security_ids: Sequence[int] | None = None) -> Read: ...
 
     def statements(self, items: tuple[str, ...], start: date, end: date) -> Read: ...
 
@@ -1023,8 +1028,20 @@ class DukSource:
         extras = dict(getattr(panel, "extras", {}) or {})
         return Read(check_contract(name, panel.table), dict(panel.lineage), extras)
 
-    def prices(self, start: date, end: date) -> Read:  # pragma: no cover
-        panel = self._panels.panel_prices(dsn=self._dsn, start_date=start, end_date=end)
+    #: How far before a range's start ``panel_prices`` looks for the bar a security's
+    #: first return in the range is measured from (``mart.fn_total_return_panel``,
+    #: fafnir migration 0053). Beyond it the first bar's return is NULL. This is why
+    #: a security's first row in a read depends on where the read starts
+    #: (:class:`CarriedPrices`).
+    prior_days: int | None = 400
+
+    def prices(
+        self, start: date, end: date, security_ids: Sequence[int] | None = None
+    ) -> Read:  # pragma: no cover
+        ids = None if security_ids is None else sorted({int(i) for i in security_ids})
+        panel = self._panels.panel_prices(
+            dsn=self._dsn, start_date=start, end_date=end, security_ids=ids
+        )
         return self._read("prices", panel)
 
     def statements(
@@ -1222,7 +1239,11 @@ class FixtureSource:
         block["args"] = args
         return block
 
-    def prices(self, start: date, end: date) -> Read:
+    #: The fixture's rows are fafnir's answer as read once: no row depends on the
+    #: range asked (contrast :attr:`DukSource.prior_days`).
+    prior_days: int | None = None
+
+    def prices(self, start: date, end: date, security_ids: Sequence[int] | None = None) -> Read:
         if self.cache or "prices" in self._tables:
             t = self.table("prices")
         else:  # read only the range, as the warehouse read does
@@ -1237,7 +1258,11 @@ class FixtureSource:
             pc.greater_equal(t["trade_date"], pa.scalar(start, pa.date32())),
             pc.less_equal(t["trade_date"], pa.scalar(end, pa.date32())),
         )
-        args = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+        args: dict[str, Any] = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+        if security_ids is not None:
+            ids = sorted({int(i) for i in security_ids})
+            mask = pc.and_(mask, pc.is_in(t["security_id"], value_set=pa.array(ids, pa.int64())))
+            args["security_ids"] = ids
         return Read(t.filter(mask), self._lineage("prices", args))
 
     def statements(self, items: tuple[str, ...], start: date, end: date) -> Read:
@@ -1290,3 +1315,218 @@ class FixtureSource:
         )
         args = {"start_date": start.isoformat(), "end_date": end.isoformat()}
         return Read(t.filter(mask), self._lineage("rates", args))
+
+
+# ---------------------------------------------------------------------------
+# Carrying the price read from one chunk to the next
+# ---------------------------------------------------------------------------
+#: The price columns the exposure engine reads (:func:`fu.frames.build_price_frame`),
+#: with ``prev_trade_date``, which :class:`CarriedPrices` needs to answer exactly.
+CARRIED_PRICE_COLUMNS: tuple[str, ...] = (
+    "security_id",
+    "trade_date",
+    "close_raw",
+    "total_return",
+    "prev_trade_date",
+    "sessions_spanned",
+    "volume",
+    "shares_outstanding",
+    "market_cap",
+    "currency",
+)
+
+#: The columns a security's first bar in a read takes from the bar before the read.
+_FROM_THE_BAR_BEFORE = ("total_return", "prev_trade_date", "sessions_spanned")
+
+_EPOCH = date(1970, 1, 1)
+
+
+def _day_number(day: date) -> int:
+    return (day - _EPOCH).days
+
+
+def _day_numbers(column: pa.ChunkedArray | pa.Array) -> np.ndarray:
+    """date32 values as days since 1970, with -1 for a null (no date is that early)."""
+    filled = pc.fill_null(column.cast(pa.int32()), -1)
+    return np.asarray(filled.to_numpy(zero_copy_only=False), dtype=np.int64)
+
+
+class CarriedPrices:
+    """A source whose price read carries what it has read to the next chunk.
+
+    The engine reads a chunk's month with ``LOOKBACK_DAYS`` before it, so consecutive
+    monthly chunks ask for ranges that overlap in all but one month. Reading each in
+    full reads every bar about sixteen times. This reads only the dates the last
+    request did not reach and serves the rest from the bars it holds, dropping those
+    before the earliest date a later chunk can ask for.
+
+    The answer is the inner source's own answer to the same request, row for row.
+    One thing in fafnir's read depends on where a range starts:
+
+    - **A security's first bar in the range** takes its return, its previous trade date
+      and the sessions spanned from the security's last bar before the range, if that
+      bar is at most ``prior_days`` before the start; otherwise all three are null.
+    - **Every later bar** takes them from the bar before it, however long the gap.
+
+    A held bar was read with some start ``S``, and a request starts at ``R``. A bar
+    with a previous trade date ``p`` was read with the true previous bar, so its answer
+    for ``R`` is known: unchanged, except that the first bar at or after ``R`` has all
+    three nulled when ``p`` is more than ``prior_days`` before ``R``. A bar with none
+    has no earlier bar within ``prior_days`` of ``S``. For ``R`` that settles it only if
+    the bar is the security's first at or after ``R`` and ``S <= R``. Otherwise the
+    securities concerned are read again from ``R`` (a listing's first month, a relisting
+    after a long gap), and the bars of that read are held as read from ``R``.
+
+    Every other column is a function of the bar's own date: the market cap of
+    ``mart.fn_daily_market_cap`` is the count in force that day, whichever range is
+    asked. A source with ``prior_days`` None (:class:`FixtureSource`) has no row that
+    depends on the range, and is only sliced. Other reads pass through unchanged.
+
+    The rows come back in security and date order, with :data:`CARRIED_PRICE_COLUMNS`
+    only, which is what the engine reads; the inner read's row order is by year, then
+    security and date, and nothing reads the order. The lineage is that of the reads
+    this request made, each block as duk returned it: the new dates' read as
+    ``lineage`` and a read again in ``more_lineage``. The held rows' reads were
+    recorded by the chunks that made them, so a run's manifest still lists every read
+    the run made. A request that needs no new read names the last read held.
+    """
+
+    def __init__(self, inner: Source) -> None:
+        self.inner = inner
+        self.prior_days: int | None = getattr(inner, "prior_days", None)
+        self._table: pa.Table | None = None
+        self._read_from = np.zeros(0, np.int64)  # per held row: the start it was read with
+        self._lo = date.min
+        self._hi = date.min
+        self._last_block: dict[str, Any] = {}  # the last whole read's lineage block
+        self._made: list[dict[str, Any]] = []  # blocks of the reads this request made
+        #: Each inner price read made: (start, end, security_ids or None). For tests and
+        #: for the timing scripts.
+        self.reads: list[tuple[date, date, tuple[int, ...] | None]] = []
+
+    # -- the other reads --------------------------------------------------------
+    def statements(self, items: tuple[str, ...], start: date, end: date) -> Read:
+        return self.inner.statements(items, start, end)
+
+    def universe(self, start: date, end: date) -> Read:
+        return self.inner.universe(start, end)
+
+    def classification(self) -> Read:
+        return self.inner.classification()
+
+    def filings(self, start: date, end: date) -> Read:
+        return self.inner.filings(start, end)
+
+    def rates(self, start: date, end: date) -> Read:
+        return self.inner.rates(start, end)
+
+    # -- prices -----------------------------------------------------------------
+    def _inner_prices(
+        self, start: date, end: date, security_ids: Sequence[int] | None = None
+    ) -> Read:
+        self.reads.append((start, end, None if security_ids is None else tuple(security_ids)))
+        if security_ids is None:
+            return self.inner.prices(start, end)
+        return self.inner.prices(start, end, security_ids)
+
+    def prices(self, start: date, end: date, security_ids: Sequence[int] | None = None) -> Read:
+        if security_ids is not None or end < start:
+            return self.inner.prices(start, end, security_ids)
+        reachable = self._table is not None and self._lo <= start <= self._hi + timedelta(days=1)
+        if not reachable:
+            read = self._inner_prices(start, end)
+            self._table = read.table.select(list(CARRIED_PRICE_COLUMNS))
+            self._read_from = np.full(self._table.num_rows, _day_number(start), np.int64)
+            self._lo, self._hi = start, end
+            self._last_block = read.lineage
+            return read
+        self._made = []
+        if end > self._hi:
+            tail = self._inner_prices(self._hi + timedelta(days=1), end)
+            self._hold(tail.table, self._hi + timedelta(days=1), end)
+            self._last_block = tail.lineage
+            self._made.append(tail.lineage)
+        self._forget_before(start)
+        table, read_from = self._table_and_starts(end)
+        if self.prior_days is not None:
+            table = self._as_read_from(table, read_from, start, end)
+        table = table.take(
+            pc.sort_indices(table, [("security_id", "ascending"), ("trade_date", "ascending")])
+        )
+        made = self._made or [self._last_block]
+        return Read(table, made[0], more_lineage=made[1:])
+
+    def _hold(self, table: pa.Table, start: date, end: date) -> None:
+        assert self._table is not None
+        self._table = pa.concat_tables([self._table, table.select(list(CARRIED_PRICE_COLUMNS))])
+        self._read_from = np.concatenate(
+            [self._read_from, np.full(table.num_rows, _day_number(start), np.int64)]
+        )
+        self._hi = max(self._hi, end)
+
+    def _forget_before(self, start: date) -> None:
+        assert self._table is not None
+        if start > self._lo:
+            keep = _day_numbers(self._table["trade_date"]) >= _day_number(start)
+            if not keep.all():
+                self._table = self._table.filter(pa.array(keep))
+                self._read_from = self._read_from[keep]
+            self._lo = start
+
+    def _table_and_starts(self, end: date) -> tuple[pa.Table, np.ndarray]:
+        assert self._table is not None
+        if end >= self._hi:
+            return self._table, self._read_from
+        keep = _day_numbers(self._table["trade_date"]) <= _day_number(end)
+        return self._table.filter(pa.array(keep)), self._read_from[keep]
+
+    def _as_read_from(
+        self, table: pa.Table, read_from: np.ndarray, start: date, end: date
+    ) -> pa.Table:
+        """The held rows as a read starting at ``start`` returns them (the class's rule)."""
+        assert self.prior_days is not None
+        sid = np.asarray(table["security_id"].to_numpy(zero_copy_only=False), np.int64)
+        day = _day_numbers(table["trade_date"])
+        prev = _day_numbers(table["prev_trade_date"])
+        order = np.lexsort((day, sid))
+        first = np.zeros(len(sid), bool)
+        if len(sid):
+            s = sid[order]
+            first[order] = np.concatenate([[True], s[1:] != s[:-1]])
+        r = _day_number(start)
+        no_prev = prev < 0
+        unknown = (no_prev & ~first) | (no_prev & first & (read_from > r))
+        too_old = first & ~no_prev & (prev < r - self.prior_days)
+        if too_old.any():
+            mask = pa.array(too_old)
+            for name in _FROM_THE_BAR_BEFORE:
+                i = table.schema.get_field_index(name)
+                column = table[name]
+                table = table.set_column(
+                    i, name, pc.if_else(mask, pa.nulls(len(mask), column.type), column)
+                )
+        if unknown.any():
+            ids = sorted({int(i) for i in sid[unknown]})
+            again = self._inner_prices(start, end, ids)
+            fresh = again.table.select(list(CARRIED_PRICE_COLUMNS))
+            table = self._replace(table, ids, fresh)
+            self._replace_held(ids, start, end, fresh)
+            self._made.append(again.lineage)
+        return table
+
+    @staticmethod
+    def _replace(table: pa.Table, ids: list[int], fresh: pa.Table) -> pa.Table:
+        others = pc.invert(pc.is_in(table["security_id"], value_set=pa.array(ids, pa.int64())))
+        return pa.concat_tables([table.filter(others), fresh])
+
+    def _replace_held(self, ids: list[int], start: date, end: date, fresh: pa.Table) -> None:
+        """Hold the securities read again as read from ``start``: their held rows in
+        ``[start, end]`` are the fresh read's (the same bars)."""
+        assert self._table is not None
+        day = _day_numbers(self._table["trade_date"])
+        sid = np.asarray(self._table["security_id"].to_numpy(zero_copy_only=False), np.int64)
+        drop = np.isin(sid, ids) & (day >= _day_number(start)) & (day <= _day_number(end))
+        self._table = pa.concat_tables([self._table.filter(pa.array(~drop)), fresh])
+        self._read_from = np.concatenate(
+            [self._read_from[~drop], np.full(fresh.num_rows, _day_number(start), np.int64)]
+        )

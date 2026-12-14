@@ -7,6 +7,28 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-14
+
+- The engine and the industry census read each date's prices once
+  (`fu.data.CarriedPrices`). A monthly chunk asked fafnir for its month with 460 days
+  of lookback, so each bar was read about sixteen times. On the host, that price read
+  took about 95% of the census's database time: 20.6 of its first 21.5 hours, about
+  22 minutes a month. The chunks now share one carried read. Each one reads only the
+  dates the chunk before it did not reach, and drops bars before its own lookback.
+  fafnir's read is not a pure date filter. A security's first bar in a range takes
+  its return, previous trade date and sessions spanned from the bar before the range,
+  and only within 400 days (`mart.fn_total_return_panel`). So a held bar is answered
+  as a read from the chunk's own start would answer it: nulled where that bar is too
+  far back, or read again by security where only fafnir can tell (a listing's first
+  months, a return after a gap of over 400 days). A test source that applies fafnir's
+  rule checks every chunk of a 54-month run against the plain read, row for row; with
+  the correction switched off, five tests fail. No computed value changes, and the
+  golden outputs are unchanged. What a manifest records changes: its inputs are still
+  every read the run made, as duk returned it, but a run of more than one month now
+  makes fewer and shorter price reads, so its run id differs from 0.13.0's for the
+  same range. `Source.prices` takes an optional `security_ids`, and `Read` carries
+  `more_lineage`.
+
 - `scripts/compare_french_factors.py`, for the M9 pilot review: the model's market,
   size, value and momentum returns (run artifacts, or the stored returns through duk)
   against Kenneth French's published daily factors (Mkt-RF, SMB, HML, Mom; his CSV
