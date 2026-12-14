@@ -749,7 +749,8 @@ def fit_markov_switching(y: object, options: SwitchingOptions) -> SwitchingFit:
         # The means and standard deviations scale with the series; the probabilities
         # do not.
         units = (scale, scale, scale, scale, 1.0, 1.0)
-        errors = StandardErrors(tuple(v * u for v, u in zip(errors.values, units, strict=True)), None)
+        scaled = tuple(v * u for v, u in zip(errors.values, units, strict=True))
+        errors = StandardErrors(scaled, None)
     return SwitchingFit(
         params=params,
         theta=theta,
