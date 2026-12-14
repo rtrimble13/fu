@@ -22,7 +22,9 @@ unconstrained vector ``theta = (mu_e, d, u_c, u_e, a_c, a_e)`` where
 ``sigma_j = floor + exp(u_j)`` and ``p_jj = 1 / (1 + exp(-a_j))``. The gradient is
 exact: the Fisher identity gives the score of the observed likelihood as the expected
 complete-data score under the smoothed state probabilities. scipy's BFGS minimizes the
-negative log-likelihood from every starting value.
+negative log-likelihood from every starting value, on the series standardized by its
+sample mean and standard deviation (the model is affine-equivariant, so the estimate
+is scaled back exactly; the tolerances then do not depend on the series' units).
 
 Starting values (decision 9) come from the data and a seed, never from anything else:
 for each stated quantile ``q``, the sample is split into the months at or below its
@@ -57,6 +59,7 @@ on the same library versions.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 
@@ -405,8 +408,9 @@ class SwitchingOptions:
     - ``split_quantiles``: the data-derived starts, one per quantile, in this order.
     - ``n_random_starts`` and ``seed``: the seeded starts, drawn after them.
     - ``max_iter`` and ``gtol``: BFGS's iteration cap and gradient tolerance.
-    - ``grad_tolerance``: the largest absolute element of the gradient (in ``theta``)
-      at the chosen optimum above which the estimate is refused.
+    - ``grad_tolerance``: the largest absolute element of the gradient (in ``theta``
+      of the standardized series) at the chosen optimum above which the estimate is
+      refused. ``gtol`` is in the same space.
     - ``loglik_tolerance``: two starts within this of each other reached the same
       optimum; the earlier of them is chosen.
     - ``min_agreeing_starts``: fewer converged starts than this within
@@ -553,10 +557,18 @@ class StandardErrors:
 class SwitchingFit:
     """An accepted estimate. ``filtered`` is the filter at the estimate over the whole
     sample; ``filtered[-1]`` is the last observation's, the only one knowable at the
-    sample's end with these parameters."""
+    sample's end with these parameters.
+
+    ``params``, ``loglik``, the starts' log-likelihoods and the standard errors are in
+    the series' units. The search ran on the standardized series ``(y - loc) / scale``
+    (the sample mean and standard deviation): ``theta`` and every ``grad_norm`` are in
+    that space, so the tolerances mean the same whatever the series' units.
+    """
 
     params: SwitchingParams
     theta: FloatArray
+    loc: float
+    scale: float
     loglik: float
     n_obs: int
     filtered: FloatArray
@@ -569,7 +581,7 @@ class SwitchingFit:
 
 
 def _record(
-    index: int, start: Start, res: optimize.OptimizeResult, grad: FloatArray
+    index: int, start: Start, res: optimize.OptimizeResult, grad: FloatArray, shift: float
 ) -> StartRecord:
     return StartRecord(
         index=index,
@@ -577,7 +589,7 @@ def _record(
         success=bool(res.success),
         message=str(res.message),
         iterations=int(res.nit),
-        loglik=float(-res.fun),
+        loglik=float(-res.fun) + shift,
         grad_norm=float(np.max(np.abs(grad))),
     )
 
@@ -633,17 +645,27 @@ def fit_markov_switching(y: object, options: SwitchingOptions) -> SwitchingFit:
         )
     if np.ptp(series) == 0:
         raise SwitchingInputError("the series is constant; no state is identified")
-    floor = options.sigma_floor
+    # The search runs on the standardized series, so that the optimizer's tolerances
+    # and the gradient check mean the same whatever the series' units (a monthly log
+    # change is of order 0.005). The model is affine-equivariant: the estimate in the
+    # series' units is the standardized estimate scaled back, and the log-likelihoods
+    # differ by n log(scale).
+    loc = float(series.mean())
+    scale = float(series.std())
+    z = (series - loc) / scale
+    floor = options.sigma_floor / scale
+    shift = -series.size * math.log(scale)
+    z_options = dataclasses.replace(options, sigma_floor=floor)
 
     def objective(theta: FloatArray) -> tuple[float, FloatArray]:
-        ll, grad = _loglik_and_score(series, theta, floor)
+        ll, grad = _loglik_and_score(z, theta, floor)
         if not math.isfinite(ll):
             return math.inf, np.zeros_like(theta)
         return -ll, -grad
 
     records: list[StartRecord] = []
     thetas: list[FloatArray] = []
-    for index, start in enumerate(starting_values(series, options)):
+    for index, start in enumerate(starting_values(z, z_options)):
         with np.errstate(over="ignore", under="ignore"):
             res = optimize.minimize(
                 objective,
@@ -653,8 +675,8 @@ def fit_markov_switching(y: object, options: SwitchingOptions) -> SwitchingFit:
                 options={"maxiter": options.max_iter, "gtol": options.gtol},
             )
         theta = np.asarray(res.x, dtype=float)
-        _, grad = _loglik_and_score(series, theta, floor)
-        records.append(_record(index, start, res, grad))
+        _, grad = _loglik_and_score(z, theta, floor)
+        records.append(_record(index, start, res, grad, shift))
         thetas.append(theta)
     starts = tuple(records)
 
@@ -675,7 +697,8 @@ def fit_markov_switching(y: object, options: SwitchingOptions) -> SwitchingFit:
     if at_floor:
         raise SwitchingRefused(
             "sigma_at_floor",
-            f"the {' and '.join(at_floor)} standard deviation is at its floor ({floor:g}) "
+            f"the {' and '.join(at_floor)} standard deviation is at its floor "
+            f"({options.sigma_floor:g}) "
             "at the best log-likelihood: a degenerate solution in which one state fits a "
             "handful of observations",
             starts,
@@ -703,7 +726,15 @@ def fit_markov_switching(y: object, options: SwitchingOptions) -> SwitchingFit:
             starts,
         )
     theta = thetas[best.index]
-    params = params_from_theta(theta, sigma_floor=floor)
+    std = params_from_theta(theta, sigma_floor=floor)
+    params = SwitchingParams(
+        mu_contraction=loc + scale * std.mu_contraction,
+        mu_expansion=loc + scale * std.mu_expansion,
+        sigma_contraction=scale * std.sigma_contraction,
+        sigma_expansion=scale * std.sigma_expansion,
+        p_contraction_stay=std.p_contraction_stay,
+        p_expansion_stay=std.p_expansion_stay,
+    )
     if agreeing < options.min_agreeing_starts:
         raise SwitchingRefused(
             "too_few_agreeing_starts",
@@ -713,13 +744,21 @@ def fit_markov_switching(y: object, options: SwitchingOptions) -> SwitchingFit:
         )
 
     filtered = hamilton_filter(series, params).filtered
+    errors = _standard_errors(z, theta, floor)
+    if errors.values is not None:
+        # The means and standard deviations scale with the series; the probabilities
+        # do not.
+        units = (scale, scale, scale, scale, 1.0, 1.0)
+        errors = StandardErrors(tuple(v * u for v, u in zip(errors.values, units, strict=True)), None)
     return SwitchingFit(
         params=params,
         theta=theta,
+        loc=loc,
+        scale=scale,
         loglik=best.loglik,
         n_obs=int(series.size),
         filtered=filtered,
-        standard_errors=_standard_errors(series, theta, floor),
+        standard_errors=errors,
         starts=starts,
         best_start=best.index,
         n_agreeing=agreeing,

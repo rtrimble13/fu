@@ -14,8 +14,8 @@ them; `make bump` turns that section into the release's dated one.
   expansion, each with its own mean and variance, a first-order chain and the ergodic
   start; the contraction state is the lower-mean one by construction. Maximum
   likelihood through the Hamilton filter with an exact gradient (the Fisher identity
-  through Kim's smoother), scipy's BFGS from starts derived from the series' quantile
-  splits and a seeded generator, never from NBER dates. Every start's convergence is
+  through Kim's smoother), scipy's BFGS on the standardized series (so the tolerances do not depend
+  on its units) from starts derived from its quantile splits and a seeded generator, never from NBER dates. Every start's convergence is
   recorded, and an estimate is refused (`SwitchingRefused`) when a standard deviation
   is at its floor, no start at the best value converged, the gradient there is above
   tolerance, or too few starts agree. Standard errors from the observed information.

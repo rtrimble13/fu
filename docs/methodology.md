@@ -465,7 +465,11 @@ statsmodels' Markov-switching regression is the test-only reference for the like
 the filter and the smoother at stated parameters (settled in EI-14.1); no module under
 `src/` imports it.
 
-**The search.** scipy's BFGS minimizes the negative log-likelihood from every start.
+**The search.** scipy's BFGS minimizes the negative log-likelihood from every start,
+on the series standardized by its sample mean and standard deviation. The model is
+affine-equivariant, so the estimate is scaled back exactly (the log-likelihood shifts by
+`n log(scale)`), and the optimizer's tolerances and the gradient check mean the same
+whether the series is in percent or in log changes of order 0.005.
 The starts come from the series and a seed, never from NBER dates: for each stated
 quantile `q`, the months at or below the sample's `q`-quantile are the contraction
 state, and the start is each side's mean and standard deviation and its staying

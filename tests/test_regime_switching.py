@@ -347,3 +347,29 @@ def test_nothing_is_projected_past_the_last_observation(fit: SwitchingFit) -> No
     assert fit.filtered.shape == (fit.n_obs, 2)
     names = {f.name for f in dataclasses.fields(fit)}
     assert not any("predict" in n or "forecast" in n or "smooth" in n for n in names)
+
+
+def test_the_estimate_does_not_depend_on_the_series_units(
+    sample: tuple[np.ndarray, np.ndarray], fit: SwitchingFit
+) -> None:
+    """A monthly log change is of order 0.005. The same series in those units, with the
+    floor scaled with it, gives the same estimate scaled, the same probabilities, the
+    same convergence record and a log-likelihood shifted by n log(scale)."""
+    scale, shift = 0.005, 0.002
+    small = fit_markov_switching(
+        sample[0] * scale + shift,
+        dataclasses.replace(OPTIONS, sigma_floor=OPTIONS.sigma_floor * scale),
+    )
+    p, q = fit.params, small.params
+    assert q.mu_contraction == pytest.approx(p.mu_contraction * scale + shift, rel=1e-9)
+    assert q.mu_expansion == pytest.approx(p.mu_expansion * scale + shift, rel=1e-9)
+    assert q.sigma_contraction == pytest.approx(p.sigma_contraction * scale, rel=1e-9)
+    assert q.p_expansion_stay == pytest.approx(p.p_expansion_stay, rel=1e-9)
+    np.testing.assert_allclose(small.filtered, fit.filtered, atol=1e-9)
+    assert small.n_agreeing == fit.n_agreeing
+    assert small.loglik == pytest.approx(fit.loglik - fit.n_obs * math.log(scale), rel=1e-12)
+    assert small.standard_errors.values is not None
+    assert fit.standard_errors.values is not None
+    assert small.standard_errors.values[0] == pytest.approx(
+        fit.standard_errors.values[0] * scale, rel=1e-4
+    )
