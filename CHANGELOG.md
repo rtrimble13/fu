@@ -7,6 +7,26 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-14
+
+- `fu regime evaluate`, the regime model's review report, EI-14.4 (`fu.regime.evaluate`;
+  ADR 0012, decisions 14, 15 and 18). It takes a version's runs (`--runs`, artifacts or
+  directories of them; a run of another version is refused) and reads NBER's label
+  (`--nber USREC|USRECM`, latest: ex post, labels only). The real-time path is the
+  first run's filtered probability per reference month. Against it the report gives
+  Harding-Pagan concordance of `P(contraction) >= --level` with NBER's states, the
+  quadratic probability and log scores (nothing clipped), each NBER turn's detection
+  (the first run after the turn to cross the level, its lag in months from the turn and
+  from NBER's announcement where fafnir serves it), false signals, and the parameters'
+  path. Each is given for all months and for genuine and pseudo real time apart (a run
+  whose input rested on `lag_rule` values). The smoothed probabilities (the Kim smoother
+  over the last run's input and parameters, refused unless the read is the one that run
+  digested) appear here only, labelled "smoothed (uses data after each month; evaluation
+  only)". Nothing is projected past a run's reference month (EI-R15). Research outputs
+  in an empty `--out`, with `--report` and `--dry-run`. Tests: the measures worked by
+  hand, the labels, no forecast in any output, the bases apart, determinism, and the
+  refusals. No run's output changes.
+
 ## [0.17.0] - 2026-12-14
 
 - The regime model kind, EI-14.2 (`fu.regime.model`; ADR 0012, decisions 17 and 18,

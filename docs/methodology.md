@@ -506,6 +506,45 @@ transition matrix is applied forward (EI-R15). The Kim smoother's result is labe
 "smoothed (uses data after each month; evaluation only)"; it is for `fu regime evaluate`
 and never enters a run.
 
+### The regime model's review: `fu regime evaluate`
+
+The report the owner reads before publishing a version (ADR 0012, decisions 15 and 18;
+`fu.regime.evaluate`). It takes the version's runs and reads two things more: NBER's
+label (`USREC` or `USRECM`, latest, so ex post) and, for the smoothed path, the input as
+known at the last run's as-of date.
+
+- **The real-time path** is one value per reference month: the filtered probability of
+  contraction from the first run that reported the month (the earliest as-of date; at
+  one date, a daily run before a backfill run before a research run). A later run never
+  rewrites a month: that would be hindsight.
+- **The state** is `P(contraction) >= level`, with `--level` stated (none is defaulted).
+- **Concordance** is Harding and Pagan's, with the state against NBER's
+  (`fu.diagnostics.timeseries.concordance`, Newey-West lags by the rule of thumb). It is
+  not computed where either series never changes.
+- **Scores.** The quadratic probability score is `mean((p - r)^2)`. The log score is
+  `-mean(r log p + (1 - r) log(1 - p))`. Nothing is clipped: a certain wrong answer
+  scores `inf`.
+- **Turning points.** A peak is the month before a recession's first month, and a
+  trough is its last month. A turn is detected by the first run, by as-of date, whose
+  reference month is after the turn (and no later than the next turn) and whose
+  probability crossed the level (at or above it after a peak, below it after a trough).
+  Lags are whole calendar months from the turn's month to the detecting run's as-of
+  date, and from NBER's announcement where fafnir serves it with the label read
+  (negative: before NBER said so).
+- **False signals** are runs of consecutive reference months at or above the level
+  that hold no NBER recession month.
+- **The parameters' path** is every run's estimates and standard errors, by as-of date.
+- **Genuine and pseudo real time.** A run whose input rested on a `lag_rule` value
+  (`dated_by_rule > 0`; only a research run may) is pseudo real time. Every measure is
+  given for all months and for each basis apart.
+- **Smoothed probabilities** are the Kim smoother over the input as known at the last
+  run's as-of date, with that run's parameters. They are refused unless the read is the
+  one the run digested. They are labelled "smoothed (uses data after each month;
+  evaluation only)" and are in `smoothed.parquet` alone.
+
+Nothing is projected past a run's reference month (EI-R15). The outputs are research
+outputs in an empty `--out`: never a run artifact.
+
 ## 11. Versions and lineage
 
 A model version is the hash of its full configuration and is never changed once
