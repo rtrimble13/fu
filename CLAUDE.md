@@ -32,6 +32,7 @@ feature. When in doubt, refuse and explain.
 | Macro diagnostics (`fu.diagnostics.macro`) and `fu macro series\|betas\|predict\|premia`; the factor-return read | EI-7.5, 7.6 | **built** (0.11.0); factor returns through duk need fafnir 3.22.2; the first run on the warehouse (EI-7.7) is open |
 | The industry census and map build (`fu industries census\|build`), a draft neighbour order | M4 open item 3, M0b gate | **built** (0.13.0); the census on the host, the order's approval and the built map are open |
 | HAC-robust Bai-Perron (`bai_perron_robust`), reported by `fu macro series` | #25 | **built** (0.12.0); checked against Bai and Perron's own table (1998 working paper): dates, breaks, verdicts and means exact, statistics within 2.8% |
+| The regime model's Markov-switching estimator (`fu.regime.switching`) | EI-14.1 | **built** (0.15.0); the model kind, runs and evaluation (EI-14.2 to 14.4) are open |
 
 Keep this table current. `ROADMAP.md` has the detail.
 
@@ -63,7 +64,8 @@ next ADR; do not work around it.
    No wall-clock or locale dependence in computed values, no unordered iteration in
    output.
 8. **The generic diagnostics layers import nothing else from fu**:
-   `fu.diagnostics.regression` (ADR 0008) and `fu.diagnostics.timeseries` (ADR 0011).
+   `fu.diagnostics.regression` (ADR 0008), `fu.diagnostics.timeseries` (ADR 0011) and
+   the regime estimator `fu.regime.switching` (ADR 0012).
    A test holds both to that. statsmodels is a test-only reference: no module under
    `src/` imports it, and a test holds that too.
 9. **The CLI is an interface.** `--format json` output and the exit codes
@@ -169,6 +171,8 @@ src/fu/
                    predictive regressions, premia, series properties; takes frames)
   macro.py         the fu macro commands: reads (indicators, calendar, factor returns
                    from artifacts or duk), calls diagnostics/macro.py, writes the outputs
+  regime/          the business-cycle regime model (ADR 0012): switching.py is the
+                   generic Markov-switching estimator (numpy and scipy, no fu imports)
   analysis.py      attribution, risk decomposition, candidate evaluation
   cli.py           the command; thin
   errors.py        exit codes and error classes

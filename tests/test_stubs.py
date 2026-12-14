@@ -64,11 +64,14 @@ def _imports_of(path: Path) -> list[tuple[str, int]]:
     return found
 
 
-@pytest.mark.parametrize("module", ["fu.diagnostics.regression", "fu.diagnostics.timeseries"])
+@pytest.mark.parametrize(
+    "module",
+    ["fu.diagnostics.regression", "fu.diagnostics.timeseries", "fu.regime.switching"],
+)
 def test_generic_diagnostics_layers_import_nothing_from_fu(module: str) -> None:
-    """ADR 0008 and ADR 0011 decision 1: the generic layers can be lifted out as their
-    own package. No import of fu, and no relative import either (a table a layer needs
-    is held in the layer itself)."""
+    """ADR 0008, ADR 0011 decision 1 and ADR 0012 decision 7: the generic layers and the
+    regime estimator can be lifted out as their own package. No import of fu, and no
+    relative import either (a table a layer needs is held in the layer itself)."""
     generic = importlib.import_module(module)
     for name, level in _imports_of(Path(generic.__file__)):  # type: ignore[arg-type]
         assert name.split(".")[0] != "fu" and level == 0, (module, name)
