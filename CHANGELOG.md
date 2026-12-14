@@ -7,8 +7,20 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
-## [0.18.0] - 2026-12-14
+## [0.17.0] - 2026-12-14
 
+- The regime model kind, EI-14.2 (`fu.regime.model`; ADR 0012, decisions 17 and 18,
+  and its amendment of 2026-12-14). fafnir's regime manifest contract
+  (`regime-manifest.schema.json`, contract version 1, rtrimble13/fafnir#348) is
+  vendored byte for byte, with its checksum and fafnir's example manifest. A regime
+  model version is a document whose fields that contract fixes; its hash is
+  `fu.artifacts.registry.regime_config_hash` (the canonical JSON of the whole document,
+  fafnir's rule; a test pins fafnir's example hash), beside the factor models' hash,
+  which is unchanged. `fu regime new` writes a draft model file: the first version's
+  proposal (the coincident composite's monthly log change alone, Gate B) or a version
+  made from another with `--set`, never over an existing file and never one that
+  changes nothing. `fu regime publish FILE --yes` publishes it once, the owner's
+  decision; without `--yes` or `--dry-run` it exits 2. An edited file is refused.
 - Regime runs and their artifacts, EI-14.3 (`fu.regime.run`; ADR 0012, decisions 8, 11
   to 13, 16, 19 to 21, and its amendment of 2026-12-14). `fu regime compute --as-of T`
   reads the coincident composite as known at `T` through `fu.data` (strict; a month
@@ -27,21 +39,6 @@ them; `make bump` turns that section into the release's dated one.
   truncation check, the `lag_rule` refusal and marking, `USREC` isolation, the
   artifact's contents (EI-R15), the contract, determinism, reproduction, refusal and
   the backfill. No factor run's output changes.
-
-## [0.17.0] - 2026-12-14
-
-- The regime model kind, EI-14.2 (`fu.regime.model`; ADR 0012, decisions 17 and 18,
-  and its amendment of 2026-12-14). fafnir's regime manifest contract
-  (`regime-manifest.schema.json`, contract version 1, rtrimble13/fafnir#348) is
-  vendored byte for byte, with its checksum and fafnir's example manifest. A regime
-  model version is a document whose fields that contract fixes; its hash is
-  `fu.artifacts.registry.regime_config_hash` (the canonical JSON of the whole document,
-  fafnir's rule; a test pins fafnir's example hash), beside the factor models' hash,
-  which is unchanged. `fu regime new` writes a draft model file: the first version's
-  proposal (the coincident composite's monthly log change alone, Gate B) or a version
-  made from another with `--set`, never over an existing file and never one that
-  changes nothing. `fu regime publish FILE --yes` publishes it once, the owner's
-  decision; without `--yes` or `--dry-run` it exits 2. An edited file is refused.
 
 ## [0.16.0] - 2026-12-14
 
