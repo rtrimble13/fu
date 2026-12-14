@@ -95,6 +95,16 @@ realized after `t` and every indicator value after `t` changed leaves each forec
 at or before `t` unchanged, and a forecaster that uses one pair too many fails the same
 check.
 
+The regime runs (ADR 0012, decision 22; `tests/test_regime_run.py`) are held to the
+same four forms on a synthetic composite of their own (`tests/regime_support.py`): new
+months and their values after `T`, a revision of an earlier month published after `T`, a
+value published on `T` itself, and a `lag_rule` revision dated before `T` that is
+ordinary only after it. The run as of `T` must be unchanged bit for bit (its two files,
+its input record and its run id), each perturbation must move a run a year later, and
+the run must equal a run on the vintages known before `T` alone. A month that rests on a
+`lag_rule` value not yet published at `T` is refused; a research run may include it and
+is marked. Flipping every `USREC` label changes no artifact byte, and no run reads it.
+
 ### 4. Golden end-to-end
 
 One frozen fixture, about 50 securities by 60 days, committed to the repository with its

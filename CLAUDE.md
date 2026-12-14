@@ -33,7 +33,8 @@ feature. When in doubt, refuse and explain.
 | The industry census and map build (`fu industries census\|build`), a draft neighbour order | M4 open item 3, M0b gate | **built** (0.13.0); the census on the host, the order's approval and the built map are open |
 | HAC-robust Bai-Perron (`bai_perron_robust`), reported by `fu macro series` | #25 | **built** (0.12.0); checked against Bai and Perron's own table (1998 working paper): dates, breaks, verdicts and means exact, statistics within 2.8% |
 | The regime model's Markov-switching estimator (`fu.regime.switching`) | EI-14.1 | **built** (0.15.0) |
-| The regime model kind: document, hash, model files, `fu regime new\|publish`; fafnir's regime contract vendored | EI-14.2 | **built** (0.16.0); runs and evaluation (EI-14.3, 14.4) are open |
+| The regime model kind: document, hash, model files, `fu regime new\|publish`; fafnir's regime contract vendored | EI-14.2 | **built** (0.16.0) |
+| Regime runs and artifacts: `fu regime compute\|backfill`, `fu run reproduce` of a regime run, the composite's vintage dates in `fu.data` | EI-14.3 | **built** (0.17.0); fafnir's loader (rtrimble13/fafnir#349), `fu regime evaluate` and the first version's review (EI-14.4) are open |
 
 Keep this table current. `ROADMAP.md` has the detail.
 
@@ -130,6 +131,11 @@ fu --format json macro premia --label-rule F|--nber USREC ... --lags L --seed N 
 fu --format json regime new --version 1 --out models/regime/us_cycle_v1-1.json [--dry-run]
 fu --format json regime new --from F --version 2 --set estimation.sigma_floor=2e-5 --out F2
 fu --format json regime publish models/regime/us_cycle_v1-1.json --yes
+# Runs (a draft runs only as research; exit 4 and no artifact on a refused estimate)
+fu --format json regime compute --as-of T --model-file F --dsn DSN|--fixture DIR \
+   --run-type daily|backfill|research --out DIR [--include-lag-rule]   # research only
+fu --format json regime backfill --from D --to D --model-file F ... --out DIR  # resumable
+fu --format json run reproduce DIR/manifest.json --dsn DSN    # a regime run needs no maps
 ```
 
 Computing commands and `registry export` take `--model-file` for a version `fu model new`
@@ -181,7 +187,8 @@ src/fu/
   regime/          the business-cycle regime model (ADR 0012): switching.py is the
                    generic Markov-switching estimator (numpy and scipy, no fu imports);
                    model.py the model document, the first draft and the model files
-                   (regime new/publish)
+                   (regime new/publish); run.py a run as of T, its artifact, the
+                   backfill and the reproduction
   analysis.py      attribution, risk decomposition, candidate evaluation
   cli.py           the command; thin
   errors.py        exit codes and error classes

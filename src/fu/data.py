@@ -830,7 +830,10 @@ class _VintageBook:
             s = self.series.get(code)
             if s is None:
                 raise InputError(f"no indicator series {code}")
-            if s["source"] == "derived":
+            if s["source"] == "derived" and code not in self.obs:
+                # A composite is derived but stored (fafnir ADR 0033 section 5): its
+                # vintages are served like any stored series'. Other derived series are
+                # computed on read, which the fixture does not do.
                 raise InputError(
                     f"{code} is derived; the fixture source computes stored series only"
                 )
@@ -905,6 +908,7 @@ def _transformed(
         "period_end": v["period_end"],
         "transform": request.transform,
         "value": None if result is None else float(result),
+        "value_exact": None if result is None else str(result),
         "base_obs_date": bdate,
         "age_days": (session - available).days if session and available else None,
         "vintage_source": v["vintage_source"],
@@ -992,6 +996,33 @@ class DukSource:
         except DataSourceError as exc:
             raise InputError(f"duk refused the indicator read: {exc}") from exc
         return check_indicator_read(request, panel.table, dict(panel.lineage))
+
+    def indicator_vintage_dates(self, code: str) -> tuple[list[date], dict[str, Any]]:
+        """Every date on which a vintage of ``code`` became known (its ``available_on``),
+        sorted, through ``duk.datasource.macro.panel_indicator_vintages(latest=True)``,
+        and the read's lineage block. A regime backfill runs as of the day after each
+        (fu ADR 0012, decision 20): the dates its input's usable vintage changed."""
+        if self._version < MIN_FAFNIR_INDICATORS:
+            raise InputError(
+                f"fafnir {self._fafnir_version} has no indicator reads fu can use; "
+                f"{'.'.join(map(str, MIN_FAFNIR_INDICATORS))} or later is required"
+            )
+        try:
+            from duk.datasource import macro
+            from duk.datasource.base import DataSourceError
+        except ImportError as exc:  # pragma: no cover - depends on the host
+            raise InputError(f"duk has no indicator reads: {exc}") from exc
+        try:
+            panel = macro.panel_indicator_vintages(dsn=self._dsn, codes=[code], latest=True)
+        except DataSourceError as exc:
+            raise InputError(f"duk refused the vintage read: {exc}") from exc
+        table = panel.table
+        if "available_on" not in table.column_names:
+            raise InputError("the vintage read has no available_on column")
+        days = sorted({d for d in table["available_on"].to_pylist() if d is not None})
+        if not days:
+            raise InputError(f"fafnir holds no vintage of {code}")
+        return days, dict(panel.lineage)
 
     def factor_returns(self, model: str, start: date, end: date) -> FactorReturnsRead:
         """Factor returns of one model version through
@@ -1128,7 +1159,8 @@ class FixtureSource:
                     f"the fixture's calendar (rates.parquet) does not cover "
                     f"{request.start} to {request.end}"
                 )
-        schema = pa.schema(list(CONTRACT["indicators"].items()))
+        # fafnir also sends value_exact, the decimal text (a regime run digests it).
+        schema = pa.schema([*CONTRACT["indicators"].items(), ("value_exact", pa.string())])
         table = pa.Table.from_pylist(book.rows(request), schema=schema)
         base = self._lineage("indicator_vintages", {})
         lineage = {
@@ -1183,6 +1215,32 @@ class FixtureSource:
         )
         table, lineage = self.panel_indicators(request)
         return check_indicator_read(request, table, lineage)
+
+    def indicator_vintage_dates(self, code: str) -> tuple[list[date], dict[str, Any]]:
+        """Every date on which a vintage of ``code`` became known (``available_on``),
+        sorted, and the read's lineage block: as :meth:`DukSource.indicator_vintage_dates`,
+        from ``indicator_vintages.parquet``."""
+        t = self.table("indicator_vintages")
+        days = sorted(
+            {
+                d
+                for c, d in zip(t["code"].to_pylist(), t["available_on"].to_pylist(), strict=True)
+                if c == code
+            }
+        )
+        if not days:
+            raise InputError(f"the fixture holds no vintage of {code}")
+        base = self._lineage("indicator_vintages", {})
+        lineage = {
+            "read": "panel_indicator_vintages",
+            "relations": ["fixture:indicator_vintages.parquet"],
+            "sources": base.get("sources", []),
+            "as_of": "latest",
+            "read_at": base["read_at"],
+            "fafnir_version": base["fafnir_version"],
+            "args": {"codes": [code], "latest": True},
+        }
+        return days, lineage
 
     def factor_returns(self, model: str, start: date, end: date) -> FactorReturnsRead:
         """``factor_returns.parquet`` (duk's columns) of the model its provenance block,
