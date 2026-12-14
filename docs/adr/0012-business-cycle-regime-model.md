@@ -310,7 +310,15 @@ B"). What that settled for it:
   (gradient tolerance, log-likelihood tolerance, agreeing starts). Decision 17 listed
   the version among the document's fields; fafnir's contract leaves the version label
   out, as the factor and forecast rules do, so a version that changes nothing hashes as
-  its predecessor and is refused (`fu regime new` refuses it here too).
+  its predecessor and is refused (`fu regime new` refuses it here too). **The owner
+  decided this on 2026-12-14** (the hash says what the model is, not what it is
+  called): decision 17 is amended to hash the document without the version. A rename
+  or relabel of an identical model keeps its hash, so lineage and `fu run reproduce`
+  keep matching, and regime and factor models follow one rule. The hash does not
+  protect the label; the registry does. The manifest names a model by name, version
+  and hash, `fu regime publish` treats `name@version` as the key, and fafnir's
+  `core.regime_model` holds `(name, version)` unique and a hash to one label, so a
+  label can never be pointed at a different document.
 - **The hash** is `fu.artifacts.registry.regime_config_hash`: the sha256 of the
   canonical JSON of the whole document, fafnir's rule; a test pins fafnir's example.
 - **Model files** (`fu.regime.model`, 0.17.0): `fu regime new` writes a draft, the first
