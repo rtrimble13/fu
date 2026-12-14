@@ -438,6 +438,74 @@ whether `lag_rule` values were included before their `realtime_start`, in-sample
 out-of-sample, and the share of its indicator observations by `vintage_source` and
 `dated_by_rule`.
 
+### The regime estimator
+
+`fu.regime.switching` (fu 0.16.0) is the estimator of the business-cycle regime model
+([ADR 0012](adr/0012-business-cycle-regime-model.md), decisions 5 to 10). It takes an
+array and returns an estimate, and like the generic diagnostics layers it imports
+nothing else from fu (a test holds it to that); it is written on numpy and scipy.
+
+**The model.** Two states, contraction (state 0) and expansion (state 1). In state `j`
+the series is normal with mean `mu_j` and standard deviation `sigma_j`; the state is a
+first-order Markov chain with staying probabilities `p_cc` and `p_ee`, and the first
+month's state is drawn from the chain's ergodic distribution,
+`pi_c = (1 - p_ee) / ((1 - p_cc) + (1 - p_ee))`. No autoregressive term.
+
+**Identification and parameters.** The optimizer works on
+`theta = (mu_e, d, u_c, u_e, a_c, a_e)`: `mu_c = mu_e - exp(d)`, so the contraction
+state is always the lower-mean one and labels cannot switch between runs;
+`sigma_j = floor + exp(u_j)`, the log of each standard deviation above its stated floor;
+and `p_jj = 1 / (1 + exp(-a_j))`.
+
+**The likelihood.** The Hamilton filter, with the ergodic start. The filtered
+probability of month `t` uses months 1 to `t` only. The gradient is exact: by the Fisher
+identity it is the complete-data score averaged over the smoothed state probabilities
+(Kim's smoother) and the smoothed transition counts, chained through the transforms.
+statsmodels' Markov-switching regression is the test-only reference for the likelihood,
+the filter and the smoother at stated parameters (settled in EI-14.1); no module under
+`src/` imports it.
+
+**The search.** scipy's BFGS minimizes the negative log-likelihood from every start,
+on the series standardized by its sample mean and standard deviation. The model is
+affine-equivariant, so the estimate is scaled back exactly (the log-likelihood shifts by
+`n log(scale)`), and the optimizer's tolerances and the gradient check mean the same
+whether the series is in percent or in log changes of order 0.005.
+The starts come from the series and a seed, never from NBER dates: for each stated
+quantile `q`, the months at or below the sample's `q`-quantile are the contraction
+state, and the start is each side's mean and standard deviation and its staying
+probability counted from the split (each count plus one); then a stated number of draws
+from `numpy.random.default_rng(seed)` scaled by the sample's median, 90th percentile and
+standard deviation. Starts whose log-likelihoods lie within a stated tolerance of the
+best reached the same optimum, and the earliest of them that converged is chosen.
+
+**The convergence record.** For every start: where it came from, whether the optimizer
+reported success and its message, its iterations, its final log-likelihood and the
+largest absolute element of the gradient at its end point; and how many converged starts
+reached the best value.
+
+**Refusal.** No estimate is returned (`SwitchingRefused`, with the record) when:
+
+| Code | Rule |
+|---|---|
+| `sigma_at_floor` | at the best log-likelihood a standard deviation is within `floor x floor_margin` of its floor: one state fits a handful of months and the likelihood grows without bound |
+| `optimizer_failed` | no start that reached the best log-likelihood reports convergence |
+| `gradient_above_tolerance` | the gradient's largest element at the chosen optimum is above `grad_tolerance` |
+| `too_few_agreeing_starts` | fewer converged starts than `min_agreeing_starts` reach the best value |
+
+An input that cannot be estimated (fewer months than `min_obs`, a NaN, a constant series)
+is refused before any search. Every option changes a number, so none is defaulted.
+
+**Standard errors.** From the observed information: the numerical Hessian of the exact
+score (central differences in `theta`), inverted and carried to the natural parameters by
+the delta method. Where the information is not positive definite, there are none and the
+reason is recorded.
+
+**What it never produces.** No probability is projected past the last month: the
+filter's one-step predictions are internal to the recursion and are not returned, and no
+transition matrix is applied forward (EI-R15). The Kim smoother's result is labelled
+"smoothed (uses data after each month; evaluation only)"; it is for `fu regime evaluate`
+and never enters a run.
+
 ## 11. Versions and lineage
 
 A model version is the hash of its full configuration and is never changed once

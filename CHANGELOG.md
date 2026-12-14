@@ -7,6 +7,26 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-14
+
+- The Markov-switching estimator of the business-cycle regime model, EI-14.1
+  (`fu.regime.switching`; ADR 0012, decisions 5 to 10). Two states, contraction and
+  expansion, each with its own mean and variance, a first-order chain and the ergodic
+  start; the contraction state is the lower-mean one by construction. Maximum
+  likelihood through the Hamilton filter with an exact gradient (the Fisher identity
+  through Kim's smoother), scipy's BFGS on the standardized series (so the tolerances do not depend
+  on its units) from starts derived from its quantile splits and a seeded generator, never from NBER dates. Every start's convergence is
+  recorded, and an estimate is refused (`SwitchingRefused`) when a standard deviation
+  is at its floor, no start at the best value converged, the gradient there is above
+  tolerance, or too few starts agree. Standard errors from the observed information.
+  The Kim smoother is labelled evaluation only, and nothing is projected past the last
+  month. Generic code: it imports nothing else from fu, and the isolation test covers
+  it. Tests: a three-month filter worked by hand, a recovery test on a simulated
+  two-state series with tolerances from the sample size, byte-identical runs, planted
+  degenerate and non-converging inputs refused. statsmodels' Markov-switching regression
+  is the test-only cross-check of the likelihood, filter and smoother (settled here).
+  Nothing calls the estimator yet; no computed value elsewhere changes.
+
 ## [0.15.0] - 2026-12-14
 
 - The engine and the industry census read statements, the universe and filings about
