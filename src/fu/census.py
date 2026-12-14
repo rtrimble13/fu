@@ -36,7 +36,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from fu.data import Source
+from fu.data import CarriedPrices, Source
 from fu.errors import InputError, OutputInvariantError
 from fu.exposures import _months, chunk_inputs
 from fu.frames import session_month_ends
@@ -90,6 +90,7 @@ def _reviews(
     imap = identity_map(sic_map)
     model_state = EstuState()
     open_state = EstuState()
+    source = CarriedPrices(source)  # as the engine reads (fu.exposures.build_exposures)
     for chunk_start, chunk_end in _months(start, end):
         # Both universes review on the same dates, so either state gives the same
         # first review row for the fundamentals the chunk derives.

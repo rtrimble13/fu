@@ -70,6 +70,7 @@ float64. A descriptor stage holding 30 such fields is under 400 MB.
 | 2026-12-03 | M5 | The same year, a whole run: exposures, 261 regressions, risk model, indices, the artifact written and published (`scripts/time_run.py`) | 86 s; peak 1.52 GB; artifact 344 MB (a transformed column for all 14 styles), state 0.8 MB |
 | 2026-12-03 | M5 | The same, with a transformed column only for the orthogonalized styles (ADR 0006, amendment, item 4) | 82 to 88 s; peak 1.43 GB; artifact 257 MB: exposures 154 MB (111.5 bytes per row), descriptors 102 MB (73.8 bytes per row), small files 0.25 MB |
 | 2026-12-03 | M8 | The same whole run with the diagnostics computed in it (two runs) | 88.4 s and 89.0 s; peak 1.51 and 1.53 GB; artifact unchanged in size (diagnostic rows 0.27 MB of small files). Against the M5 row above: a few seconds and about 0.1 GB, over the 1.5 GB expected peak and under the 2 GB cap. `fu diagnose` reads only `diagnostic.parquet` and takes well under a second |
+| 2026-12-14 | M0b | `fu industries census` 1999 to date on the host (0.13.0): 57 of 336 months in 21.5 hours | About 22 minutes a month, 95% of it the price read, each month re-reading 460 days of lookback (about 16 months of bars). 0.14.0 reads each date once (`fu.data.CarriedPrices`). On the host, `panel_prices` for 1,000 securities took about 6 s for one month and 29 s for 16 months |
 
 Reading from the warehouse is not in that figure; fafnir's `scripts/time_panel_reads.py`
 measures it on the host. Two changes found by measuring: fundamentals are derived only
