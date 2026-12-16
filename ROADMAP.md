@@ -5,11 +5,15 @@ fafnir market-data warehouse. The project's milestones are numbered once, in the
 roadmap, and this file uses those numbers:
 [`doc/plans/operation-fafnir-master-roadmap.md` in rtrimble13/fafnir](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-master-roadmap.md).
 
-Status on 2026-12-04: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
+Status on 2026-12-16: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
 and released, with exit checks waiting for the warehouse; M4b built and released (0.4.0);
 M8 built and released (0.5.0); manifest contract version 2 and portfolio exposures
 (0.6.0); the estimation audit's fixes (0.7.0); M10's fu part, the factor lifecycle
-commands, skills and runbooks (0.8.0).** The decisions are in
+commands, skills and runbooks (0.8.0); EI-7's diagnostics (0.9.0 to 0.12.0); the
+industry census and map build (0.13.0); cheaper warehouse reads (0.14.0, 0.15.0);
+EI-14's regime model (0.16.0 to 0.18.0). On the host: 0.14.0 at `/opt/fu` since
+2026-12-14. The census passed fafnir's M0b coverage gate on 2026-12-16. M9 not
+started.** The decisions are in
 [`docs/adr/`](docs/adr/README.md).
 
 Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
@@ -32,7 +36,7 @@ end of this file. It changes none of the milestones below.
 |---|---|---|---|
 | M1 | Scaffold | — | built, released 0.1.0 |
 | M4 | Exposure engine | M1; fafnir M3 | built, released 0.2.0; host checks open |
-| M4b | Point-in-time domestic test in the ESTU | M4; fafnir `panel_filings` | built, released 0.4.0; fafnir read pending (3.20.0) |
+| M4b | Point-in-time domestic test in the ESTU | M4; fafnir `panel_filings` | built, released 0.4.0; fafnir serves `panel_filings` (3.20.0); read by the census on the host |
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
 | Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | all findings closed in 0.7.0 |
@@ -145,13 +149,17 @@ Open, needing the warehouse:
    The tools are built (0.13.0): `fu industries census` counts the ESTU's names per
    Fama-French industry on every review date and measures the M0b gate's coverage, and
    `fu industries build` merges by the neighbour order in `maps/ff49_neighbours.csv`
-   (approved by the owner on 2026-12-16, with Other merging into Util first). Open:
-   French's file copied into `maps/`, the census run on the host from 1999, and the map
-   built.
+   (approved by the owner on 2026-12-16, with Other merging into Util first). The census
+   ran on the host from 1999-01 to 2026-11 (2026-12-14 to 16, fu 0.14.0): gate passed,
+   lowest classified ESTU cap share 99.88%, 26 of the 50 buckets thin. French's file is
+   committed as `maps/siccodes49.txt` (2026-12-16; sha256 5d0c29b0…c24827f, the file
+   fafnir loaded as `ff49-v1` and the census read). Open: the map built.
 4. **The ESTU's vendor categories** (`EstuRule.common_stock_categories` since M4b) are
    to be checked against the warehouse's vocabulary.
 5. **Timing on real reads**: the engine's time above excludes reading; fafnir's
-   `scripts/time_panel_reads.py` measures that side on the host.
+   `scripts/time_panel_reads.py` measures that side on the host. The census measured
+   it: about 7.6 minutes a month on fu 0.14.0 with fafnir 3.42.1 to 3.49.0 (fu#32,
+   rtrimble13/fafnir#428); 0.15.0's read-ahead is not yet measured on the host.
 
 ### M4b — Point-in-time domestic test in the ESTU
 

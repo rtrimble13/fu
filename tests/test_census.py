@@ -278,3 +278,20 @@ def test_the_committed_neighbour_order_names_every_industry() -> None:
     assert sorted(order.order) == list(range(50))
     # Every industry has a fallback, so a merge never stops for want of one.
     assert all(len(v) >= 2 for v in order.order.values())
+
+
+#: The sha256 of French's ``Siccodes49.txt`` as downloaded on 2026-12-11, the file fafnir
+#: loaded as ``ff49-v1`` and the census read on the host (``maps/README.md``).
+FF49_SHA256 = "5d0c29b0325078ac3a51829840569af2d12eaed537328f979b6c56447c24827f"
+
+
+def test_the_committed_sic_map_is_frenchs_file() -> None:
+    maps = Path(__file__).parents[1] / "maps"
+    sic = load_sic_map(maps / "siccodes49.txt")
+    # Byte for byte: a checkout that rewrote its CRLF line endings would change the hash
+    # every manifest of a model built on it records (.gitattributes keeps it -text).
+    assert sic.sha256 == FF49_SHA256
+    assert [sic.names[i] for i in range(1, 50)] == FF49
+    assert sum(high - low + 1 for low, high, _ in sic.ranges) == 5054
+    order = cen.load_neighbours(maps / "ff49_neighbours.csv", sic)
+    assert sorted(order.order) == list(range(50))

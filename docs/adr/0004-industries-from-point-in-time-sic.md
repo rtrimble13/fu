@@ -90,6 +90,10 @@ Written when the engine was built (milestone M4). R-IDs: R1, R2, R6.
 2. **No published map is committed yet.** French's `Siccodes49` file is to be loaded
    from his data library before a model is built on real data. `fu.industries` reads
    that format; the tests use a synthetic file in it.
+   *2026-12-16:* committed as `maps/siccodes49.txt`, byte for byte (sha256
+   `5d0c29b0…c24827f`, downloaded 2026-12-11), the file fafnir loaded as `ff49-v1` and
+   the census read on the host; provenance in `maps/README.md`. The tests still use the
+   synthetic file, except one that pins the committed file's hash.
 3. **Thin, exactly:** fewer than 20 ESTU names on more than 5% of review dates. The
    thinnest (lowest median count) is merged first. The neighbour order is model data
    that the build requires; an industry with no standing neighbour is refused, never

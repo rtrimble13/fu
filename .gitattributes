@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.parquet binary
+# Published files kept byte for byte: their sha256 is their identity.
+maps/siccodes49.txt -text
