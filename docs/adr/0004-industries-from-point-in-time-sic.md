@@ -121,3 +121,13 @@ Written when the build was given its tools (0.13.0), before the pilot. R-IDs: R1
    unmapped bucket, each with a fallback, its names checked against the SIC map so a file
    written for another numbering is refused. It is a model decision and is approved by the
    owner before the map it produces is used; the build records every merge.
+
+## Amendment 2026-12-16: the neighbour order approved
+
+The owner approved `maps/ff49_neighbours.csv` on 2026-12-16, with one change from the
+draft: Other (49) merges into Util (31) first, then BusSv, Whlsl and the unmapped
+bucket. The SIC codes the warehouse maps to Other under ff49-v1 are 4950, 4953, 4955,
+4961 and 4991 (sanitary and hazardous-waste services, steam supply and cogeneration),
+which sit closer to utilities than to business services. The other rows are as drafted.
+The approval covers the order only. The merges it produces are reviewed from
+`fu industries build --dry-run` on the census before the map is built and used.

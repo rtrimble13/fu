@@ -1,5 +1,6 @@
 # The neighbour order for us_equity_v1's industry map (ADR 0004, amendment 2026-12-03).
-# DRAFT, awaiting the owner's approval: a model decision, not a computed one.
+# Approved by the owner on 2026-12-16: a model decision, not a computed one. A change
+# to it changes the built map, and so the model hash: a new model version (ADR 0009).
 #
 # A thin Fama-French industry (fewer than 20 ESTU names on more than 5% of review
 # dates) is merged into the first industry in its list that still stands, thinnest
@@ -59,4 +60,4 @@ ff_code,ff_name,neighbours
 46,Insur,48 45
 47,RlEst,48 18 45
 48,Fin,45 46 47
-49,Other,34 42 0
+49,Other,31 34 42 0
