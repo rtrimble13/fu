@@ -2221,8 +2221,8 @@ def _qs_kernel(x: FloatArray) -> FloatArray:
     ``d = 1e-3`` its Taylor series ``1 - d^2/10 + d^4/280`` is used instead: the two
     agree to rounding there, and the closed form loses digits to cancellation.
     """
-    d = 6.0 * math.pi * np.asarray(x, dtype=float) / 5.0
-    out = np.empty_like(d)
+    d: FloatArray = 6.0 * math.pi * np.asarray(x, dtype=float) / 5.0
+    out: FloatArray = np.empty_like(d)
     small = d < 1e-3
     ds = d[small]
     out[small] = 1.0 - ds * ds / 10.0 + ds**4 / 280.0

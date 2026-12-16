@@ -7,6 +7,12 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-16
+
+- Type annotations only, for mypy 2.5.0: `_qs_kernel` types its arrays, and the
+  exposure-covariance scatter passes `np.ix_` an integer array rather than a list. No
+  output changes.
+
 ## [0.18.0] - 2026-12-14
 
 - `fu regime evaluate`, the regime model's review report, EI-14.4 (`fu.regime.evaluate`;

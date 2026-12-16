@@ -315,7 +315,7 @@ def estimate_day(
         omega_present = restrict @ normal_inv @ aw.T  # (p_full, n_obs)
         if keep_omega:
             omega_full = np.zeros((k, n))
-            omega_full[np.ix_(slot, idx)] = omega_present
+            omega_full[np.ix_(np.asarray(slot, dtype=np.intp), idx)] = omega_present
         if keep_design:
             design = Design(
                 rows=idx,
