@@ -30,7 +30,7 @@ feature. When in doubt, refuse and explain.
 | Indicator read through `duk` and its leakage test (`fu.data`) | EI-7.4 | **built** (0.9.0); needs fafnir 3.31.0 for this read only |
 | Generic time-series diagnostics (`fu.diagnostics.timeseries`) | EI-7.1 to 7.3 | **built** (0.10.0) |
 | Macro diagnostics (`fu.diagnostics.macro`) and `fu macro series\|betas\|predict\|premia`; the factor-return read | EI-7.5, 7.6 | **built** (0.11.0); factor returns through duk need fafnir 3.22.2; the first run on the warehouse (EI-7.7) is open |
-| The industry census and map build (`fu industries census\|build`), a draft neighbour order | M4 open item 3, M0b gate | **built** (0.13.0); the census on the host, the order's approval and the built map are open |
+| The industry census and map build (`fu industries census\|build`), the neighbour order | M4 open item 3, M0b gate | **built** (0.13.0); the order approved 2026-12-16; the census on the host and the built map are open |
 | HAC-robust Bai-Perron (`bai_perron_robust`), reported by `fu macro series` | #25 | **built** (0.12.0); checked against Bai and Perron's own table (1998 working paper): dates, breaks, verdicts and means exact, statistics within 2.8% |
 | The regime model's Markov-switching estimator (`fu.regime.switching`) | EI-14.1 | **built** (0.16.0) |
 | The regime model kind: document, hash, model files, `fu regime new\|publish`; fafnir's regime contract vendored | EI-14.2 | **built** (0.17.0) |
@@ -201,7 +201,7 @@ scripts/           bootstrap, install, the version gate, the bump, the golden fi
                    the screening-panel cross-check, the timing run, the ESTU
                    attribute measurement (the M9 pilot gate), the comparison with
                    French's published factors (the M9 pilot review)
-maps/              the model's map files: the neighbour order (draft until approved)
+maps/              the model's map files: the neighbour order (approved 2026-12-16)
 docs/adr/          decisions; docs/ holds methodology, test strategy, budgets
 docs/runbooks/     adding and retiring a factor, a new model version, reproducing a run
 .claude/skills/    add-factor and retire-factor; host steps go to fafnir's fafnir-factors

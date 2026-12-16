@@ -145,8 +145,9 @@ Open, needing the warehouse:
    The tools are built (0.13.0): `fu industries census` counts the ESTU's names per
    Fama-French industry on every review date and measures the M0b gate's coverage, and
    `fu industries build` merges by the neighbour order in `maps/ff49_neighbours.csv`
-   (a draft for the owner's approval). Open: French's file copied into `maps/`, the
-   census run on the host from 1999, the order approved and the map built.
+   (approved by the owner on 2026-12-16, with Other merging into Util first). Open:
+   French's file copied into `maps/`, the census run on the host from 1999, and the map
+   built.
 4. **The ESTU's vendor categories** (`EstuRule.common_stock_categories` since M4b) are
    to be checked against the warehouse's vocabulary.
 5. **Timing on real reads**: the engine's time above excludes reading; fafnir's

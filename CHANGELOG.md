@@ -7,6 +7,11 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- The neighbour order in `maps/ff49_neighbours.csv` is approved by the owner (ADR 0004,
+  amendment 2026-12-16). One row changed from the draft: Other (49) now merges into Util
+  first, because the SIC codes it holds (4950 to 4991: waste, steam and cogeneration)
+  are utility-like. No computed value changes until the map is built from the census.
+
 ## [0.18.0] - 2026-12-14
 
 - `fu regime evaluate`, the regime model's review report, EI-14.4 (`fu.regime.evaluate`;
