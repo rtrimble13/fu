@@ -7,6 +7,11 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- French's `Siccodes49.txt` committed as `maps/siccodes49.txt`, byte for byte (sha256
+  `5d0c29b0…c24827f`, downloaded 2026-12-11; the file fafnir loaded as `ff49-v1`), with
+  `maps/README.md` and a test pinning its hash. Status text brought up to date. No change
+  to what ships.
+
 ## [0.18.1] - 2026-12-16
 
 - The neighbour order in `maps/ff49_neighbours.csv` is approved by the owner (ADR 0004,

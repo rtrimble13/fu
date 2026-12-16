@@ -568,7 +568,7 @@ These come from the source data and are stated wherever results are reported.
 | Industry codes carried back before a company's first filing | A mild, flagged look-ahead in early months |
 | Venue, fund or ETF status, the vendor's instrument category and trading currency are held only as of today | The ESTU reads them as current or terminal attributes for every date: a mild look-ahead in membership. Domicile is point in time (SEC filer status); fafnir's nightly snapshot accrues history of the rest from 2026, and the M9 pilot measures the effect before the full backfill |
 | SEC filer status comes from the headers fafnir lands, one per company and quarter | Status changes are dated to the quarter's landed filing; a company with no landed filing of either family is outside the ESTU until it has one |
-| No published Fama-French map is committed | French's `Siccodes49` file must be loaded before a real run; the tests use a synthetic one |
+| No model-industry map is built yet | French's `Siccodes49` is committed (`maps/siccodes49.txt`, 2026-12-16); `maps/industry_map.csv` waits for the owner's approval of the neighbour order. The tests use a synthetic SIC map |
 | Spin-off price adjustment depends on manually maintained rows in the warehouse | Possible one-day return errors on spin-off dates; screened and flagged |
 | Growth needs several fiscal years | Largely imputed in the first years; see its first fully observed date |
 | No risk forecast in the model's first year, or longer | The covariance needs 252 complete sessions, so a style absent early in history delays it further |

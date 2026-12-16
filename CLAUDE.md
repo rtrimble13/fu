@@ -30,12 +30,16 @@ feature. When in doubt, refuse and explain.
 | Indicator read through `duk` and its leakage test (`fu.data`) | EI-7.4 | **built** (0.9.0); needs fafnir 3.31.0 for this read only |
 | Generic time-series diagnostics (`fu.diagnostics.timeseries`) | EI-7.1 to 7.3 | **built** (0.10.0) |
 | Macro diagnostics (`fu.diagnostics.macro`) and `fu macro series\|betas\|predict\|premia`; the factor-return read | EI-7.5, 7.6 | **built** (0.11.0); factor returns through duk need fafnir 3.22.2; the first run on the warehouse (EI-7.7) is open |
-| The industry census and map build (`fu industries census\|build`), the neighbour order | M4 open item 3, M0b gate | **built** (0.13.0); the order approved 2026-12-16; the census on the host and the built map are open |
+| The industry census and map build (`fu industries census\|build`), the neighbour order | M4 open item 3, M0b gate | **built** (0.13.0); the census ran on the host 2026-12-14 to 16 (M0b gate passed); French's `Siccodes49` committed in `maps/` (2026-12-16); the order approved 2026-12-16 (#39); the built map is open |
+| Cheaper warehouse reads: carried prices; statements, universe and filings read ahead | fu#32, fafnir#428 | **built** (0.14.0, 0.15.0) |
 | HAC-robust Bai-Perron (`bai_perron_robust`), reported by `fu macro series` | #25 | **built** (0.12.0); checked against Bai and Perron's own table (1998 working paper): dates, breaks, verdicts and means exact, statistics within 2.8% |
 | The regime model's Markov-switching estimator (`fu.regime.switching`) | EI-14.1 | **built** (0.16.0) |
 | The regime model kind: document, hash, model files, `fu regime new\|publish`; fafnir's regime contract vendored | EI-14.2 | **built** (0.17.0) |
 | Regime runs and artifacts: `fu regime compute\|backfill`, `fu run reproduce` of a regime run, the composite's vintage dates in `fu.data` | EI-14.3 | **built** (0.17.0); fafnir loads and serves them (3.45.0); its nightly step is rtrimble13/fafnir#436 |
 | The regime model's review report (`fu regime evaluate`) | EI-14.4 | **built** (0.18.0); the report on the warehouse, the owner's review and the first publication are open |
+
+Deployed on the host: 0.14.0 (`/opt/fu`, 67cea7a, since 2026-12-14); 0.15.0 to 0.18.0 are
+not installed there yet.
 
 Keep this table current. `ROADMAP.md` has the detail.
 
@@ -201,7 +205,8 @@ scripts/           bootstrap, install, the version gate, the bump, the golden fi
                    the screening-panel cross-check, the timing run, the ESTU
                    attribute measurement (the M9 pilot gate), the comparison with
                    French's published factors (the M9 pilot review)
-maps/              the model's map files: the neighbour order (approved 2026-12-16)
+maps/              the model's map files: French's Siccodes49 (published, kept byte for
+                   byte), the neighbour order (approved 2026-12-16); maps/README.md
 docs/adr/          decisions; docs/ holds methodology, test strategy, budgets
 docs/runbooks/     adding and retiring a factor, a new model version, reproducing a run
 .claude/skills/    add-factor and retire-factor; host steps go to fafnir's fafnir-factors
