@@ -135,3 +135,23 @@ bucket. The SIC codes the warehouse maps to Other under ff49-v1 are 4950, 4953, 
 which sit closer to utilities than to business services. The other rows are as drafted.
 The approval covers the order only. The merges it produces are reviewed from
 `fu industries build --dry-run` on the census before the map is built and used.
+
+## Amendment 2026-12-17: the unmapped bucket, and the map built
+
+R-IDs: R1, R2, R6.
+
+1. **Unmapped merges into BusSv first**, then Other (it was Other, then BusSv). Decided
+   by the owner on 2026-12-17, from the merges the 2026-12-16 amendment asks to be
+   reviewed. Other now goes to Util, so the old order carried the unmapped codes there
+   too. They are 0900 (fishing, hunting and trapping), 3990 (miscellaneous
+   manufacturing), 6189 (asset-backed securities) and 9995 (non-operating shells): none
+   is a utility. The bucket holds 2 to 9 ESTU names on a review date, median 4.
+2. **The map is built**: `maps/industry_map.csv`, by `fu industries build` from the
+   census of 2026-12-14 to 16 (335 review dates, 1999-01 to 2026-11). 24 merges leave
+   **26 model industries**, none under 20 ESTU names on any review date (the smallest is
+   Hardw, 20 at its lowest). The decision above says about 30: the thin rule gives 26,
+   and the rule is the decision. The merges, the groups and the files' hashes are in
+   `maps/README.md`.
+3. **A model industry keeps the name of the industry the others merged into**, so a
+   label can be narrower than its group: Steel holds Gold, Mines and Coal; Meals holds
+   Toys and Fun; Clths holds Hshld and Txtls; Food holds Beer, Soda, Smoke and Agric.
