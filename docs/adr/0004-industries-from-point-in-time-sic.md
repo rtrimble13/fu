@@ -150,8 +150,8 @@ R-IDs: R1, R2, R6.
    census of 2026-12-14 to 16 (335 review dates, 1999-01 to 2026-11). 24 merges leave
    **26 model industries**, none under 20 ESTU names on any review date (the smallest is
    Hardw, 20 at its lowest). The decision above says about 30: the thin rule gives 26,
-   and the rule is the decision. The merges, the groups and the files' hashes are in
-   `maps/README.md`.
+   and the rule is the decision. The groups and the files' hashes are in
+   `maps/README.md`; `fu industries build` prints the merges.
 3. **A model industry keeps the name of the industry the others merged into**, so a
    label can be narrower than its group: Steel holds Gold, Mines and Coal; Meals holds
    Toys and Fun; Clths holds Hshld and Txtls; Food holds Beer, Soda, Smoke and Agric.
