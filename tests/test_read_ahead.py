@@ -127,6 +127,8 @@ class FafnirReads:
 
     def __init__(self) -> None:
         self.asked: list[tuple[str, Any, Any]] = []
+        #: Per statements read, in order: the securities it named (None: every one).
+        self.statement_ids: list[frozenset[int] | None] = []
 
     def _lineage(self, name: str, start: date | None, end: date | None) -> dict[str, Any]:
         args = (
@@ -147,6 +149,7 @@ class FafnirReads:
         security_ids: Sequence[int] | None = None,
     ) -> Read:
         self.asked.append(("statements", start, end))
+        self.statement_ids.append(None if security_ids is None else frozenset(security_ids))
         rows = [
             r
             for r in VERSIONS.to_pylist()
@@ -226,8 +229,63 @@ def test_a_request_for_some_securities_gets_fafnirs_answer_for_them() -> None:
         assert got.table.schema == want.table.schema
         assert got.extras["splits"].to_pylist() == want.extras["splits"].to_pylist()
         assert set(got.table["security_id"].to_pylist()) <= set(ids)
-    # Still one read a year, of every security: the held read serves any subset.
-    assert len([a for a in ahead.inner.asked if a[0] == "statements"]) == 3
+    # A held read reads each security once: a later request adds only those not held.
+    _assert_each_security_read_once_a_range(ahead.inner)
+
+
+def _assert_each_security_read_once_a_range(inner: FafnirReads) -> None:
+    seen: dict[tuple[Any, Any], set[int]] = {}
+    for (name, lo, hi), ids in zip(
+        [a for a in inner.asked if a[0] == "statements"], inner.statement_ids, strict=True
+    ):
+        assert name == "statements" and ids is not None
+        held = seen.setdefault((lo, hi), set())
+        assert not held & ids, f"read again over {lo}..{hi}: {sorted(held & ids)}"
+        held |= ids
+
+
+def test_the_held_read_holds_only_the_securities_asked_for() -> None:
+    """The engine's pattern: each chunk asks for the securities it trades. The held read
+    is of those alone (fu#45: every security's versions passed the 2 GB cap), a later
+    chunk's new listings are added by a read of their own, and every answer is still
+    fafnir's."""
+    plain, ahead = FafnirReads(), ReadAhead(FafnirReads(), until=RUN[1])
+    items = ("revenue", "total_assets")
+    for lo, hi in CHUNKS:
+        ids = sorted(_traded(lo, hi))
+        want, got = plain.statements(items, lo, hi, ids), ahead.statements(items, lo, hi, ids)
+        assert got.table.to_pylist() == want.table.to_pylist(), f"chunk {lo}..{hi}"
+        assert got.table.schema == want.table.schema
+        assert got.extras["splits"].to_pylist() == want.extras["splits"].to_pylist()
+        held = ahead._held["statements"]
+        assert held.ids is not None and set(held.table["security_id"].to_pylist()) <= held.ids
+        assert held.ids <= {s for s in BARS if _trades(s, held.start, held.end)}
+    _assert_each_security_read_once_a_range(ahead.inner)
+    # Securities 2 and 5 list mid-run: added to a held read, not read with it.
+    assert any(len(ids or ()) < len(BARS) for ids in ahead.inner.statement_ids[1:])
+
+
+def test_a_request_for_every_security_after_some_reads_them_all() -> None:
+    inner = FafnirReads()
+    ahead = ReadAhead(inner, until=RUN[1])
+    lo, hi = CHUNKS[0]
+    ahead.statements(("revenue",), lo, hi, [1])
+    got = ahead.statements(("revenue",), lo, hi)
+    assert got.table.to_pylist() == FafnirReads().statements(("revenue",), lo, hi).table.to_pylist()
+    assert inner.statement_ids == [frozenset({1}), None]
+    ahead.statements(("revenue",), lo, hi, [3])  # served from the read of every security
+    assert len(inner.statement_ids) == 2
+
+
+def test_the_lineage_names_every_read_an_answer_was_made_from() -> None:
+    inner = FafnirReads()
+    ahead = ReadAhead(inner, until=RUN[1])
+    lo, hi = CHUNKS[0]
+    first = ahead.statements(("revenue",), lo, hi, [1])
+    second = ahead.statements(("revenue",), lo, hi, [1, 3])
+    assert first.more_lineage == []
+    assert second.lineage == first.lineage and len(second.more_lineage) == 1
+    assert inner.statement_ids == [frozenset({1}), frozenset({3})]
 
 
 def test_a_version_known_after_the_chunk_is_never_served() -> None:

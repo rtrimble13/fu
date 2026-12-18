@@ -398,7 +398,8 @@ def chunk_inputs(
     with stage("read.filings") as log:
         filings = source.filings(read_from, chunk_end)
         log.update(table_fields(filings.table))
-    lineage += [statements.lineage, classification.lineage, filings.lineage]
+    lineage += [statements.lineage, *statements.more_lineage]
+    lineage += [classification.lineage, filings.lineage]
     with stage("filer_status"):
         filer = filer_status_panel(filings.table, frame.sessions, frame.ids, config.estu)
     del filings
