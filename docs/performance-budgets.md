@@ -107,8 +107,10 @@ peaked higher than the one before. The fixes, none of which changes a value:
 - **Narrow before widening**: the frame and every panel after it hold only the
   securities the coverage universe can hold (`fu.universe.coverable_ids`: own share
   class, not a fund or an ETF; the attributes are current ones, the same on every
-  session), and the statements slice holds only the frame's securities
-  (`ReadAhead.statements(..., security_ids)`), cut before its text is decoded.
+  session), and the statements read is of the frame's securities alone
+  (`ReadAhead.statements(..., security_ids)`): the held read is made for the
+  securities asked for, and a later chunk's new listings are added by a read of
+  their own (0.21.1; until then the held read was of every security, sliced after).
 - Filer status reads the frame's securities' filings only; the currency test and the
   statement rows are built without a Python object per row (a month's fundamentals
   9.9 s to 7.1 s).
@@ -152,6 +154,22 @@ Send back: whether it finished or was killed; `Elapsed (wall clock) time` and
 each read's time and size, each month's stages, the artifact's write); and the JSON on
 stdout (`journalctl -u fu-timing`). Minutes a month are the wall time over three; the
 budget is about 1.4, so the full history fits in 8 hours.
+
+### Host measurements
+
+**2026-12-18, fu 0.21.0, `MemoryMax=2G`, `--chunk year`, 2025-01-02 to 2025-03-31:**
+killed inside January's `read.statements`, after 10.5 minutes. The held read of
+every security was 8.78 million versions of 17,148 securities; the frame's 6,107
+securities have 4.42 million of them. Before it, `read.prices` took 283 s (4.77
+million rows, 515 MB) and `read.universe` 243 s (16,060 rows).
+
+**The same run with the fix (0.21.1's `ReadAhead`):** `read.statements` 64 s, 4.33
+million rows, 443 MB. January completed in 600 s, 8.5 minutes of it the year's
+reads, with a peak of 1.98 GB in `fundamentals` (the cgroup's 2,014 MB). February
+was killed in `fundamentals`: it began at 1.88 GB, after a `read.prices` of 61 s
+that raised the process from 0.94 to 1.64 GB, and `fundamentals` needs about 300 MB
+more. A month after the first is about 1.5 minutes (reads 62 s, compute about 30 s).
+What a run carries from month to month is the next cut.
 
 ## How each milestone is measured
 
