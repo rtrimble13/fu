@@ -7,6 +7,20 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-18
+
+- **The model industries have descriptive names** (ADR 0004, amendment 2026-12-18; the
+  owner's labels). `maps/ff49_neighbours.csv` gains a `label` column naming the model
+  industry whose group stands on that row's industry; `fu industries build` uses it, and
+  a row without one keeps French's short name. `maps/industry_map.csv` is relabelled:
+  the same 26 groups, now Metals & Mining (was Steel), Capital Goods (Mach), Restaurants
+  & Leisure (Meals), Food, Beverages & Tobacco (Food) and so on (`maps/README.md`). Its
+  `industry_map_sha256` and the industry factor codes change (`ind_metals_mining` for
+  `ind_steel`); no model version was published on the old names.
+- Two names that would give one industry factor code are refused, when the order is read
+  and when the map is built. `industry_map.csv` is written and read as CSV, so a name
+  may hold a comma; a map that names a Fama-French code twice is refused.
+
 ## [0.21.2] - 2026-12-18
 
 - What a year run carries from month to month is no longer copied beside the chunk

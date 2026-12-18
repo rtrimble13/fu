@@ -26,9 +26,10 @@ in an empty directory: ``industry_counts.csv``, ``coverage.csv`` and ``census.js
 from __future__ import annotations
 
 import csv
+import io
 import json
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ import pandas as pd
 
 from fu.data import Source, chunk_source
 from fu.errors import InputError, OutputInvariantError
+from fu.estimation import industry_code
 from fu.exposures import _months, chunk_inputs
 from fu.frames import session_month_ends
 from fu.industries import UNMAPPED, IndustryMap, SicMap, build_industry_map
@@ -268,20 +270,29 @@ def write_census(
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Neighbours:
-    """The model's merge order: per Fama-French industry, its neighbours in order."""
+    """The model's merge order: per Fama-French industry, its neighbours in order.
+
+    ``labels`` names the model industry of a group whose standing industry (the one the
+    others merged into) is that Fama-French industry; a row without one keeps French's
+    short name (ADR 0004, amendment 2026-12-18).
+    """
 
     order: dict[int, tuple[int, ...]]
+    labels: dict[int, str] = field(default_factory=dict)
 
 
 def load_neighbours(path: str | Path, sic_map: SicMap) -> Neighbours:
-    """Read ``ff_code,ff_name,neighbours`` lines; ``neighbours`` is space-separated codes.
+    """Read ``ff_code,ff_name,neighbours[,label]`` lines (CSV; quote a label with a comma).
 
-    Every industry of ``sic_map`` and the unmapped bucket (0, named ``Unmapped``) has a
-    row, and each row's name is the map's: a file written for another numbering is
-    refused rather than applied.
+    ``neighbours`` is space-separated codes. Every industry of ``sic_map`` and the
+    unmapped bucket (0, named ``Unmapped``) has a row, and each row's name is the map's:
+    a file written for another numbering is refused rather than applied. An optional
+    ``label`` names the model industry when this industry is the one a group stands on;
+    two labels that give the same factor code are refused.
     """
     expected = {UNMAPPED: "Unmapped", **sic_map.names}
     order: dict[int, tuple[int, ...]] = {}
+    labels: dict[int, str] = {}
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
     except OSError as exc:
@@ -290,8 +301,8 @@ def load_neighbours(path: str | Path, sic_map: SicMap) -> Neighbours:
         if not line.strip() or line.startswith("#") or line.startswith("ff_code"):
             continue
         parts = next(csv.reader([line]))
-        if len(parts) != 3:
-            raise InputError(f"{path}:{number}: expected ff_code,ff_name,neighbours")
+        if len(parts) not in (3, 4):
+            raise InputError(f"{path}:{number}: expected ff_code,ff_name,neighbours[,label]")
         try:
             code = int(parts[0])
             near = tuple(int(x) for x in parts[2].split())
@@ -312,10 +323,23 @@ def load_neighbours(path: str | Path, sic_map: SicMap) -> Neighbours:
         if len(set(near)) != len(near):
             raise InputError(f"{path}:{number}: a neighbour of {code} is named twice")
         order[code] = near
+        if len(parts) == 4 and parts[3].strip():
+            labels[code] = parts[3].strip()
     missing = sorted(set(expected) - set(order))
     if missing:
         raise InputError(f"{path}: no neighbour order for industry(ies) {missing}")
-    return Neighbours(order)
+    # Every row's model-industry name, labelled or not, must give its own factor code:
+    # two groups under one code would be one industry factor, silently.
+    seen: dict[str, int] = {}
+    for code in sorted(order):
+        factor = industry_code(labels.get(code, expected[code]))
+        if factor in seen:
+            raise InputError(
+                f"{path}: industries {seen[factor]} and {code} would both be {factor!r}; "
+                "give each a label of its own"
+            )
+        seen[factor] = code
+    return Neighbours(order, labels)
 
 
 def read_census(
@@ -348,7 +372,7 @@ def build_from_census(
     counts: dict[int, np.ndarray], neighbours: Neighbours, sic_map: SicMap
 ) -> IndustryMap:
     """ADR 0004's merge over the census's counts, with the model's neighbour order."""
-    names = {UNMAPPED: "Unmapped", **sic_map.names}
+    names = {UNMAPPED: "Unmapped", **sic_map.names, **neighbours.labels}
     return build_industry_map(counts, neighbours.order, names, MIN_NAMES, MAX_THIN_SHARE)
 
 
@@ -373,6 +397,12 @@ def merged_counts(counts: dict[int, np.ndarray], industry_map: IndustryMap) -> p
 
 
 def write_industry_map(industry_map: IndustryMap, path: Path) -> None:
-    """``ff_code,model_industry`` lines, the format :func:`load_industry_map` reads."""
-    lines = ["ff_code,model_industry"] + [f"{c},{n}" for c, n in industry_map.as_rows()]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    """``ff_code,model_industry`` CSV, the format :func:`load_industry_map` reads.
+
+    A name with a comma is quoted; one without is written bare, as before.
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(["ff_code", "model_industry"])
+    writer.writerows(industry_map.as_rows())
+    path.write_text(buffer.getvalue(), encoding="utf-8")

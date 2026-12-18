@@ -156,7 +156,7 @@ Open, needing the warehouse:
    committed as `maps/siccodes49.txt` (2026-12-16; sha256 5d0c29b0…c24827f, the file
    fafnir loaded as `ff49-v1` and the census read). **Done 2026-12-17 (0.19.0):** the map
    is built, `maps/industry_map.csv`, 26 model industries (ADR 0004, amendment
-   2026-12-17).
+   2026-12-17), named by the owner's labels since 2026-12-18 (amendment 2026-12-18).
 4. **The ESTU's vendor categories** (`EstuRule.common_stock_categories` since M4b) are
    to be checked against the warehouse's vocabulary.
 5. **Timing on real reads**: the engine's time above excludes reading; fafnir's

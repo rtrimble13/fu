@@ -148,6 +148,57 @@ def test_build_merges_by_the_order_and_round_trips(tmp_path: Path) -> None:
     assert (merged["share_under_min"] == 0).all()
 
 
+LABELLED = (
+    'ff_code,ff_name,neighbours,label\n0,Unmapped,1,\n1,Alpha,2,"Alpha, Ltd & Co"\n'
+    "2,Beta,3 1,Beta Group\n3,Gamma,2,Gamma Group\n"
+)
+
+
+def test_a_group_takes_its_standing_industrys_label(tmp_path: Path) -> None:
+    sic = load_sic_map(SIC)
+    order = cen.load_neighbours(_neighbours(tmp_path, LABELLED), sic)
+    assert order.labels == {1: "Alpha, Ltd & Co", 2: "Beta Group", 3: "Gamma Group"}
+    counts = {
+        0: np.array([1.0, 2, 1]),
+        1: np.array([30.0, 31, 29]),
+        2: np.array([25.0, 18, 26]),
+        3: np.array([40.0, 41, 42]),
+    }
+    imap = cen.build_from_census(counts, order, sic)
+    # The same merges as without labels; each group is named by its standing industry's
+    # label, and Beta's own label goes unused because Beta merged away.
+    assert imap.merges == ((0, 1), (2, 3))
+    assert imap.model_industry == {
+        0: "Alpha, Ltd & Co",
+        1: "Alpha, Ltd & Co",
+        2: "Gamma Group",
+        3: "Gamma Group",
+    }
+    # A name with a comma is quoted on the way out and read back whole.
+    out = tmp_path / "industry_map.csv"
+    cen.write_industry_map(imap, out)
+    assert '1,"Alpha, Ltd & Co"' in out.read_text(encoding="utf-8")
+    assert load_industry_map(out).model_industry == imap.model_industry
+
+
+def test_labels_that_would_share_a_factor_code_are_refused(tmp_path: Path) -> None:
+    sic = load_sic_map(SIC)
+    # "Gamma Group" and "gamma-group" are one factor code, ind_gamma_group.
+    clash = LABELLED.replace("2,Beta,3 1,Beta Group", "2,Beta,3 1,gamma-group")
+    with pytest.raises(InputError, match="ind_gamma_group"):
+        cen.load_neighbours(_neighbours(tmp_path, clash), sic)
+    # A label equal to an unlabelled row's French name clashes too.
+    with pytest.raises(InputError, match="ind_unmapped"):
+        cen.load_neighbours(_neighbours(tmp_path, LABELLED.replace("Gamma Group", "UNMAPPED")), sic)
+
+
+def test_an_industry_map_naming_a_code_twice_is_refused(tmp_path: Path) -> None:
+    out = tmp_path / "industry_map.csv"
+    out.write_text("ff_code,model_industry\n0,A\n1,A\n1,B\n", encoding="utf-8")
+    with pytest.raises(InputError, match="appears twice"):
+        load_industry_map(out)
+
+
 def test_cli_census_then_build(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "census"
     common = ["--format", "json", "industries"]
@@ -300,19 +351,26 @@ def test_the_committed_sic_map_is_frenchs_file() -> None:
 
 #: ``industry_map_sha256`` of ``maps/industry_map.csv`` (``maps/README.md``), the value a
 #: model's configuration records. A different map is a new model version.
-INDUSTRY_MAP_SHA256 = "85143dc780666dad51905b414942e0b00d8f5bee4df6dcc48b2e3d1e91d1c057"
+INDUSTRY_MAP_SHA256 = "a5cfec7f2ee44532152bb80518de62dbc81c31644da77a200e673034304c5c1e"
 
 
 def test_the_committed_industry_map_is_the_one_built() -> None:
     maps = Path(__file__).parents[1] / "maps"
     imap = load_industry_map(maps / "industry_map.csv")
     assert industry_map_sha256(imap) == INDUSTRY_MAP_SHA256
-    # Every Fama-French industry and the unmapped bucket has a model industry, and each
-    # model industry is named for a standing industry of its own group.
     assert sorted(imap.model_industry) == list(range(50))
     assert len(imap.industries) == 26
-    names = {0: "Unmapped", **{i + 1: n for i, n in enumerate(FF49)}}
-    assert {n for c, n in imap.model_industry.items() if names[c] == n} == set(imap.industries)
-    # The owner's two decisions of 2026-12-16 and 17 (ADR 0004).
-    assert imap.model_industry[49] == "Util"
-    assert imap.model_industry[0] == "BusSv"
+    # Each model industry is the label of exactly one industry of its own group, the one
+    # the group stands on (ADR 0004, amendment 2026-12-18).
+    sic = SicMap((), {i + 1: n for i, n in enumerate(FF49)}, "published")
+    labels = cen.load_neighbours(maps / "ff49_neighbours.csv", sic).labels
+    for name in imap.industries:
+        members = [c for c, n in imap.model_industry.items() if n == name]
+        assert [c for c in members if labels.get(c) == name] != [], name
+        assert len([c for c in members if labels.get(c) == name]) == 1, name
+    # The owner's decisions of 2026-12-16 and 17 (ADR 0004): Other into Util, the
+    # unmapped bucket into BusSv; and the groups the 2026-12-18 labels describe.
+    assert imap.model_industry[49] == imap.model_industry[31] == "Utilities"
+    assert imap.model_industry[0] == imap.model_industry[34] == "Business Services"
+    assert {imap.model_industry[c] for c in (19, 27, 28, 29)} == {"Metals & Mining"}
+    assert {imap.model_industry[c] for c in (1, 2, 3, 4, 5)} == {"Food, Beverages & Tobacco"}
