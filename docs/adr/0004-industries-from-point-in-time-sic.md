@@ -155,3 +155,28 @@ R-IDs: R1, R2, R6.
 3. **A model industry keeps the name of the industry the others merged into**, so a
    label can be narrower than its group: Steel holds Gold, Mines and Coal; Meals holds
    Toys and Fun; Clths holds Hshld and Txtls; Food holds Beer, Soda, Smoke and Agric.
+
+## Amendment 2026-12-18: descriptive names for the model industries
+
+R-IDs: R1, R2.
+
+1. **A model industry is named by a label, not by French's short name.** The neighbour
+   order gains a fourth column, `label`: the name of the model industry whose group
+   stands on that row's industry (the one the others merged into). A row without a label
+   keeps French's short name. Decided by the owner on 2026-12-18, replacing item 3 of the
+   amendment of 2026-12-17: under it "Steel" held gold, coal and other mining, and
+   "Meals" held toys and entertainment, which misled anyone reading an attribution.
+2. **The labels are the owner's**, one for each of the 26 standing industries: Metals &
+   Mining, Capital Goods, Restaurants & Leisure, Food, Beverages & Tobacco, Apparel &
+   Household Goods, Chemicals & Packaging, Business Services, Financial Services & Real
+   Estate and Utilities for the merged groups, and French's abbreviations spelled out
+   for the rest (Semiconductors, Pharmaceuticals, Oil & Gas and so on; `maps/README.md`).
+3. **The groups do not change.** Which industry is thin, the merge order and the
+   standing industry of each group are decided before any name is read, so the map has
+   the same 26 groups as on 2026-12-17 with new names. Its `industry_map_sha256` and the
+   industry factor codes change (`ind_metals_mining` for `ind_steel`). No model version
+   was published on the old names.
+4. **Two names that give one factor code are refused**, when the order is read and again
+   when the map is built: two groups under one code would be one industry factor. A
+   name may hold a comma; `industry_map.csv` is written and read as CSV, quoting it.
+

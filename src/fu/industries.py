@@ -19,6 +19,7 @@ synthetic file in the same format.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import re
 from dataclasses import dataclass, field
@@ -102,15 +103,24 @@ class IndustryMap:
 
 
 def load_industry_map(path: str | Path) -> IndustryMap:
-    """Read ``ff_code,model_industry`` lines (a header line is allowed)."""
+    """Read ``ff_code,model_industry`` CSV lines (a header line is allowed).
+
+    A model industry's name may hold a comma, quoted as CSV quotes it.
+    """
     mapping: dict[int, str] = {}
     for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.startswith("ff_code"):
             continue
-        code, _, name = line.partition(",")
-        if not name.strip():
+        parts = next(csv.reader([line]))
+        if len(parts) != 2 or not parts[1].strip():
             raise InputError(f"{path}:{number}: expected ff_code,model_industry")
-        mapping[int(code)] = name.strip()
+        try:
+            code = int(parts[0])
+        except ValueError as exc:
+            raise InputError(f"{path}:{number}: {exc}") from exc
+        if code in mapping:
+            raise InputError(f"{path}:{number}: industry {code} appears twice")
+        mapping[code] = parts[1].strip()
     if UNMAPPED not in mapping:
         raise InputError(f"{path}: the unmapped bucket (code 0) must be placed explicitly")
     return IndustryMap(mapping)
@@ -155,10 +165,14 @@ def build_industry_map(
         groups[target] |= groups.pop(victim)
         merges.append((victim, target))
     model_industry: dict[int, str] = {}
+    labels = {
+        root: names.get(root, "Unmapped" if root == UNMAPPED else f"FF{root}") for root in groups
+    }
+    if len(set(labels.values())) != len(labels):
+        raise InputError(f"two standing industries share a model-industry name: {labels}")
     for root, members in groups.items():
-        label = names.get(root, "Unmapped" if root == UNMAPPED else f"FF{root}")
         for m in members:
-            model_industry[m] = label
+            model_industry[m] = labels[root]
     return IndustryMap(model_industry, tuple(merges))
 
 

@@ -1,51 +1,51 @@
 ff_code,model_industry
-0,BusSv
-1,Food
-2,Food
-3,Food
-4,Food
-5,Food
-6,Meals
-7,Meals
-8,BusSv
-9,Clths
-10,Clths
-11,Hlth
-12,MedEq
-13,Drugs
-14,Chems
-15,Chems
-16,Clths
-17,BldMt
-18,Cnstr
-19,Steel
-20,Mach
-21,Mach
-22,Mach
-23,Autos
-24,Mach
-25,Mach
-26,Mach
-27,Steel
-28,Steel
-29,Steel
-30,Oil
-31,Util
-32,Telcm
-33,BusSv
-34,BusSv
-35,Hardw
-36,Softw
-37,Chips
-38,LabEq
-39,Chems
-40,Chems
-41,Trans
-42,Whlsl
-43,Rtail
-44,Meals
+0,Business Services
+1,"Food, Beverages & Tobacco"
+2,"Food, Beverages & Tobacco"
+3,"Food, Beverages & Tobacco"
+4,"Food, Beverages & Tobacco"
+5,"Food, Beverages & Tobacco"
+6,Restaurants & Leisure
+7,Restaurants & Leisure
+8,Business Services
+9,Apparel & Household Goods
+10,Apparel & Household Goods
+11,Health Care Services
+12,Medical Equipment
+13,Pharmaceuticals
+14,Chemicals & Packaging
+15,Chemicals & Packaging
+16,Apparel & Household Goods
+17,Building Materials
+18,Construction
+19,Metals & Mining
+20,Capital Goods
+21,Capital Goods
+22,Capital Goods
+23,Autos & Parts
+24,Capital Goods
+25,Capital Goods
+26,Capital Goods
+27,Metals & Mining
+28,Metals & Mining
+29,Metals & Mining
+30,Oil & Gas
+31,Utilities
+32,Telecommunications
+33,Business Services
+34,Business Services
+35,Computer Hardware
+36,Software
+37,Semiconductors
+38,Lab & Measuring Equipment
+39,Chemicals & Packaging
+40,Chemicals & Packaging
+41,Transportation
+42,Wholesale
+43,Retail
+44,Restaurants & Leisure
 45,Banks
-46,Insur
-47,Fin
-48,Fin
-49,Util
+46,Insurance
+47,Financial Services & Real Estate
+48,Financial Services & Real Estate
+49,Utilities

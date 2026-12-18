@@ -10,55 +10,58 @@
 # industry's business and returns sit closest to, not by SIC adjacency alone.
 # Code 0 is the bucket for SIC codes in no Fama-French range.
 #
-# ff_code,ff_name,neighbours (space-separated codes, nearest first)
-ff_code,ff_name,neighbours
-0,Unmapped,34 49
-1,Agric,2 14 42
-2,Food,3 4 1 43
-3,Soda,4 2
-4,Beer,3 2 5
-5,Smoke,4 2
-6,Toys,7 9 43
-7,Fun,6 33 44
-8,Books,34 39 7
-9,Hshld,10 14 6
-10,Clths,16 9 43
-11,Hlth,12 13 33
-12,MedEq,38 13 11
-13,Drugs,12 14 11
-14,Chems,15 13 9
-15,Rubbr,14 16 9
-16,Txtls,10 15 14
-17,BldMt,18 20 14
-18,Cnstr,17 47 20
-19,Steel,20 28 21
-20,FabPr,21 19 17
-21,Mach,20 22 24
-22,ElcEq,21 37 20
-23,Autos,21 20 41
-24,Aero,26 21 25
-25,Ships,24 41 21
-26,Guns,24 21
-27,Gold,28 19
-28,Mines,27 29 19
-29,Coal,28 30
-30,Oil,29 31 28
-31,Util,30 32
-32,Telcm,31 34 36
-33,PerSv,34 44 11
-34,BusSv,36 33 8
-35,Hardw,37 36 22
-36,Softw,34 35 37
-37,Chips,35 22 38
-38,LabEq,12 37 22
-39,Paper,40 8 14
-40,Boxes,39 20 15
-41,Trans,25 42 30
-42,Whlsl,43 41 1
-43,Rtail,42 44 10
-44,Meals,43 33 2
-45,Banks,48 46 47
-46,Insur,48 45
-47,RlEst,48 18 45
-48,Fin,45 46 47
-49,Other,31 34 42 0
+# Labels approved by the owner on 2026-12-18 (ADR 0004, amendment 2026-12-18).
+# ff_code,ff_name,neighbours (space-separated codes, nearest first),label (the
+# model industry's name when this industry is the one its group stands on; empty
+# keeps French's short name)
+ff_code,ff_name,neighbours,label
+0,Unmapped,34 49,
+1,Agric,2 14 42,
+2,Food,3 4 1 43,"Food, Beverages & Tobacco"
+3,Soda,4 2,
+4,Beer,3 2 5,
+5,Smoke,4 2,
+6,Toys,7 9 43,
+7,Fun,6 33 44,
+8,Books,34 39 7,
+9,Hshld,10 14 6,
+10,Clths,16 9 43,Apparel & Household Goods
+11,Hlth,12 13 33,Health Care Services
+12,MedEq,38 13 11,Medical Equipment
+13,Drugs,12 14 11,Pharmaceuticals
+14,Chems,15 13 9,Chemicals & Packaging
+15,Rubbr,14 16 9,
+16,Txtls,10 15 14,
+17,BldMt,18 20 14,Building Materials
+18,Cnstr,17 47 20,Construction
+19,Steel,20 28 21,Metals & Mining
+20,FabPr,21 19 17,
+21,Mach,20 22 24,Capital Goods
+22,ElcEq,21 37 20,
+23,Autos,21 20 41,Autos & Parts
+24,Aero,26 21 25,
+25,Ships,24 41 21,
+26,Guns,24 21,
+27,Gold,28 19,
+28,Mines,27 29 19,
+29,Coal,28 30,
+30,Oil,29 31 28,Oil & Gas
+31,Util,30 32,Utilities
+32,Telcm,31 34 36,Telecommunications
+33,PerSv,34 44 11,
+34,BusSv,36 33 8,Business Services
+35,Hardw,37 36 22,Computer Hardware
+36,Softw,34 35 37,Software
+37,Chips,35 22 38,Semiconductors
+38,LabEq,12 37 22,Lab & Measuring Equipment
+39,Paper,40 8 14,
+40,Boxes,39 20 15,
+41,Trans,25 42 30,Transportation
+42,Whlsl,43 41 1,Wholesale
+43,Rtail,42 44 10,Retail
+44,Meals,43 33 2,Restaurants & Leisure
+45,Banks,48 46 47,Banks
+46,Insur,48 45,Insurance
+47,RlEst,48 18 45,
+48,Fin,45 46 47,Financial Services & Real Estate
+49,Other,31 34 42 0,

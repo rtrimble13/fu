@@ -8,7 +8,7 @@ a hash of the industry map's rows (`fu.run.industry_map_sha256`).
 |---|---|---|
 | `siccodes49.txt` | Kenneth French's SIC-to-Fama-French-49 definitions, his `Siccodes49.txt` | Published file, committed 2026-12-16 |
 | `ff49_neighbours.csv` | The order thin industries merge in (`fu industries build`) | **Approved** by the owner, 2026-12-16 (#39), with Unmapped into BusSv first since 2026-12-17 (ADR 0004, amendments 2026-12-16 and 2026-12-17) |
-| `industry_map.csv` | The model industries, built from the census and the neighbour order | **Built** 2026-12-17: 26 industries |
+| `industry_map.csv` | The model industries, built from the census and the neighbour order | **Built** 2026-12-17: 26 industries; relabelled 2026-12-18 with the owner's names (same groups) |
 
 ## `siccodes49.txt`
 
@@ -27,15 +27,17 @@ a hash of the industry map's rows (`fu.run.industry_map_sha256`).
 
 Written by `fu industries build`, never by hand. A different map is a new model version.
 
-- **`industry_map_sha256`:** `85143dc780666dad51905b414942e0b00d8f5bee4df6dcc48b2e3d1e91d1c057`,
+- **`industry_map_sha256`:** `a5cfec7f2ee44532152bb80518de62dbc81c31644da77a200e673034304c5c1e`,
   the value a model's configuration records (a hash of the map's rows, not of the file's
   bytes), pinned in `tests/test_census.py`. The file's own sha256 is
-  `27a7d8d7a5bc6ac9e0e950d7fd15f308ffe9827ee16938b0998ce8a5df6568b9`.
+  `08981947d50b0aaf7c5a3253453bcc57c18883530ff2dbeaa5e0745c1d440664`.
 - **Census:** `fu industries census`, fu 0.14.0 (67cea7a), model `us_equity_v1@1`, 335
   review dates from 1999-01 to 2026-11, run on the warehouse host 2026-12-14 to 16;
   kept there in `/srv/fafnir-m0b/census-20261214b`. sha256 of `census.json`:
   `4efa7c0249e43251d8da0d351b195ccbcc4f94f1a860e98b2986e8f2a1b861f7`.
-- **Neighbour order:** `ff49_neighbours.csv` as committed with the map.
+- **Neighbour order:** `ff49_neighbours.csv` as committed with the map. Its `label`
+  column names each group by the industry it stands on (ADR 0004, amendment
+  2026-12-18); a name with a comma is quoted, as CSV quotes it.
 - **Rebuild it** (the same inputs give the same file):
 
 ```bash
@@ -45,31 +47,31 @@ fu --format json industries build --census DIR --neighbours maps/ff49_neighbours
 
 The 26 industries. Names are ESTU names per review date; "lowest" is the fewest on any.
 
-| Model industry | Holds (Fama-French 49) | Median names | Lowest |
-|---|---|---|---|
-| Autos | Autos | 35 | 21 |
-| Banks | Banks | 156 | 129 |
-| BldMt | BldMt | 32 | 22 |
-| BusSv | BusSv, Unmapped, Books, PerSv | 184 | 113 |
-| Chems | Chems, Rubbr, Paper, Boxes | 92 | 55 |
-| Chips | Chips | 110 | 67 |
-| Clths | Clths, Hshld, Txtls | 57 | 33 |
-| Cnstr | Cnstr | 30 | 24 |
-| Drugs | Drugs | 119 | 83 |
-| Fin | Fin, RlEst | 189 | 141 |
-| Food | Food, Agric, Soda, Beer, Smoke | 54 | 38 |
-| Hardw | Hardw | 34 | 20 |
-| Hlth | Hlth | 33 | 26 |
-| Insur | Insur | 101 | 77 |
-| LabEq | LabEq | 37 | 29 |
-| Mach | Mach, FabPr, ElcEq, Aero, Ships, Guns | 113 | 97 |
-| Meals | Meals, Toys, Fun | 72 | 57 |
-| MedEq | MedEq | 52 | 39 |
-| Oil | Oil | 84 | 35 |
-| Rtail | Rtail | 118 | 66 |
-| Softw | Softw | 128 | 103 |
-| Steel | Steel, Gold, Mines, Coal | 46 | 29 |
-| Telcm | Telcm | 51 | 21 |
-| Trans | Trans | 60 | 42 |
-| Util | Util, Other | 100 | 77 |
-| Whlsl | Whlsl | 57 | 35 |
+| Model industry | Factor code | Holds (Fama-French 49; the first is the one it stands on) | Median names | Lowest |
+|---|---|---|---|---|
+| Apparel & Household Goods | `ind_apparel_household_goods` | Clths, Hshld, Txtls | 57 | 33 |
+| Autos & Parts | `ind_autos_parts` | Autos | 35 | 21 |
+| Banks | `ind_banks` | Banks | 156 | 129 |
+| Building Materials | `ind_building_materials` | BldMt | 32 | 22 |
+| Business Services | `ind_business_services` | BusSv, Unmapped, Books, PerSv | 184 | 113 |
+| Capital Goods | `ind_capital_goods` | Mach, FabPr, ElcEq, Aero, Ships, Guns | 113 | 97 |
+| Chemicals & Packaging | `ind_chemicals_packaging` | Chems, Rubbr, Paper, Boxes | 92 | 55 |
+| Computer Hardware | `ind_computer_hardware` | Hardw | 34 | 20 |
+| Construction | `ind_construction` | Cnstr | 30 | 24 |
+| Financial Services & Real Estate | `ind_financial_services_real_estate` | Fin, RlEst | 189 | 141 |
+| Food, Beverages & Tobacco | `ind_food_beverages_tobacco` | Food, Agric, Soda, Beer, Smoke | 54 | 38 |
+| Health Care Services | `ind_health_care_services` | Hlth | 33 | 26 |
+| Insurance | `ind_insurance` | Insur | 101 | 77 |
+| Lab & Measuring Equipment | `ind_lab_measuring_equipment` | LabEq | 37 | 29 |
+| Medical Equipment | `ind_medical_equipment` | MedEq | 52 | 39 |
+| Metals & Mining | `ind_metals_mining` | Steel, Gold, Mines, Coal | 46 | 29 |
+| Oil & Gas | `ind_oil_gas` | Oil | 84 | 35 |
+| Pharmaceuticals | `ind_pharmaceuticals` | Drugs | 119 | 83 |
+| Restaurants & Leisure | `ind_restaurants_leisure` | Meals, Toys, Fun | 72 | 57 |
+| Retail | `ind_retail` | Rtail | 118 | 66 |
+| Semiconductors | `ind_semiconductors` | Chips | 110 | 67 |
+| Software | `ind_software` | Softw | 128 | 103 |
+| Telecommunications | `ind_telecommunications` | Telcm | 51 | 21 |
+| Transportation | `ind_transportation` | Trans | 60 | 42 |
+| Utilities | `ind_utilities` | Util, Other | 100 | 77 |
+| Wholesale | `ind_wholesale` | Whlsl | 57 | 35 |
