@@ -79,6 +79,7 @@ float64. A descriptor stage holding 30 such fields is under 400 MB.
 | 2026-12-18 | M9 (fu#45) | The same, 0.21.0 | 1.59, 1.60 and 1.67 GB, flat; 25.6 s a month. Every output file the same to the byte |
 | 2026-12-18 | M9 (fu#45) | The fixture's whole year, `--chunk year` (one run; the reads carried from month to month), before and with 0.21.0 | Before: 3.35 GB, 28.5 s a month. 0.21.0: 1.66 GB, 20.5 s a month, the year's artifact written in the run (314 MB) |
 | 2026-12-18 | M9 (fu#45) | The same year, `--chunk quarter`, 0.21.0 | 1.63 to 1.73 GB per quarter; 24.7 s a month (each quarter reads its lookback again) |
+| 2026-12-18 | M9 (fu#45) | The fixture rescaled to the host's reads of that day (14,200 securities wide, 4.57 million price rows a lookback, 4.04 million statement versions of the frame's securities), 2025-01 to 03, `--chunk year`, 0.21.1 and 0.21.2 | `fundamentals` peaked at 1.88, 1.67 and 1.79 GB in 0.21.1, entering month two at 1.57 GB; 0.21.2: 1.46, 1.40 and 1.34 GB, entering at 1.25 GB. Month two's `read.prices` left 1.32 GB, now 0.96; `frame` peaked at 1.55 GB, now 1.19. 26.6 s a month (27.1). Every output file and the run id the same |
 | 2026-12-14 | EI-14.1, 14.3 | The regime estimator on 800 simulated months of log changes, 10 starts (the size ADR 0012 estimates), and a whole `fu regime compute` on the synthetic composite (362 months, from Parquet) | Estimation 0.2 to 0.4 s, peak resident memory 113 MB; the whole run 0.2 s. At that rate 2,000 as-of dates take under 15 minutes of estimation, before the warehouse reads (one as-of read per date), which are measured on the host at EI-14's exit check |
 
 Reading from the warehouse is not in that figure; fafnir's `scripts/time_panel_reads.py`
@@ -133,7 +134,7 @@ the same run would get another id when resumed.
 ### Re-measuring on the host
 
 The operator's run, as on 2026-12-18 but at the cap and with the default chunk, from
-empty state and output directories, with fu 0.21.0 or later installed at `/opt/fu`
+empty state and output directories, with fu 0.21.2 or later installed at `/opt/fu`
 (the other `systemd-run` properties as that day's run):
 
 ```bash
@@ -170,6 +171,32 @@ was killed in `fundamentals`: it began at 1.88 GB, after a `read.prices` of 61 s
 that raised the process from 0.94 to 1.64 GB, and `fundamentals` needs about 300 MB
 more. A month after the first is about 1.5 minutes (reads 62 s, compute about 30 s).
 What a run carries from month to month is the next cut.
+
+**What a run carried into month two, and the cut (0.21.2).** Reproduced on the shaped
+fixture rescaled to that day's reads, three things stood beside the chunk's own
+arrays when `fundamentals` began, none of them needed:
+
+- **A decoded copy of the statements.** The held read keeps its text columns
+  dictionary-encoded, but each answer was a filtered copy decoded back to text (443
+  MB on the host, against about 165 MB encoded). The answers now stay encoded, with
+  one-byte indices (`ReadAhead.statements`; 38 bytes a version instead of about 100),
+  and `fundamental_panel` reads either form. The held read itself fell from 56 to 38
+  bytes a version.
+- **A sorted copy of the carried prices.** Each answer after the first was the held
+  bars, sorted into a new table beside them (322 MB on the host; the host's `read.prices`
+  in February raised the process by 0.7 GB). The held bars are now kept in security
+  and date order, so the answer shares their buffers; the first answer is the held
+  copy too, so the inner read's columns that nothing reads are freed with it.
+- **Wider working arrays in `fundamental_panel`** than the values need: dates and
+  versions are held in 32 bits and the security ids freed once grouped (about 90 MB
+  on 4.33 million versions).
+
+On the fixture, `fundamentals` in month two fell from 1.67 to 1.40 GB, and nothing
+after the first month's reads passes 1.40 GB. The higher peaks still in the fixture's
+stage log are `FixtureSource` reading its whole statements file for each statements
+read (1.86 GB in January), which a warehouse read does not do. From the host's own
+numbers, February should enter `fundamentals` at about 1.5 GB and peak near 1.75 GB.
+That is an estimate until the host re-runs the quarter.
 
 ## How each milestone is measured
 

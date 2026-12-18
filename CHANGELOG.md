@@ -7,6 +7,27 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-18
+
+- What a year run carries from month to month is no longer copied beside the chunk
+  (fu#45). On the host (0.21.1 at the 2 GB cap) January completed and February was
+  killed in `fundamentals`, which began at 1.88 GB. On the fixture rescaled to the
+  host's reads, month two's `fundamentals` peak fell from 1.67 to 1.40 GB, and month
+  two's `read.prices` from leaving 1.32 GB to 0.96 GB. **No output changes**: every
+  artifact file and the run id are the same, and the golden tests pass unchanged.
+  - `ReadAhead.statements` answers keep the text columns dictionary-encoded, as held,
+    with one-byte indices: decoded, the same values. A decoded copy of the year's
+    versions (443 MB on the host) was made for every chunk. `fundamental_panel`
+    reads either form.
+  - `CarriedPrices` keeps its held bars in security and date order, so an answer
+    shares their buffers instead of being a sorted copy beside them (322 MB on the
+    host); the first answer is the held copy too, with the price columns the engine
+    reads.
+  - `fundamental_panel` holds dates and versions in 32 bits and frees the security
+    ids once grouped.
+  - `scripts/time_exposures.py`'s shaped fixture matches the host's reads of
+    2026-12-18: 14,200 securities wide, 4.04 million statement versions for the frame.
+
 ## [0.21.1] - 2026-12-18
 
 - The held statements read is of the securities asked for, not every security

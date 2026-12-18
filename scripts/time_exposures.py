@@ -242,13 +242,13 @@ def write_real_fixture(
     year: int,
     months: int = 12,
     *,
-    covered: int = 5400,
-    funds: int = 2500,
+    covered: int = 4900,
+    funds: int = 6900,
     other: int = 1200,
     turnover: int = 1200,
     dead: int = 4000,
     history_from: int = 1999,
-    mean_years: float = 8.0,
+    mean_years: float = 17.0,
     filings_per_year: int = 12,
     seed: int = 1,
 ) -> dict[str, int]:
@@ -262,11 +262,15 @@ def write_real_fixture(
     - a **wide price read**: ``covered`` common stocks, ``funds`` ETFs, ``other``
       secondary classes and ADRs, and ``turnover`` securities that list or delist
       inside the lookback: every security with a bar in the range, as
-      ``panel_prices`` returns them, with all of its columns;
+      ``panel_prices`` returns them, with all of its columns (14,200 wide and 4.57
+      million rows for a month's lookback, against the host's 4.77 million; about
+      6,100 securities can be covered, as the host's frame);
     - a **deep statements read**: every version still open, back to ``history_from``,
       about ``mean_years`` of history per security (exponential), 8% restated, about
       12% of items missing, and ``dead`` delisted securities whose versions are still
-      open (``known_to`` null) though they have no bar: about 4.5 million rows;
+      open (``known_to`` null) though they have no bar: about 6.9 million rows, 4.0
+      million of them the frame's securities' (the host's read of the frame's 6,107
+      securities was 4.33 million on 2026-12-18);
     - **every filing header**: a 10-K, three 10-Qs and 8-Ks, ``filings_per_year`` a
       year over each security's history;
     - every column of the universe read.

@@ -199,6 +199,16 @@ def _traded(start: date, end: date) -> set[int]:
     return {s for s in BARS if _trades(s, start, end)}
 
 
+def _decoded(table: pa.Table) -> pa.Table:
+    """``table`` with its dictionary-encoded columns as text: the statements answers
+    keep the text columns encoded, as held (fu#45); decoded, fafnir's own."""
+    for i, f in enumerate(table.schema):
+        if pa.types.is_dictionary(f.type):
+            assert pa.types.is_int8(f.type.index_type), f.name  # a handful of values each
+            table = table.set_column(i, f.name, table[f.name].cast(f.type.value_type))
+    return table
+
+
 def test_every_chunk_gets_the_statements_its_own_read_would() -> None:
     plain, ahead = FafnirReads(), ReadAhead(FafnirReads(), until=RUN[1])
     items = ("revenue", "total_assets")
@@ -206,7 +216,8 @@ def test_every_chunk_gets_the_statements_its_own_read_would() -> None:
     for lo, hi in CHUNKS:
         want, got = plain.statements(items, lo, hi), ahead.statements(items, lo, hi)
         assert got.table.to_pylist() == want.table.to_pylist(), f"chunk {lo}..{hi}"
-        assert got.table.schema == want.table.schema
+        assert _decoded(got.table).schema == want.table.schema
+        assert pa.types.is_dictionary(got.table.schema.field("item").type)
         assert got.extras["splits"].to_pylist() == want.extras["splits"].to_pylist()
         held = ahead._held["statements"].table
         closed_in_lookback += sum(
@@ -226,7 +237,7 @@ def test_a_request_for_some_securities_gets_fafnirs_answer_for_them() -> None:
         ids = sorted(_traded(lo, hi))[k % 2 :: 2] or [99]  # a security with no versions
         want, got = plain.statements(items, lo, hi, ids), ahead.statements(items, lo, hi, ids)
         assert got.table.to_pylist() == want.table.to_pylist(), f"chunk {lo}..{hi}"
-        assert got.table.schema == want.table.schema
+        assert _decoded(got.table).schema == want.table.schema
         assert got.extras["splits"].to_pylist() == want.extras["splits"].to_pylist()
         assert set(got.table["security_id"].to_pylist()) <= set(ids)
     # A held read reads each security once: a later request adds only those not held.
@@ -255,7 +266,7 @@ def test_the_held_read_holds_only_the_securities_asked_for() -> None:
         ids = sorted(_traded(lo, hi))
         want, got = plain.statements(items, lo, hi, ids), ahead.statements(items, lo, hi, ids)
         assert got.table.to_pylist() == want.table.to_pylist(), f"chunk {lo}..{hi}"
-        assert got.table.schema == want.table.schema
+        assert _decoded(got.table).schema == want.table.schema
         assert got.extras["splits"].to_pylist() == want.extras["splits"].to_pylist()
         held = ahead._held["statements"]
         assert held.ids is not None and set(held.table["security_id"].to_pylist()) <= held.ids
