@@ -471,8 +471,13 @@ def compute_run(
     if len(run_sessions) == 0:
         raise InputError(f"no sessions between {date_from} and {date_to}")
     first_session = _to_date(run_sessions[0])
-    earlier, cal = _sessions(source, model_start, first_session - timedelta(days=1))
-    lineage.append(cal)
+    if first_session > model_start:
+        earlier, cal = _sessions(source, model_start, first_session - timedelta(days=1))
+        lineage.append(cal)
+    else:
+        # The run starts on the model's first date: there is no earlier range to
+        # read, and duk refuses one that ends before it starts.
+        earlier = np.array([], dtype="datetime64[D]")
     starts_model = len(earlier) == 0
     engine_end = _engine_end(source, run_sessions, lineage)
 
