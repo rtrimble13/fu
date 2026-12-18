@@ -7,6 +7,17 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-18
+
+- A run that starts on the model's first date no longer asks the warehouse for the
+  empty range before it. duk refuses a range that ends before it starts, so on the
+  host such a run stopped before reading anything (`DataSourceError: end date
+  2025-01-01 precedes start date 2025-01-02`, the first timing run, 2026-12-18), and so
+  would the full backfill from 1999-01-04. The fixture source answered the same range
+  with no rows, which is why the tests did not catch it; a new test refuses it as duk
+  does. The outputs are unchanged. The manifest of such a run no longer lists the empty
+  calendar read.
+
 ## [0.19.0] - 2026-12-17
 
 - French's `Siccodes49.txt` committed as `maps/siccodes49.txt`, byte for byte (sha256

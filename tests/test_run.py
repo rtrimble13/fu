@@ -325,6 +325,35 @@ def test_an_absent_transformed_column_is_recovered_by_the_stated_rule(run: RunRe
 
 
 # -- chunking, determinism, state (sections 2 and 6) ------------------------------------
+class _RefusesEmptyRanges:
+    """The golden source, refusing a range that ends before it starts as duk does
+    (``DataSourceError: end date ... precedes start date ...``)."""
+
+    def __init__(self) -> None:
+        self._source = golden_source()
+
+    def __getattr__(self, name: str) -> Any:
+        read = getattr(self._source, name)
+
+        def guarded(start: date, end: date, *args: Any, **kwargs: Any) -> Any:
+            if end < start:
+                raise AssertionError(f"{name}: end date {end} precedes start date {start}")
+            return read(start, end, *args, **kwargs)
+
+        return guarded if name in ("rates", "prices", "universe", "filings") else read
+
+
+def test_a_run_from_the_models_first_date_asks_for_no_empty_range(
+    run: RunResult, tmp_path: Path
+) -> None:
+    """A run that starts on the model's first date has nothing before it. It must not
+    ask the warehouse for the empty range before it: duk refuses one (the host's first
+    timing run, 2026-12-18, stopped there)."""
+    first = _run(tmp_path, source=_RefusesEmptyRanges())
+    assert first.sessions == run.sessions
+    pd.testing.assert_frame_equal(_table(first, "factor_return"), _table(run, "factor_return"))
+
+
 def test_a_monthly_backfill_equals_one_run(run: RunResult, tmp_path: Path) -> None:
     report = backfill(
         golden_source(),
