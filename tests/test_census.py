@@ -25,6 +25,7 @@ from fu.data import Read
 from fu.errors import InputError
 from fu.industries import SicMap, load_industry_map, load_sic_map
 from fu.model import US_EQUITY_V1
+from fu.run import industry_map_sha256
 from golden_support import GOLDEN, OUTPUT_END, OUTPUT_START, golden_rows, golden_source
 
 SIC = GOLDEN / "siccodes_synthetic.txt"
@@ -295,3 +296,23 @@ def test_the_committed_sic_map_is_frenchs_file() -> None:
     assert sum(high - low + 1 for low, high, _ in sic.ranges) == 5054
     order = cen.load_neighbours(maps / "ff49_neighbours.csv", sic)
     assert sorted(order.order) == list(range(50))
+
+
+#: ``industry_map_sha256`` of ``maps/industry_map.csv`` (``maps/README.md``), the value a
+#: model's configuration records. A different map is a new model version.
+INDUSTRY_MAP_SHA256 = "85143dc780666dad51905b414942e0b00d8f5bee4df6dcc48b2e3d1e91d1c057"
+
+
+def test_the_committed_industry_map_is_the_one_built() -> None:
+    maps = Path(__file__).parents[1] / "maps"
+    imap = load_industry_map(maps / "industry_map.csv")
+    assert industry_map_sha256(imap) == INDUSTRY_MAP_SHA256
+    # Every Fama-French industry and the unmapped bucket has a model industry, and each
+    # model industry is named for a standing industry of its own group.
+    assert sorted(imap.model_industry) == list(range(50))
+    assert len(imap.industries) == 26
+    names = {0: "Unmapped", **{i + 1: n for i, n in enumerate(FF49)}}
+    assert {n for c, n in imap.model_industry.items() if names[c] == n} == set(imap.industries)
+    # The owner's two decisions of 2026-12-16 and 17 (ADR 0004).
+    assert imap.model_industry[49] == "Util"
+    assert imap.model_industry[0] == "BusSv"

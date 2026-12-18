@@ -145,15 +145,18 @@ Open, needing the warehouse:
    classification backfill).
 3. **The Fama-French map** (`Siccodes49`) and the model-industry merge order: loaded from
    French's library and built with `fu.industries.build_industry_map` on real ESTU
-   counts before M9. Until then the industry step is tested on a synthetic map only.
+   counts before M9. The engine's tests use a synthetic map.
    The tools are built (0.13.0): `fu industries census` counts the ESTU's names per
    Fama-French industry on every review date and measures the M0b gate's coverage, and
    `fu industries build` merges by the neighbour order in `maps/ff49_neighbours.csv`
-   (approved by the owner on 2026-12-16, with Other merging into Util first). The census
+   (approved by the owner on 2026-12-16, with Other merging into Util first, and Unmapped
+   into BusSv first since 2026-12-17). The census
    ran on the host from 1999-01 to 2026-11 (2026-12-14 to 16, fu 0.14.0): gate passed,
    lowest classified ESTU cap share 99.88%, 26 of the 50 buckets thin. French's file is
    committed as `maps/siccodes49.txt` (2026-12-16; sha256 5d0c29b0…c24827f, the file
-   fafnir loaded as `ff49-v1` and the census read). Open: the map built.
+   fafnir loaded as `ff49-v1` and the census read). **Done 2026-12-17 (0.19.0):** the map
+   is built, `maps/industry_map.csv`, 26 model industries (ADR 0004, amendment
+   2026-12-17).
 4. **The ESTU's vendor categories** (`EstuRule.common_stock_categories` since M4b) are
    to be checked against the warehouse's vocabulary.
 5. **Timing on real reads**: the engine's time above excludes reading; fafnir's

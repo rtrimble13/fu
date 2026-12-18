@@ -7,10 +7,17 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-17
+
 - French's `Siccodes49.txt` committed as `maps/siccodes49.txt`, byte for byte (sha256
   `5d0c29b0…c24827f`, downloaded 2026-12-11; the file fafnir loaded as `ff49-v1`), with
-  `maps/README.md` and a test pinning its hash. Status text brought up to date. No change
-  to what ships.
+  `maps/README.md` and a test pinning its hash. Status text brought up to date.
+- The model's industry map, `maps/industry_map.csv`: 26 industries, built by `fu
+  industries build` from the host's census of 1999-01 to 2026-11 (ADR 0004, amendment
+  2026-12-17; the groups and their sizes are in `maps/README.md`). A test pins its hash.
+- The neighbour order sends Unmapped (SIC codes in no Fama-French range) to BusSv first,
+  then Other: Other goes to Util since 0.18.1, and none of the unmapped codes is a
+  utility. No code changed, and no model version used the earlier order.
 
 ## [0.18.1] - 2026-12-16
 
