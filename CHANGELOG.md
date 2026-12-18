@@ -7,6 +7,18 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-18
+
+- Stage logging for timing runs (fu#45): `fu --log-stages ...` (or `FU_LOG_STAGES=1`)
+  writes one `fu-stage` JSON line to stderr as each stage of a run ends: every read
+  (with its rows and Arrow size), the price frame, filer status, fundamentals,
+  industries, the ESTU, descriptors and exposures per monthly chunk, then the
+  estimation, the artifact's rows, diagnostics, the state and the artifact's write, and
+  the whole run. Each line gives the wall time, resident memory at the end, the peak
+  sampled while the stage ran, Arrow's allocated bytes and the process's peak so far.
+  Off by default. Nothing reaches stdout, an artifact or a manifest: a run publishes the
+  same bytes with it on (a test holds that).
+
 ## [0.19.1] - 2026-12-18
 
 - A run that starts on the model's first date no longer asks the warehouse for the

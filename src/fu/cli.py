@@ -34,7 +34,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from fu import __version__
+from fu import __version__, stages
 from fu.artifacts import load_manifest
 from fu.errors import ExitCode, FuError, InputError, UsageError
 
@@ -790,6 +790,14 @@ def build_parser() -> argparse.ArgumentParser:
         default="text",
         help="text (default) or json: one JSON object on stdout",
     )
+    parser.add_argument(
+        "--log-stages",
+        action="store_true",
+        help=(
+            "log each stage's wall time and memory to stderr, one 'fu-stage' JSON line "
+            "each (also FU_LOG_STAGES=1); outputs are unchanged"
+        ),
+    )
     groups: dict[str, Any] = {}
     top = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
 
@@ -1249,6 +1257,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run ``fu``; return the exit status."""
     parser = build_parser()
     args = parser.parse_args(argv)  # exits 2 on a usage error
+    if args.log_stages:
+        stages.enable()
+    else:
+        stages.enable_from_environment()
     base: Result = {"command": args.name, "fu_version": __version__}
     try:
         result = args.handler(args)

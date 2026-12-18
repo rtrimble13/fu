@@ -106,6 +106,7 @@ fu --format json diagnose path/to/artifact     # exit 5 on a breached threshold
 fu --format json compute --from D --to D --dsn DSN --sic-map F --industry-map F \
    --state-dir DIR --out DIR                     # one run; --fixture DIR for Parquet
 fu --format json backfill --from D --to D --chunk year ...   # resumable chunks
+fu --log-stages --format json backfill ...   # each stage's time and memory to stderr
 fu --format json run reproduce DIR/manifest.json ...          # exit 6 on a mismatch
 fu --format json registry export --sic-map F --industry-map F --out registry.json
 # The industry map (ADR 0004): count the ESTU per Fama-French industry, then merge
@@ -200,6 +201,7 @@ src/fu/
   analysis.py      attribution, risk decomposition, candidate evaluation
   cli.py           the command; thin
   errors.py        exit codes and error classes
+  stages.py        optional stage timing and memory, logged to stderr (--log-stages)
 tests/             tests; fixtures/golden is the frozen fixture (make_golden_fixture.py)
 scripts/           bootstrap, install, the version gate, the bump, the golden fixture,
                    the screening-panel cross-check, the timing run, the ESTU

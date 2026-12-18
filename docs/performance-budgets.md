@@ -98,6 +98,8 @@ Each measurement is recorded in the pull request that closes the milestone.
 ## If a budget is missed
 
 1. Profile. Find whether the time is in reading, in fu's arithmetic, or in writing.
+   `fu --log-stages` (or `FU_LOG_STAGES=1`) logs each stage's wall time and memory to
+   stderr, one `fu-stage` JSON line each, without changing any output (fu#45).
 2. Reading: fix it in duk's bulk reads, in fafnir.
 3. Arithmetic: vectorize first. Only if that fails, add a compiled kernel with the Python
    version kept as its tested reference

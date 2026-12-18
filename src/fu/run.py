@@ -61,6 +61,7 @@ from fu.indices import METHOD, IndexState
 from fu.industries import IndustryMap, SicMap
 from fu.model import ModelConfig
 from fu.risk import FactorRiskState, SpecificRiskState, decay, pack_upper, specific_risk
+from fu.stages import stage
 from fu.universe import EstuState
 
 #: Namespace of run ids (uuid5): a fixed, arbitrary UUID.
@@ -446,6 +447,39 @@ def compute_run(
     (:mod:`fu.diagnostics.factor`); it is recorded in the manifest and is part of the
     run's identity, not the model's.
     """
+    with stage("run", date_from=str(date_from), date_to=str(date_to), run_type=run_type):
+        return _compute_run(
+            source,
+            config,
+            sic_map,
+            industry_map,
+            date_from,
+            date_to,
+            run_type,
+            out_dir,
+            state_dir,
+            allow_dirty=allow_dirty,
+            write_state=write_state,
+            diagnostics=diagnostics,
+        )
+
+
+def _compute_run(
+    source: Source,
+    config: ModelConfig,
+    sic_map: SicMap,
+    industry_map: IndustryMap,
+    date_from: date,
+    date_to: date,
+    run_type: str,
+    out_dir: Path,
+    state_dir: Path,
+    *,
+    allow_dirty: bool = False,
+    write_state: bool = True,
+    diagnostics: DiagnosticsConfig = DEFAULT_DIAGNOSTICS,
+) -> RunResult:
+    """:func:`compute_run`, inside its ``run`` stage (:mod:`fu.stages`)."""
     if run_type not in ("daily", "backfill", "research"):
         raise InputError(f"run type {run_type!r}: expected daily, backfill or research")
     started = datetime.now(UTC)
@@ -579,283 +613,297 @@ def compute_run(
             total_return = np.full(n, np.nan)
             return_imputed = np.zeros(n, bool)
             exits: list[dict[str, np.ndarray]] = []
-            for session in chunk.sessions:
-                day = _to_date(session)
-                ts = pd.Timestamp(session)
-                lo, hi = bounds.get(ts, (0, 0))
-                day_ids = rows["security_id"].to_numpy()[lo:hi].astype(np.int64)
-                day_ret = ret_by_day.get(ts)
-                if day_ret is not None and hi > lo:
-                    pos = np.searchsorted(day_ret["security_id"].to_numpy(), day_ids)
-                    ok = (pos < len(day_ret)) & (
-                        day_ret["security_id"].to_numpy()[np.minimum(pos, len(day_ret) - 1)]
-                        == day_ids
-                    )
-                    total_return[lo:hi][ok] = day_ret["total_return"].to_numpy()[pos[ok]]
-                    return_imputed[lo:hi][ok] = day_ret["return_imputed"].to_numpy()[pos[ok]]
+            with stage("estimation", sessions=len(chunk.sessions)):
+                for session in chunk.sessions:
+                    day = _to_date(session)
+                    ts = pd.Timestamp(session)
+                    lo, hi = bounds.get(ts, (0, 0))
+                    day_ids = rows["security_id"].to_numpy()[lo:hi].astype(np.int64)
+                    day_ret = ret_by_day.get(ts)
+                    if day_ret is not None and hi > lo:
+                        pos = np.searchsorted(day_ret["security_id"].to_numpy(), day_ids)
+                        ok = (pos < len(day_ret)) & (
+                            day_ret["security_id"].to_numpy()[np.minimum(pos, len(day_ret) - 1)]
+                            == day_ids
+                        )
+                        total_return[lo:hi][ok] = day_ret["total_return"].to_numpy()[pos[ok]]
+                        return_imputed[lo:hi][ok] = day_ret["return_imputed"].to_numpy()[pos[ok]]
 
-                if prev is None:
-                    # The model's first session: exposures only; every index starts here.
-                    for k, code in enumerate(codes):
-                        small.add(
-                            "index_level",
-                            factor_code=code,
-                            method=METHOD,
-                            date=day,
-                            level=float(index.levels[k]),
-                            index_return=None,
-                        )
-                else:
-                    consumed = np.zeros(0, np.int64)
-                    # An imputed delisting return can land after its security left the
-                    # coverage universe: its last row (carried in ``departed``) joins
-                    # yesterday's cross-section for that return (ADR 0003; finding C1).
-                    xs, vol_xs = prev, prev_vol
-                    if day_ret is not None:
-                        imp_ids = (
-                            day_ret["security_id"]
-                            .to_numpy()[day_ret["return_imputed"].to_numpy(dtype=bool)]
-                            .astype(np.int64)
-                        )
-                        waiting = imp_ids[~np.isin(imp_ids, prev.ids)]
-                        if waiting.size:
-                            here = np.isin(waiting, departed.rows.ids)
-                            if (~here).any():
-                                _diag(
-                                    small,
-                                    day,
-                                    "return",
-                                    "delisting_returns_unplaced",
-                                    float((~here).sum()),
-                                )
-                            if here.any():
-                                xs, vol_xs = _with_departed(prev, prev_vol, departed, waiting[here])
-                                _diag(
-                                    small,
-                                    day,
-                                    "return",
-                                    "delisting_returns_carried",
-                                    float(here.sum()),
-                                )
-                    r = np.full(len(xs.ids), np.nan)
-                    one = np.zeros(len(xs.ids), bool)
-                    imputed_prev = np.zeros(len(xs.ids), bool)
-                    if day_ret is not None:
-                        ids_r = day_ret["security_id"].to_numpy()
-                        pos = np.searchsorted(ids_r, xs.ids)
-                        ok = (pos < len(ids_r)) & (ids_r[np.minimum(pos, len(ids_r) - 1)] == xs.ids)
-                        r[ok] = day_ret["total_return"].to_numpy()[pos[ok]]
-                        span = day_ret["sessions_spanned"].to_numpy()[pos[ok]]
-                        imp = day_ret["return_imputed"].to_numpy()[pos[ok]]
-                        one[ok] = (span == 1) | imp
-                        imputed_prev[ok] = imp
-
-                    consumed = xs.ids[imputed_prev & np.isfinite(r)]
-                    res = estimate_day(xs, r, one, factors, config, keep_design=True)
-                    first_return_seen = True
-                    plausible = (r > -1.0) & (r <= config.return_screen_max)
-                    diag.factor_bias(res.factor_return, prev_cov)
-                    diag.portfolio_bias(
-                        day,
-                        xs.exposures,
-                        xs.industry,
-                        xs.in_estu,
-                        xs.cap,
-                        vol_xs,
-                        r,
-                        one & plausible,  # an imputed delisting return counts (minor 2)
-                        prev_cov,
-                    )
-                    if res.estimated:
-                        diag.regression(day, res.t_stat, res.design)
-                        small.add(
-                            "regression_stat",
-                            date=day,
-                            n_obs=res.n_obs,
-                            n_estu=res.n_estu,
-                            r2=res.r2,
-                            adj_r2=res.adj_r2,
-                            condition_number=res.condition_number,
-                        )
+                    if prev is None:
+                        # The model's first session: exposures only; every index starts here.
                         for k, code in enumerate(codes):
-                            if np.isfinite(res.factor_return[k]):
-                                small.add(
-                                    "factor_return",
-                                    factor_code=code,
-                                    date=day,
-                                    factor_return=float(res.factor_return[k]),
-                                    std_error=float(res.std_error[k]),
-                                    t_stat=float(res.t_stat[k]),
-                                )
+                            small.add(
+                                "index_level",
+                                factor_code=code,
+                                method=METHOD,
+                                date=day,
+                                level=float(index.levels[k]),
+                                index_return=None,
+                            )
                     else:
-                        _diag(small, day, "return", "regression_not_run", 1.0)
-                    for code in res.absent:
-                        _diag(small, day, "return", "factor_absent", 1.0, code)
-                    if res.screened.any():
-                        _diag(small, day, "return", "returns_screened", float(res.screened.sum()))
-                    index_ret = index.chain(res.factor_return)
-                    for k, code in enumerate(codes):
-                        small.add(
-                            "index_level",
-                            factor_code=code,
-                            method=METHOD,
-                            date=day,
-                            level=float(index.levels[k]),
-                            index_return=None
-                            if not np.isfinite(index_ret[k])
-                            else float(index_ret[k]),
-                        )
-                    if not factor_risk.update(res.factor_return, lam_f):
-                        _diag(small, day, "risk", "covariance_session_incomplete", 1.0)
-                    specific.update(xs.ids, res.specific_return, lam_s)
-                    # The day's specific returns and weights go on the day's rows.
-                    if hi > lo:
-                        pos = np.searchsorted(xs.ids, day_ids)
-                        ok = (pos < len(xs.ids)) & (
-                            xs.ids[np.minimum(pos, len(xs.ids) - 1)] == day_ids
-                        )
-                        specific_return[lo:hi][ok] = res.specific_return[pos[ok]]
-                        reg_weight[lo:hi][ok] = res.regression_weight[pos[ok]]
-                    # A security in yesterday's cross-section with a return today but no
-                    # row today (it left the coverage universe: a delisting, a lapsed
-                    # cap) gets an exit row, so its return, weight and specific return
-                    # are stored and attribution of a portfolio holding it still adds up.
-                    gone = ~np.isin(xs.ids, day_ids) & (
-                        np.isfinite(res.specific_return) | np.isfinite(res.regression_weight)
-                    )
-                    if gone.any():
-                        exits.append(
-                            {
-                                "security_id": xs.ids[gone],
-                                "date": np.full(int(gone.sum()), np.datetime64(day, "D")),
-                                "total_return": r[gone],
-                                "return_imputed": imputed_prev[gone],
-                                "regression_weight": res.regression_weight[gone],
-                                "specific_return": res.specific_return[gone],
-                            }
-                        )
-                        _diag(small, day, "return", "exit_rows", float(gone.sum()))
+                        consumed = np.zeros(0, np.int64)
+                        # An imputed delisting return can land after its security left the
+                        # coverage universe: its last row (carried in ``departed``) joins
+                        # yesterday's cross-section for that return (ADR 0003; finding C1).
+                        xs, vol_xs = prev, prev_vol
+                        if day_ret is not None:
+                            imp_ids = (
+                                day_ret["security_id"]
+                                .to_numpy()[day_ret["return_imputed"].to_numpy(dtype=bool)]
+                                .astype(np.int64)
+                            )
+                            waiting = imp_ids[~np.isin(imp_ids, prev.ids)]
+                            if waiting.size:
+                                here = np.isin(waiting, departed.rows.ids)
+                                if (~here).any():
+                                    _diag(
+                                        small,
+                                        day,
+                                        "return",
+                                        "delisting_returns_unplaced",
+                                        float((~here).sum()),
+                                    )
+                                if here.any():
+                                    xs, vol_xs = _with_departed(
+                                        prev, prev_vol, departed, waiting[here]
+                                    )
+                                    _diag(
+                                        small,
+                                        day,
+                                        "return",
+                                        "delisting_returns_carried",
+                                        float(here.sum()),
+                                    )
+                        r = np.full(len(xs.ids), np.nan)
+                        one = np.zeros(len(xs.ids), bool)
+                        imputed_prev = np.zeros(len(xs.ids), bool)
+                        if day_ret is not None:
+                            ids_r = day_ret["security_id"].to_numpy()
+                            pos = np.searchsorted(ids_r, xs.ids)
+                            ok = (pos < len(ids_r)) & (
+                                ids_r[np.minimum(pos, len(ids_r) - 1)] == xs.ids
+                            )
+                            r[ok] = day_ret["total_return"].to_numpy()[pos[ok]]
+                            span = day_ret["sessions_spanned"].to_numpy()[pos[ok]]
+                            imp = day_ret["return_imputed"].to_numpy()[pos[ok]]
+                            one[ok] = (span == 1) | imp
+                            imputed_prev[ok] = imp
 
-                cov = None
-                if first_return_seen and prev is not None:
-                    cov = factor_risk.covariance(config.factor_cov_min_sessions)
-                    if cov is None:
-                        _diag(
-                            small,
+                        consumed = xs.ids[imputed_prev & np.isfinite(r)]
+                        res = estimate_day(xs, r, one, factors, config, keep_design=True)
+                        first_return_seen = True
+                        plausible = (r > -1.0) & (r <= config.return_screen_max)
+                        diag.factor_bias(res.factor_return, prev_cov)
+                        diag.portfolio_bias(
                             day,
-                            "risk",
-                            "covariance_absent_complete_sessions",
-                            float(factor_risk.count),
+                            xs.exposures,
+                            xs.industry,
+                            xs.in_estu,
+                            xs.cap,
+                            vol_xs,
+                            r,
+                            one & plausible,  # an imputed delisting return counts (minor 2)
+                            prev_cov,
+                        )
+                        if res.estimated:
+                            diag.regression(day, res.t_stat, res.design)
+                            small.add(
+                                "regression_stat",
+                                date=day,
+                                n_obs=res.n_obs,
+                                n_estu=res.n_estu,
+                                r2=res.r2,
+                                adj_r2=res.adj_r2,
+                                condition_number=res.condition_number,
+                            )
+                            for k, code in enumerate(codes):
+                                if np.isfinite(res.factor_return[k]):
+                                    small.add(
+                                        "factor_return",
+                                        factor_code=code,
+                                        date=day,
+                                        factor_return=float(res.factor_return[k]),
+                                        std_error=float(res.std_error[k]),
+                                        t_stat=float(res.t_stat[k]),
+                                    )
+                        else:
+                            _diag(small, day, "return", "regression_not_run", 1.0)
+                        for code in res.absent:
+                            _diag(small, day, "return", "factor_absent", 1.0, code)
+                        if res.screened.any():
+                            _diag(
+                                small, day, "return", "returns_screened", float(res.screened.sum())
+                            )
+                        index_ret = index.chain(res.factor_return)
+                        for k, code in enumerate(codes):
+                            small.add(
+                                "index_level",
+                                factor_code=code,
+                                method=METHOD,
+                                date=day,
+                                level=float(index.levels[k]),
+                                index_return=None
+                                if not np.isfinite(index_ret[k])
+                                else float(index_ret[k]),
+                            )
+                        if not factor_risk.update(res.factor_return, lam_f):
+                            _diag(small, day, "risk", "covariance_session_incomplete", 1.0)
+                        specific.update(xs.ids, res.specific_return, lam_s)
+                        # The day's specific returns and weights go on the day's rows.
+                        if hi > lo:
+                            pos = np.searchsorted(xs.ids, day_ids)
+                            ok = (pos < len(xs.ids)) & (
+                                xs.ids[np.minimum(pos, len(xs.ids) - 1)] == day_ids
+                            )
+                            specific_return[lo:hi][ok] = res.specific_return[pos[ok]]
+                            reg_weight[lo:hi][ok] = res.regression_weight[pos[ok]]
+                        # A security in yesterday's cross-section with a return today but no
+                        # row today (it left the coverage universe: a delisting, a lapsed
+                        # cap) gets an exit row, so its return, weight and specific return
+                        # are stored and attribution of a portfolio holding it still adds up.
+                        gone = ~np.isin(xs.ids, day_ids) & (
+                            np.isfinite(res.specific_return) | np.isfinite(res.regression_weight)
+                        )
+                        if gone.any():
+                            exits.append(
+                                {
+                                    "security_id": xs.ids[gone],
+                                    "date": np.full(int(gone.sum()), np.datetime64(day, "D")),
+                                    "total_return": r[gone],
+                                    "return_imputed": imputed_prev[gone],
+                                    "regression_weight": res.regression_weight[gone],
+                                    "specific_return": res.specific_return[gone],
+                                }
+                            )
+                            _diag(small, day, "return", "exit_rows", float(gone.sum()))
+
+                    cov = None
+                    if first_return_seen and prev is not None:
+                        cov = factor_risk.covariance(config.factor_cov_min_sessions)
+                        if cov is None:
+                            _diag(
+                                small,
+                                day,
+                                "risk",
+                                "covariance_absent_complete_sessions",
+                                float(factor_risk.count),
+                            )
+                        else:
+                            small.add(
+                                "factor_covariance",
+                                date=day,
+                                n_factors=len(codes),
+                                packed_upper=pack_upper(cov),
+                                half_life_sessions=config.factor_cov_half_life,
+                            )
+
+                    # The cross-section at this close: next session's regressors.
+                    if hi > lo:
+                        block = rows.iloc[lo:hi]
+                        exposures = np.column_stack(
+                            [block[f"x_{s}"].to_numpy(dtype=float) for s in style_codes]
+                        )
+                        names = block["industry"].to_numpy()
+                        industry = np.array(
+                            [industry_index.get(v, -1) if v is not None else -1 for v in names], int
+                        )
+                        cur = CrossSection(
+                            ids=day_ids,
+                            exposures=exposures,
+                            industry=industry,
+                            in_estu=block["in_estu"].to_numpy(dtype=bool),
+                            cap=block["cap"].to_numpy(dtype=float),
+                        )
+                        vol, struct = specific_risk(
+                            specific,
+                            cur.ids,
+                            cur.exposures,
+                            cur.industry,
+                            cur.in_estu,
+                            cur.cap,
+                            config.specific_min_obs,
+                            lam_s,
+                        )
+                        spec_risk[lo:hi] = vol
+                        structural[lo:hi] = struct
+                        if struct.any():
+                            _diag(
+                                small, day, "risk", "specific_risk_structural", float(struct.sum())
+                            )
+                        if np.isnan(vol).any():
+                            _diag(
+                                small,
+                                day,
+                                "risk",
+                                "specific_risk_missing",
+                                float(np.isnan(vol).sum()),
+                            )
+                        per_day_rows.append(hi - lo)
+                        per_day_estu.append(int(cur.in_estu.sum()))
+                        diag.cross_section(
+                            day,
+                            cur.ids,
+                            cur.exposures,
+                            cur.industry,
+                            cur.in_estu,
+                            cur.cap,
+                            block["imputed_mask"].to_numpy(),
+                            block["industry_carried_back"].to_numpy(dtype=bool),
+                            block["estimated_fundamentals"].to_numpy(dtype=bool),
+                            chunk.winsor_hits.get(str(session), {}),
                         )
                     else:
-                        small.add(
-                            "factor_covariance",
-                            date=day,
-                            n_factors=len(codes),
-                            packed_upper=pack_upper(cov),
-                            half_life_sessions=config.factor_cov_half_life,
+                        cur = CrossSection(
+                            np.zeros(0, np.int64),
+                            np.zeros((0, len(style_codes))),
+                            np.zeros(0, int),
+                            np.zeros(0, bool),
+                            np.zeros(0),
                         )
-
-                # The cross-section at this close: next session's regressors.
-                if hi > lo:
-                    block = rows.iloc[lo:hi]
-                    exposures = np.column_stack(
-                        [block[f"x_{s}"].to_numpy(dtype=float) for s in style_codes]
-                    )
-                    names = block["industry"].to_numpy()
-                    industry = np.array(
-                        [industry_index.get(v, -1) if v is not None else -1 for v in names], int
-                    )
-                    cur = CrossSection(
-                        ids=day_ids,
-                        exposures=exposures,
-                        industry=industry,
-                        in_estu=block["in_estu"].to_numpy(dtype=bool),
-                        cap=block["cap"].to_numpy(dtype=float),
-                    )
-                    vol, struct = specific_risk(
-                        specific,
-                        cur.ids,
-                        cur.exposures,
-                        cur.industry,
-                        cur.in_estu,
-                        cur.cap,
-                        config.specific_min_obs,
-                        lam_s,
-                    )
-                    spec_risk[lo:hi] = vol
-                    structural[lo:hi] = struct
-                    if struct.any():
-                        _diag(small, day, "risk", "specific_risk_structural", float(struct.sum()))
-                    if np.isnan(vol).any():
-                        _diag(
-                            small, day, "risk", "specific_risk_missing", float(np.isnan(vol).sum())
+                        _diag(small, day, "exposure", "no_covered_security", 1.0)
+                    for style in chunk.absent.get(str(session), []):
+                        _diag(small, day, "exposure", "style_absent", 1.0, style)
+                    # Step 7's shift and scale for the styles whose transformed exposure is
+                    # not stored: transformed = final * scale + shift on rows not imputed.
+                    for style, (shift, scale) in chunk.restandardized.get(str(session), {}).items():
+                        if style in recoverable and np.isfinite(scale):
+                            _diag(small, day, "exposure", "restandardize_shift", shift, style)
+                            _diag(small, day, "exposure", "restandardize_scale", scale, style)
+                    if prev is not None:
+                        departed = _roll_departed(
+                            departed,
+                            prev,
+                            prev_vol,
+                            cur.ids,
+                            consumed,
+                            config.delisting.carry_sessions,
                         )
-                    per_day_rows.append(hi - lo)
-                    per_day_estu.append(int(cur.in_estu.sum()))
-                    diag.cross_section(
-                        day,
-                        cur.ids,
-                        cur.exposures,
-                        cur.industry,
-                        cur.in_estu,
-                        cur.cap,
-                        block["imputed_mask"].to_numpy(),
-                        block["industry_carried_back"].to_numpy(dtype=bool),
-                        block["estimated_fundamentals"].to_numpy(dtype=bool),
-                        chunk.winsor_hits.get(str(session), {}),
-                    )
-                else:
-                    cur = CrossSection(
-                        np.zeros(0, np.int64),
-                        np.zeros((0, len(style_codes))),
-                        np.zeros(0, int),
-                        np.zeros(0, bool),
-                        np.zeros(0),
-                    )
-                    _diag(small, day, "exposure", "no_covered_security", 1.0)
-                for style in chunk.absent.get(str(session), []):
-                    _diag(small, day, "exposure", "style_absent", 1.0, style)
-                # Step 7's shift and scale for the styles whose transformed exposure is
-                # not stored: transformed = final * scale + shift on rows not imputed.
-                for style, (shift, scale) in chunk.restandardized.get(str(session), {}).items():
-                    if style in recoverable and np.isfinite(scale):
-                        _diag(small, day, "exposure", "restandardize_shift", shift, style)
-                        _diag(small, day, "exposure", "restandardize_scale", scale, style)
-                if prev is not None:
-                    departed = _roll_departed(
-                        departed,
-                        prev,
-                        prev_vol,
-                        cur.ids,
-                        consumed,
-                        config.delisting.carry_sessions,
-                    )
-                prev, prev_day = cur, day
-                prev_cov = cov
-                prev_vol = spec_risk[lo:hi].copy() if hi > lo else np.zeros(0)
+                    prev, prev_day = cur, day
+                    prev_cov = cov
+                    prev_vol = spec_risk[lo:hi].copy() if hi > lo else np.zeros(0)
 
-            if n:
-                imputed_values += _popcount(rows["imputed_mask"].to_numpy())
-                writer.add_rows("descriptor", _descriptor_table(rows, config))
-                table = _exposure_table(
-                    rows,
-                    style_codes,
-                    config.transformed_stored,
-                    dict(zip(industry_map.industries, industry_codes, strict=True)),
-                    total_return,
-                    return_imputed,
-                    specific_return,
-                    reg_weight,
-                    spec_risk,
-                    structural,
-                )
-                exposure_rows += table.num_rows
-                writer.add_rows("exposure", table)
-            if exits:
-                table = _exit_table(exits, style_codes, config.transformed_stored)
-                exposure_rows += table.num_rows
-                writer.add_rows("exposure", table)
+            with stage("artifact.rows", rows=n):
+                if n:
+                    imputed_values += _popcount(rows["imputed_mask"].to_numpy())
+                    writer.add_rows("descriptor", _descriptor_table(rows, config))
+                    table = _exposure_table(
+                        rows,
+                        style_codes,
+                        config.transformed_stored,
+                        dict(zip(industry_map.industries, industry_codes, strict=True)),
+                        total_return,
+                        return_imputed,
+                        specific_return,
+                        reg_weight,
+                        spec_risk,
+                        structural,
+                    )
+                    exposure_rows += table.num_rows
+                    writer.add_rows("exposure", table)
+                if exits:
+                    table = _exit_table(exits, style_codes, config.transformed_stored)
+                    exposure_rows += table.num_rows
+                    writer.add_rows("exposure", table)
             estu_state = chunk.state
             del rows, rets, chunk
 
@@ -877,10 +925,13 @@ def compute_run(
             diagnostics, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         )
         inputs = ([state_input] if state_input else []) + [diag_input] + lineage
-        for row in diag.rows(
-            small.data["factor_return"], small.data["regression_stat"], small.data["index_level"]
-        ):
-            small.add("diagnostic", **row)
+        with stage("diagnostics"):
+            for row in diag.rows(
+                small.data["factor_return"],
+                small.data["regression_stat"],
+                small.data["index_level"],
+            ):
+                small.add("diagnostic", **row)
         manifest = {
             "run_id": run_id,
             "run_type": run_type,
@@ -917,26 +968,28 @@ def compute_run(
         # stored for the date is refused here, while nothing has been published. A run
         # never publishes its artifact and then fails on its state.
         if write_state:
-            staged = state_store.stage(
-                state_dir,
-                state_store.RunState(
-                    model_key=model_key,
-                    config_hash=model["config_hash"],
-                    as_of=prev_day,
-                    estu=estu_state,
-                    cross_section=prev,
-                    style_codes=style_codes,
-                    factor_risk=factor_risk,
-                    specific=specific,
-                    index=index,
-                    produced_by=run_id,
-                    departed=departed,
-                ),
-            )
+            with stage("state"):
+                staged = state_store.stage(
+                    state_dir,
+                    state_store.RunState(
+                        model_key=model_key,
+                        config_hash=model["config_hash"],
+                        as_of=prev_day,
+                        estu=estu_state,
+                        cross_section=prev,
+                        style_codes=style_codes,
+                        factor_risk=factor_risk,
+                        specific=specific,
+                        index=index,
+                        produced_by=run_id,
+                        departed=departed,
+                    ),
+                )
         try:
-            artifact, published, new = writer.finish(
-                small.tables(), manifest, first_session.isoformat(), prev_day.isoformat()
-            )
+            with stage("artifact.write"):
+                artifact, published, new = writer.finish(
+                    small.tables(), manifest, first_session.isoformat(), prev_day.isoformat()
+                )
         except BaseException:
             if staged is not None:
                 state_store.discard(staged)
