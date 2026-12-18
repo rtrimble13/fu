@@ -11,7 +11,7 @@ Two fixtures (``scripts/time_exposures.py``):
 - ``--shape uniform`` (the default, the M5 row): ``--securities`` names, every one
   covered, over one year plus the lookback; one ``compute_run`` over the year.
 - ``--shape real`` (fu#45): shaped like the warehouse's reads, a wide price read,
-  about 4.5 million statement versions and every filing header
+  about 6.9 million statement versions and every filing header
   (``write_real_fixture``), over ``--months`` months from January.
 
 ``--chunk month|quarter|year`` runs ``fu backfill``'s loop instead, one run per chunk,

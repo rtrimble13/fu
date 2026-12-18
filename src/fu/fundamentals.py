@@ -362,19 +362,29 @@ def fundamental_panel(
 
     # Columns as arrays, rows grouped by security; a security's rows become objects
     # only while it is being derived, so memory follows one security, not the read.
+    # The text columns may come dictionary-encoded (fu.data.ReadAhead) or as text; the
+    # integers are held at their read's width (dates as days and versions fit 32 bits),
+    # and Python ints, floats and bools come out of .tolist() the same either way.
     def codes(name: str) -> tuple[np.ndarray, list[str]]:
         enc = pc.dictionary_encode(statements[name]).combine_chunks()
         return np.asarray(enc.indices.to_numpy(zero_copy_only=False)), enc.dictionary.to_pylist()
 
     def flag(name: str, wanted: str) -> np.ndarray:
-        hit = pc.fill_null(pc.equal(statements[name], wanted), False)
-        return np.asarray(hit.to_numpy(zero_copy_only=False), dtype=bool)
+        enc = pc.dictionary_encode(statements[name]).combine_chunks()
+        hit = pc.fill_null(pc.equal(enc.dictionary, wanted), False).to_pylist()
+        index = pc.fill_null(enc.indices, -1).to_numpy(zero_copy_only=False)
+        hits = np.append(np.asarray(hit, dtype=bool), False)  # index -1: null, never a hit
+        return np.asarray(hits[index], dtype=bool)
 
     sid_all = np.asarray(statements["security_id"].to_numpy(zero_copy_only=False), np.int64)
+    order = np.argsort(sid_all, kind="stable")
+    unique_sid, starts = np.unique(sid_all[order], return_index=True)
+    del sid_all
     item_idx, item_names = codes("item")
     period_idx, period_names = codes("period_type")
     version_all = np.asarray(
-        pc.fill_null(statements["version_no"], 0).to_numpy(zero_copy_only=False), np.int64
+        pc.fill_null(statements["version_no"].cast(pa.int32()), 0).to_numpy(zero_copy_only=False),
+        np.int32,
     )
     value_all = np.asarray(
         pc.fill_null(statements["value"].cast(pa.float64()), float("nan")).to_numpy(
@@ -383,15 +393,13 @@ def fundamental_panel(
         dtype=float,
     )
     fiscal_all = np.asarray(
-        statements["fiscal_date"].cast(pa.int32()).to_numpy(zero_copy_only=False), np.int64
+        statements["fiscal_date"].cast(pa.int32()).to_numpy(zero_copy_only=False), np.int32
     )
     known_all = np.asarray(
-        statements["known_from"].cast(pa.int32()).to_numpy(zero_copy_only=False), np.int64
+        statements["known_from"].cast(pa.int32()).to_numpy(zero_copy_only=False), np.int32
     )
     estimated_all = flag("knowledge_source", "estimated")
     usd_all = flag("reported_currency", "USD")
-    order = np.argsort(sid_all, kind="stable")
-    unique_sid, starts = np.unique(sid_all[order], return_index=True)
     bounds = list(zip(starts.tolist(), [*starts[1:].tolist(), len(order)], strict=True))
 
     def rows_of(k: int) -> dict[str, dict[str, list[_Row]]]:

@@ -1477,7 +1477,10 @@ class CarriedPrices:
 
     The rows come back in security and date order, with :data:`CARRIED_PRICE_COLUMNS`
     only, which is what the engine reads; the inner read's row order is by year, then
-    security and date, and nothing reads the order. The lineage is that of the reads
+    security and date, and nothing reads the order. The held rows are kept in that
+    order, so an answer shares their buffers instead of being a copy beside them; the
+    first answer is the held copy too, and the inner read's other columns are freed
+    with it (fu#45). The lineage is that of the reads
     this request made, each block as duk returned it: the new dates' read as
     ``lineage`` and a read again in ``more_lineage``. The held rows' reads were
     recorded by the chunks that made them, so a run's manifest still lists every read
@@ -1536,43 +1539,53 @@ class CarriedPrices:
         reachable = self._table is not None and self._lo <= start <= self._hi + timedelta(days=1)
         if not reachable:
             read = self._inner_prices(start, end)
-            self._table = read.table.select(list(CARRIED_PRICE_COLUMNS))
-            self._read_from = np.full(self._table.num_rows, _day_number(start), np.int64)
+            held = read.table.select(list(CARRIED_PRICE_COLUMNS))
+            lineage, more = read.lineage, read.more_lineage
+            del read  # the columns nothing reads are freed as the held copy is made
+            starts = np.full(held.num_rows, _day_number(start), np.int64)
+            self._table, self._read_from = _in_security_order(held, starts)
             self._lo, self._hi = start, end
-            self._last_block = read.lineage
-            return read
+            self._last_block = lineage
+            return Read(self._table, lineage, more_lineage=list(more))
         self._made = []
+        tail: pa.Table | None = None
         if end > self._hi:
-            tail = self._inner_prices(self._hi + timedelta(days=1), end)
-            self._hold(tail.table, self._hi + timedelta(days=1), end)
-            self._last_block = tail.lineage
-            self._made.append(tail.lineage)
-        self._forget_before(start)
+            read = self._inner_prices(self._hi + timedelta(days=1), end)
+            tail = read.table.select(list(CARRIED_PRICE_COLUMNS))
+            self._last_block = read.lineage
+            self._made.append(read.lineage)
+            del read
+        self._hold(tail, start, end)
         table, read_from = self._table_and_starts(end)
         if self.prior_days is not None:
             table = self._as_read_from(table, read_from, start, end)
-        table = table.take(
-            pc.sort_indices(table, [("security_id", "ascending"), ("trade_date", "ascending")])
-        )
+        # The held rows are in security and date order, so the answer shares their
+        # buffers: a copy of a year's bars beside the held ones was most of what a
+        # month after the first added to the run (fu#45).
         made = self._made or [self._last_block]
         return Read(table, made[0], more_lineage=made[1:])
 
-    def _hold(self, table: pa.Table, start: date, end: date) -> None:
+    def _hold(self, tail: pa.Table | None, start: date, end: date) -> None:
+        """Add ``tail``, the bars after the held ones up to ``end``, and drop the held
+        bars before ``start``, in one copy that keeps security and date order."""
         assert self._table is not None
-        self._table = pa.concat_tables([self._table, table.select(list(CARRIED_PRICE_COLUMNS))])
-        self._read_from = np.concatenate(
-            [self._read_from, np.full(table.num_rows, _day_number(start), np.int64)]
-        )
-        self._hi = max(self._hi, end)
-
-    def _forget_before(self, start: date) -> None:
-        assert self._table is not None
+        keep: np.ndarray | None = None
         if start > self._lo:
             keep = _day_numbers(self._table["trade_date"]) >= _day_number(start)
-            if not keep.all():
-                self._table = self._table.filter(pa.array(keep))
-                self._read_from = self._read_from[keep]
-            self._lo = start
+            if keep.all():
+                keep = None
+        self._lo = max(self._lo, start)
+        if tail is None and keep is None:
+            return
+        table, starts = self._table, self._read_from
+        if tail is not None:  # every bar of it is after the held ones, so on or after start
+            table = pa.concat_tables([table, tail])
+            hi_start = _day_number(self._hi + timedelta(days=1))
+            starts = np.concatenate([starts, np.full(tail.num_rows, hi_start, np.int64)])
+            if keep is not None:
+                keep = np.concatenate([keep, np.ones(tail.num_rows, bool)])
+            self._hi = max(self._hi, end)
+        self._table, self._read_from = _in_security_order(table, starts, keep)
 
     def _table_and_starts(self, end: date) -> tuple[pa.Table, np.ndarray]:
         assert self._table is not None
@@ -1618,7 +1631,8 @@ class CarriedPrices:
     @staticmethod
     def _replace(table: pa.Table, ids: list[int], fresh: pa.Table) -> pa.Table:
         others = pc.invert(pc.is_in(table["security_id"], value_set=pa.array(ids, pa.int64())))
-        return pa.concat_tables([table.filter(others), fresh])
+        replaced = pa.concat_tables([table.filter(others), fresh])
+        return _in_security_order(replaced, np.zeros(replaced.num_rows, np.int64))[0]
 
     def _replace_held(self, ids: list[int], start: date, end: date, fresh: pa.Table) -> None:
         """Hold the securities read again as read from ``start``: their held rows in
@@ -1627,10 +1641,26 @@ class CarriedPrices:
         day = _day_numbers(self._table["trade_date"])
         sid = np.asarray(self._table["security_id"].to_numpy(zero_copy_only=False), np.int64)
         drop = np.isin(sid, ids) & (day >= _day_number(start)) & (day <= _day_number(end))
-        self._table = pa.concat_tables([self._table.filter(pa.array(~drop)), fresh])
-        self._read_from = np.concatenate(
-            [self._read_from[~drop], np.full(fresh.num_rows, _day_number(start), np.int64)]
+        table = pa.concat_tables([self._table, fresh])
+        starts = np.concatenate(
+            [self._read_from, np.full(fresh.num_rows, _day_number(start), np.int64)]
         )
+        keep = np.concatenate([~drop, np.ones(fresh.num_rows, bool)])
+        self._table, self._read_from = _in_security_order(table, starts, keep)
+
+
+def _in_security_order(
+    table: pa.Table, starts: np.ndarray, keep: np.ndarray | None = None
+) -> tuple[pa.Table, np.ndarray]:
+    """``table``'s rows (those ``keep`` marks) in security and date order, and their
+    ``starts``: one copy of the rows. A security has one bar a date in every table
+    this is given, so the order is the one ``pc.sort_indices`` gives too."""
+    sid = np.asarray(table["security_id"].to_numpy(zero_copy_only=False), np.int64)
+    order = np.lexsort((_day_numbers(table["trade_date"]), sid))
+    del sid
+    if keep is not None:
+        order = order[keep[order]]
+    return table.take(pa.array(order)), starts[order]
 
 
 # ---------------------------------------------------------------------------
@@ -1641,7 +1671,8 @@ class CarriedPrices:
 READ_AHEAD_DAYS = 366
 
 #: The string columns of a held statements read kept dictionary-encoded: each takes a
-#: handful of values, and the held table lives for a year of chunks.
+#: handful of values, and the held table lives for a year of chunks. The answers
+#: sliced from it keep them encoded too (:meth:`ReadAhead.statements`).
 _STATEMENT_CODES = (
     "statement",
     "item",
@@ -1652,11 +1683,26 @@ _STATEMENT_CODES = (
 )
 
 
+def _narrowest_codes(column: pa.ChunkedArray) -> pa.ChunkedArray:
+    """A dictionary column with the narrowest index type its dictionary fits."""
+    size = max((len(c.dictionary) for c in column.chunks), default=0)
+    for index, values in ((pa.int8(), 2**7), (pa.int16(), 2**15)):
+        if size <= values:
+            return column.cast(pa.dictionary(index, pa.string()))
+    return column.cast(pa.dictionary(pa.int32(), pa.string()))
+
+
 def _encode_statements(table: pa.Table) -> pa.Table:
-    """``table`` with the :data:`_STATEMENT_CODES` columns dictionary-encoded."""
+    """``table`` with the :data:`_STATEMENT_CODES` columns dictionary-encoded, each
+    with the narrowest index its values allow (a byte for each of them in practice:
+    a row of the held read is 38 bytes instead of 56 with 32-bit indices, and about
+    100 with the text decoded)."""
     for name in _STATEMENT_CODES:
         i = table.schema.get_field_index(name)
-        table = table.set_column(i, name, pc.dictionary_encode(table[name]))
+        column = table[name]
+        if pa.types.is_dictionary(column.type):  # widened first, so a merge cannot overflow
+            column = column.cast(pa.string())
+        table = table.set_column(i, name, _narrowest_codes(pc.dictionary_encode(column)))
     return table
 
 
@@ -1696,7 +1742,10 @@ class ReadAhead:
       interval is half-open and overlaps the range); the held rows are filtered by the
       same test. ``extras["splits"]`` are the held read's splits of the securities the
       answer has, which are fafnir's splits for them: that read is by security only.
-      The columns are those of :data:`CONTRACT`; fafnir's others are not kept. A
+      The columns are those of :data:`CONTRACT`; fafnir's others are not kept, and the
+      text columns (:data:`_STATEMENT_CODES`) come dictionary-encoded, as they are held:
+      decoded, the same values (a decoded copy of a year's versions was the largest
+      thing in a chunk after the first; fu#45). A
       request naming ``security_ids`` is read for those securities alone (fafnir's
       filter on securities is a plain one), and a later request naming others adds
       them to the held read with a read of their own over the held range, merged in
@@ -1798,9 +1847,6 @@ class ReadAhead:
             value_set = pa.array(sorted(wanted), pa.int64())
             mask = pc.and_kleene(mask, pc.is_in(t["security_id"], value_set=value_set))
         table = t.filter(mask)
-        for name in _STATEMENT_CODES:
-            i = table.schema.get_field_index(name)
-            table = table.set_column(i, name, table[name].cast(pa.string()))
         assert held.splits is not None
         returned = pc.unique(table["security_id"])
         splits = held.splits.filter(pc.is_in(held.splits["security_id"], value_set=returned))
@@ -1833,7 +1879,7 @@ class ReadAhead:
         assert held.ids is not None and held.splits is not None
         more = self._read_statements(items, held.key, held.start, held.end, ids)
         assert more.splits is not None
-        table = pa.concat_tables([held.table, more.table]).unify_dictionaries().combine_chunks()
+        table = _encode_statements(pa.concat_tables([held.table, more.table]))
         order = pc.sort_indices(table, sort_keys=[("security_id", "ascending")])
         splits = pa.concat_tables([held.splits, more.splits])
         split_order = pc.sort_indices(
