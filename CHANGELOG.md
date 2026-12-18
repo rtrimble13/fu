@@ -7,6 +7,38 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-18
+
+- A backfill month fits the 2 GB cap again (fu#45). On a synthetic fixture shaped like
+  the warehouse's reads (a price read 10,300 securities wide, 4.9 million statement
+  versions, every filing header), a month peaked at 2.7 to 3.2 GB, higher each month,
+  as the host's first real run did (3.8 GB in January, killed at 4 GB in February). It
+  now peaks at 1.6 to 1.7 GB, flat, and a whole year in one run (`--chunk year`) at
+  1.66 GB; a month's compute fell from about 29 s to 21 to 26 s. **No output changes**:
+  every artifact file is the same to the byte, and the golden tests pass unchanged.
+  - Freed memory goes back to the system (`fu.memory`): the `fu` command puts Arrow on
+    the system allocator, holds glibc's mmap threshold at 128 KB and trims the heap
+    after each chunk. About 0.9 GB had been kept by the allocators and grew from month
+    to month. `ARROW_DEFAULT_MEMORY_POOL` and `MALLOC_MMAP_THRESHOLD_` set in the
+    environment are left alone.
+  - The fundamentals panel holds only the rows something reads, from
+    `FundamentalPanel.first_row` (a chunk's 20 rows, not its 335); `at()` maps frame
+    rows and refuses an earlier one.
+  - The frame and every panel after it hold only the securities the coverage universe
+    can hold (`fu.universe.coverable_ids`: own share class, not a fund or ETF).
+  - The statements slice holds only the frame's securities: every `Source.statements`
+    takes `security_ids`, and `ReadAhead` filters its held read before decoding text.
+  - Filer status reads the frame's filings only; the currency test and the statement
+    rows are built without a Python object per row.
+- `scripts/time_run.py --shape real` writes that fixture (`write_real_fixture` in
+  `scripts/time_exposures.py`) and `--chunk` times `fu backfill`'s loop; the report
+  has each run's time and peak. The fixture's universe and filings reads no longer
+  read the whole price file in a timing run.
+- Guidance: backfill with the default `--chunk year`. Each `--chunk month` run reads
+  its whole lookback, a year of statements, the universe and the filings again (about
+  8 minutes a month on the host); inside one run they are carried from month to month,
+  at no cost in memory.
+
 ## [0.20.0] - 2026-12-18
 
 - Stage logging for timing runs (fu#45): `fu --log-stages ...` (or `FU_LOG_STAGES=1`)

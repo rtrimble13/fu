@@ -307,6 +307,12 @@ R-IDs: R1, R2, R3, R4, R6, R8.
 Exit criteria: audit findings closed; the full backfill completes within the budget;
 measured disk and memory use are reported against the estimates.
 
+The first real run (2026-12-18, fu#45): a month took 11 minutes and 3.8 GB against 1.4
+minutes and 2 GB. 0.20.0 logs each stage's time and memory (`--log-stages`); 0.21.0
+brings a month on a fixture shaped like the real reads to 1.6 to 1.7 GB with the same
+outputs. The pilot waits on the host re-run of a 2025 quarter with `--chunk year`
+under `MemoryMax=2G` (docs/performance-budgets.md).
+
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 
 R-IDs: R9, R10, R11, R15. Decisions: ADRs

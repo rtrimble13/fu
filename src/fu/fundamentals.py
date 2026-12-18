@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pyarrow as pa
@@ -75,7 +76,15 @@ _GROWTH_MIN_YEARS = 3
 
 @dataclass
 class FundamentalPanel:
-    """Fundamental fields as known on each session, aligned with a price frame."""
+    """Fundamental fields as known on each session, aligned with a price frame.
+
+    The derived arrays (``fields``, ``ages``, ``knowledge_date``, ``estimated`` and
+    ``usd``) hold the frame's rows from ``first_row`` on, the rows something reads (a
+    chunk's output rows and its ESTU reviews): a chunk's lookback, about 315 of its 335
+    rows, is never derived, and holding it as NaN cost most of the panel's memory
+    (fu#45). Index them with :meth:`at`, which maps frame rows to their rows and refuses
+    one before ``first_row`` rather than answer it. ``has_statement`` holds every row.
+    """
 
     fields: dict[str, np.ndarray]
     #: Per field: days from the fiscal date of the value that field holds to the session
@@ -86,6 +95,18 @@ class FundamentalPanel:
     has_statement: np.ndarray  # bool: some statement version is known by the session
     estimated: np.ndarray  # bool: some value used rests on an estimated knowledge date
     usd: np.ndarray  # bool: every value used is reported in USD
+    #: The frame row the derived arrays start at.
+    first_row: int = 0
+
+    def at(self, rows: Any) -> Any:
+        """Frame rows (an int or an int array) as rows of the derived arrays."""
+        lowest = int(np.min(rows)) if np.ndim(rows) else int(rows)
+        if lowest < self.first_row:
+            raise IndexError(
+                f"frame row {lowest} is before the first row fundamentals were derived "
+                f"for ({self.first_row})"
+            )
+        return rows - self.first_row
 
 
 def _days(values: list[object]) -> np.ndarray:
@@ -322,19 +343,22 @@ def fundamental_panel(
 ) -> FundamentalPanel:
     """The fields of :data:`FIELDS` as known on each session, for each security.
 
-    Fields are derived for rows ``from_row`` onward; earlier rows (a chunk's lookback,
-    which nothing reads them on) are NaN. ``has_statement`` is filled on every row.
+    Fields are derived for rows ``from_row`` onward and held for those rows only
+    (:attr:`FundamentalPanel.first_row`); nothing reads a chunk's lookback rows.
+    ``has_statement`` is filled on every row.
     """
     t, n = len(sessions), len(ids)
+    from_row = min(max(from_row, 0), t)
+    held = t - from_row
     day_of = sessions.astype("datetime64[D]").astype(np.int64)
-    fields = {f: np.full((t, n), np.nan) for f in FIELDS}
-    ages = {f: np.full((t, n), np.nan, dtype=np.float32) for f in FIELDS}
-    known = np.full((t, n), np.datetime64("NaT", "D"), dtype="datetime64[D]")
-    estimated = np.zeros((t, n), bool)
-    usd = np.ones((t, n), bool)
+    fields = {f: np.full((held, n), np.nan) for f in FIELDS}
+    ages = {f: np.full((held, n), np.nan, dtype=np.float32) for f in FIELDS}
+    known = np.full((held, n), np.datetime64("NaT", "D"), dtype="datetime64[D]")
+    estimated = np.zeros((held, n), bool)
+    usd = np.ones((held, n), bool)
     has = np.zeros((t, n), bool)
     if statements.num_rows == 0 or t == 0:
-        return FundamentalPanel(fields, ages, known, has, estimated, usd)
+        return FundamentalPanel(fields, ages, known, has, estimated, usd, from_row)
 
     # Columns as arrays, rows grouped by security; a security's rows become objects
     # only while it is being derived, so memory follows one security, not the read.
@@ -373,22 +397,27 @@ def fundamental_panel(
     def rows_of(k: int) -> dict[str, dict[str, list[_Row]]]:
         items: dict[str, dict[str, list[_Row]]] = defaultdict(lambda: defaultdict(list))
         lo, hi = bounds[k]
-        for i in order[lo:hi]:
-            items[item_names[item_idx[i]]][period_names[period_idx[i]]].append(
-                _Row(
-                    int(fiscal_all[i]),
-                    int(known_all[i]),
-                    int(version_all[i]),
-                    float(value_all[i]),
-                    bool(estimated_all[i]),
-                    bool(usd_all[i]),
-                )
+        rows = order[lo:hi]
+        # The security's columns as Python lists at once (the same ints, floats and
+        # bools as element by element, about five times faster; fu#45).
+        for item, period, fiscal, known_from, version, value, est, in_usd in zip(
+            item_idx[rows].tolist(),
+            period_idx[rows].tolist(),
+            fiscal_all[rows].tolist(),
+            known_all[rows].tolist(),
+            version_all[rows].tolist(),
+            value_all[rows].tolist(),
+            estimated_all[rows].tolist(),
+            usd_all[rows].tolist(),
+            strict=True,
+        ):
+            items[item_names[item]][period_names[period]].append(
+                _Row(fiscal, known_from, version, value, est, in_usd)
             )
         return items
 
     split_index = _split_index(splits)
     column_of = {int(s): j for j, s in enumerate(ids.tolist())}
-    from_row = min(max(from_row, 0), t)
     if from_row == t:
         first = last = None
     else:
@@ -416,14 +445,14 @@ def fundamental_panel(
             )
             if lo >= hi:
                 continue
-            rows = slice(lo, hi)
+            rows = slice(lo - from_row, hi - from_row)  # rows of the held arrays
             for f in FIELDS:
                 fields[f][rows, j] = vals[f]
             for f, fd in fiscal.items():
                 if np.isfinite(vals[f]):
-                    ages[f][rows, j] = day_of[rows] - fd
+                    ages[f][rows, j] = day_of[lo:hi] - fd
             if used.known > -(10**9):
                 known[rows, j] = np.datetime64(int(used.known), "D")
             estimated[rows, j] = used.estimated
             usd[rows, j] = used.usd
-    return FundamentalPanel(fields, ages, known, has, estimated, usd)
+    return FundamentalPanel(fields, ages, known, has, estimated, usd, from_row)

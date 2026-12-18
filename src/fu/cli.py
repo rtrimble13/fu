@@ -34,7 +34,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from fu import __version__, stages
+from fu import __version__, memory, stages
 from fu.artifacts import load_manifest
 from fu.errors import ExitCode, FuError, InputError, UsageError
 
@@ -1261,6 +1261,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         stages.enable()
     else:
         stages.enable_from_environment()
+    memory.configure()  # freed memory goes back to the system (fu#45); no value changes
     base: Result = {"command": args.name, "fu_version": __version__}
     try:
         result = args.handler(args)

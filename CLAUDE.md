@@ -37,6 +37,7 @@ feature. When in doubt, refuse and explain.
 | The regime model kind: document, hash, model files, `fu regime new\|publish`; fafnir's regime contract vendored | EI-14.2 | **built** (0.17.0) |
 | Regime runs and artifacts: `fu regime compute\|backfill`, `fu run reproduce` of a regime run, the composite's vintage dates in `fu.data` | EI-14.3 | **built** (0.17.0); fafnir loads and serves them (3.45.0); its nightly step is rtrimble13/fafnir#436 |
 | The regime model's review report (`fu regime evaluate`) | EI-14.4 | **built** (0.18.0); the report on the warehouse, the owner's review and the first publication are open |
+| A real-data backfill month inside the 2 GB cap; stage logging (`--log-stages`) | fu#45, M9 | **built** (0.20.0, 0.21.0) on a synthetic fixture shaped like the real reads (1.66 GB a year in one run); the host re-run of a 2025 quarter is open |
 
 Deployed on the host: 0.14.0 (`/opt/fu`, 67cea7a, since 2026-12-14); 0.15.0 to 0.18.0 are
 not installed there yet.
@@ -202,6 +203,7 @@ src/fu/
   cli.py           the command; thin
   errors.py        exit codes and error classes
   stages.py        optional stage timing and memory, logged to stderr (--log-stages)
+  memory.py        allocators that give freed memory back (the fu command sets them)
 tests/             tests; fixtures/golden is the frozen fixture (make_golden_fixture.py)
 scripts/           bootstrap, install, the version gate, the bump, the golden fixture,
                    the screening-panel cross-check, the timing run, the ESTU

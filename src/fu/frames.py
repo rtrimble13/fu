@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from fu.errors import InputError
 
@@ -102,9 +103,8 @@ def build_price_frame(prices: pa.Table, rates: pa.Table) -> PriceFrame:
     has_bar = np.zeros(shape, bool)
     has_bar[rows, cols] = True
     currency = np.zeros(shape, bool)
-    currency[rows, cols] = np.asarray(
-        [c == "USD" for c in prices["currency"].to_pylist()], dtype=bool
-    )
+    usd = pc.fill_null(pc.equal(prices["currency"], "USD"), False)
+    currency[rows, cols] = np.asarray(usd.to_numpy(zero_copy_only=False), dtype=bool)
     return PriceFrame(
         sessions=sessions,
         ids=ids,

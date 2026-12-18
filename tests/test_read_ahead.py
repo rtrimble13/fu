@@ -139,7 +139,13 @@ class FafnirReads:
         )
         return {"read": f"panel_{name}", "sources": [], "args": args}
 
-    def statements(self, items: tuple[str, ...], start: date, end: date) -> Read:
+    def statements(
+        self,
+        items: tuple[str, ...],
+        start: date,
+        end: date,
+        security_ids: Sequence[int] | None = None,
+    ) -> Read:
         self.asked.append(("statements", start, end))
         rows = [
             r
@@ -147,6 +153,7 @@ class FafnirReads:
             if r["item"] in items
             and r["known_from"] <= end
             and (r["known_to"] is None or r["known_to"] > start)
+            and (security_ids is None or r["security_id"] in set(security_ids))
         ]
         table = pa.Table.from_pylist(rows, schema=VERSIONS.schema)
         returned = set(table["security_id"].to_pylist())
@@ -205,6 +212,22 @@ def test_every_chunk_gets_the_statements_its_own_read_would() -> None:
     # The fixture is about edges: the held reads hold versions a chunk must not see.
     assert closed_in_lookback > 0
     assert any(r["known_from"] > CHUNKS[0][1] for r in ahead._held["statements"].table.to_pylist())
+
+
+def test_a_request_for_some_securities_gets_fafnirs_answer_for_them() -> None:
+    """The engine asks for its chunk's securities only (fu#45): the slice of the held
+    read of every security is fafnir's own answer to the request naming them."""
+    plain, ahead = FafnirReads(), ReadAhead(FafnirReads(), until=RUN[1])
+    items = ("revenue", "total_assets")
+    for k, (lo, hi) in enumerate(CHUNKS):
+        ids = sorted(_traded(lo, hi))[k % 2 :: 2] or [99]  # a security with no versions
+        want, got = plain.statements(items, lo, hi, ids), ahead.statements(items, lo, hi, ids)
+        assert got.table.to_pylist() == want.table.to_pylist(), f"chunk {lo}..{hi}"
+        assert got.table.schema == want.table.schema
+        assert got.extras["splits"].to_pylist() == want.extras["splits"].to_pylist()
+        assert set(got.table["security_id"].to_pylist()) <= set(ids)
+    # Still one read a year, of every security: the held read serves any subset.
+    assert len([a for a in ahead.inner.asked if a[0] == "statements"]) == 3
 
 
 def test_a_version_known_after_the_chunk_is_never_served() -> None:
