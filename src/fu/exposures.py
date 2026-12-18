@@ -44,6 +44,7 @@ from fu.frames import PriceFrame, build_price_frame
 from fu.fundamentals import FundamentalPanel, fundamental_panel
 from fu.industries import IndustryMap, IndustryPanel, SicMap, industry_panel
 from fu.model import IMPUTATION_ANCHOR, ModelConfig
+from fu.stages import stage, table_fields
 from fu.universe import (
     EstuState,
     Universe,
@@ -319,9 +320,10 @@ def build_exposures(
     codes = config.descriptor_codes
     source = chunk_source(source, end)
     for chunk_start, chunk_end in _months(start, end):
-        chunk = _build_chunk(
-            source, config, sic_map, industry_map, chunk_start, chunk_end, state, codes
-        )
+        with stage("chunk", date_from=str(chunk_start), date_to=str(chunk_end)):
+            chunk = _build_chunk(
+                source, config, sic_map, industry_map, chunk_start, chunk_end, state, codes
+            )
         state = chunk.state
         yield chunk
 
@@ -362,20 +364,35 @@ def chunk_inputs(
     # Each read is released as soon as it is consumed: memory follows the chunk's
     # arrays, not the reads behind them. Only the lineage blocks are kept.
     lineage: list[dict[str, Any]] = []
-    rates = source.rates(read_from, chunk_end)
-    prices = source.prices(read_from, chunk_end)
-    frame = build_price_frame(prices.table, rates.table)
+    with stage("read.rates") as log:
+        rates = source.rates(read_from, chunk_end)
+        log.update(table_fields(rates.table))
+    with stage("read.prices") as log:
+        prices = source.prices(read_from, chunk_end)
+        log.update(table_fields(prices.table))
+    with stage("frame") as log:
+        frame = build_price_frame(prices.table, rates.table)
+        log.update(sessions=len(frame.sessions), securities=len(frame.ids))
     lineage += [rates.lineage, prices.lineage, *prices.more_lineage]
     del rates, prices
-    universe_read = source.universe(read_from, chunk_end)
+    with stage("read.universe") as log:
+        universe_read = source.universe(read_from, chunk_end)
+        log.update(table_fields(universe_read.table))
     universe = align_universe(universe_read.table, frame.ids)
     lineage.append(universe_read.lineage)
     del universe_read
-    statements = source.statements(V1_ITEMS, read_from, chunk_end)
-    classification = source.classification()
-    filings = source.filings(read_from, chunk_end)
+    with stage("read.statements") as log:
+        statements = source.statements(V1_ITEMS, read_from, chunk_end)
+        log.update(table_fields(statements.table))
+    with stage("read.classification") as log:
+        classification = source.classification()
+        log.update(table_fields(classification.table))
+    with stage("read.filings") as log:
+        filings = source.filings(read_from, chunk_end)
+        log.update(table_fields(filings.table))
     lineage += [statements.lineage, classification.lineage, filings.lineage]
-    filer = filer_status_panel(filings.table, frame.sessions, frame.ids, config.estu)
+    with stage("filer_status"):
+        filer = filer_status_panel(filings.table, frame.sessions, frame.ids, config.estu)
     del filings
 
     impute_delisting_returns(frame, universe, config.delisting)
@@ -384,13 +401,15 @@ def chunk_inputs(
     # Fundamentals are derived only where something reads them: the output rows and the
     # ESTU reviews still to be made. Earlier rows need only whether a statement is known.
     needed_from = min(lo, first_review_row(frame, state, config.estu, complete))
-    fundamentals = fundamental_panel(
-        statements.table, statements.extras["splits"], frame.sessions, frame.ids, needed_from
-    )
+    with stage("fundamentals", rows=len(frame.sessions) - needed_from):
+        fundamentals = fundamental_panel(
+            statements.table, statements.extras["splits"], frame.sessions, frame.ids, needed_from
+        )
     del statements
-    industries = industry_panel(
-        classification.table, sic_map, industry_map, frame.sessions, frame.ids
-    )
+    with stage("industries"):
+        industries = industry_panel(
+            classification.table, sic_map, industry_map, frame.sessions, frame.ids
+        )
     cap = carried_cap(frame, config.max_stale_sessions)
     coverage = coverage_mask(frame, universe, fundamentals, cap)
     return ChunkInputs(
@@ -413,18 +432,19 @@ def _build_chunk(
     industries, cap, coverage = inputs.industries, inputs.cap, inputs.coverage
     lineage, lo, complete = inputs.lineage, inputs.lo, inputs.complete
     first_valid = estu_valid_from(frame, state, config.estu, complete)
-    estu, new_state = estimation_universe(
-        frame,
-        universe,
-        fundamentals,
-        industries,
-        coverage,
-        cap,
-        config.estu,
-        state,
-        complete,
-        inputs.filer,
-    )
+    with stage("estu"):
+        estu, new_state = estimation_universe(
+            frame,
+            universe,
+            fundamentals,
+            industries,
+            coverage,
+            cap,
+            config.estu,
+            state,
+            complete,
+            inputs.filer,
+        )
     del inputs
     if first_valid > lo:
         raise InputError(
@@ -441,53 +461,55 @@ def _build_chunk(
         max_statement_age_days=config.max_statement_age_days,
         max_annual_age_days=config.max_annual_age_days,
     )
-    raw = desc.compute(codes, ctx)
-    records: list[pd.DataFrame] = []
-    absent: dict[str, list[str]] = {}
-    hits: dict[str, dict[str, int]] = {}
-    restd: dict[str, dict[str, tuple[float, float]]] = {}
-    style_codes = [s.code for s in config.styles]
-    for k, row in enumerate(out_rows):
-        cov = coverage[row]
-        if not cov.any():
-            continue
-        cs = exposures_on(
-            {c: v[k] for c, v in raw.items()},
-            cap[row],
-            estu[row],
-            cov,
-            industries.code[row],
-            config,
-        )
-        day = str(frame.sessions[row])
-        if cs.absent:
-            absent[day] = cs.absent
-        hits[day] = cs.winsor_hits
-        restd[day] = cs.restandardized
-        keep = np.flatnonzero(cov)
-        mask = np.zeros(len(keep), np.int32)
-        for bit, s in enumerate(style_codes):
-            mask |= cs.imputed[s][keep].astype(np.int32) << bit
-        data: dict[str, Any] = {
-            "security_id": frame.ids[keep],
-            "date": np.full(len(keep), frame.sessions[row]),
-            "industry": [
-                industries.industries[c] if c >= 0 else None for c in industries.code[row][keep]
-            ],
-            "industry_carried_back": industries.carried_back[row][keep],
-            "in_estu": estu[row][keep],
-            "cap": cap[row][keep],
-            "imputed_mask": mask,
-            "estimated_fundamentals": fundamentals.estimated[row][keep],
-            "knowledge_date": fundamentals.knowledge_date[row][keep],
-        }
-        for c, v in raw.items():
-            data[f"d_{c}"] = v[k][keep]
-        for s in style_codes:
-            data[f"t_{s}"] = cs.transformed[s][keep]
-            data[f"x_{s}"] = cs.final[s][keep]
-        records.append(pd.DataFrame(data))
-    rows = pd.concat(records, ignore_index=True) if records else pd.DataFrame()
+    with stage("descriptors"):
+        raw = desc.compute(codes, ctx)
+    with stage("exposures", sessions=len(out_rows)):
+        records: list[pd.DataFrame] = []
+        absent: dict[str, list[str]] = {}
+        hits: dict[str, dict[str, int]] = {}
+        restd: dict[str, dict[str, tuple[float, float]]] = {}
+        style_codes = [s.code for s in config.styles]
+        for k, row in enumerate(out_rows):
+            cov = coverage[row]
+            if not cov.any():
+                continue
+            cs = exposures_on(
+                {c: v[k] for c, v in raw.items()},
+                cap[row],
+                estu[row],
+                cov,
+                industries.code[row],
+                config,
+            )
+            day = str(frame.sessions[row])
+            if cs.absent:
+                absent[day] = cs.absent
+            hits[day] = cs.winsor_hits
+            restd[day] = cs.restandardized
+            keep = np.flatnonzero(cov)
+            mask = np.zeros(len(keep), np.int32)
+            for bit, s in enumerate(style_codes):
+                mask |= cs.imputed[s][keep].astype(np.int32) << bit
+            data: dict[str, Any] = {
+                "security_id": frame.ids[keep],
+                "date": np.full(len(keep), frame.sessions[row]),
+                "industry": [
+                    industries.industries[c] if c >= 0 else None for c in industries.code[row][keep]
+                ],
+                "industry_carried_back": industries.carried_back[row][keep],
+                "in_estu": estu[row][keep],
+                "cap": cap[row][keep],
+                "imputed_mask": mask,
+                "estimated_fundamentals": fundamentals.estimated[row][keep],
+                "knowledge_date": fundamentals.knowledge_date[row][keep],
+            }
+            for c, v in raw.items():
+                data[f"d_{c}"] = v[k][keep]
+            for s in style_codes:
+                data[f"t_{s}"] = cs.transformed[s][keep]
+                data[f"x_{s}"] = cs.final[s][keep]
+            records.append(pd.DataFrame(data))
+        rows = pd.concat(records, ignore_index=True) if records else pd.DataFrame()
     ret = frame.total_return[out_rows]
     r_t, r_j = np.nonzero(np.isfinite(ret))
     returns = pd.DataFrame(
