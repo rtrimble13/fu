@@ -36,6 +36,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import pyarrow.compute as pc
 
 from fu import descriptors as desc
 from fu.data import V1_ITEMS, Source, chunk_source
@@ -50,6 +51,7 @@ from fu.universe import (
     Universe,
     align_universe,
     carried_cap,
+    coverable_ids,
     coverage_mask,
     estimation_universe,
     estu_valid_from,
@@ -370,19 +372,25 @@ def chunk_inputs(
     with stage("read.prices") as log:
         prices = source.prices(read_from, chunk_end)
         log.update(table_fields(prices.table))
-    with stage("frame") as log:
-        frame = build_price_frame(prices.table, rates.table)
-        log.update(sessions=len(frame.sessions), securities=len(frame.ids))
-    lineage += [rates.lineage, prices.lineage, *prices.more_lineage]
-    del rates, prices
     with stage("read.universe") as log:
         universe_read = source.universe(read_from, chunk_end)
         log.update(table_fields(universe_read.table))
+    with stage("frame") as log:
+        # Narrow before widening: only a security the coverage universe can hold gets a
+        # column (fund, ETF and secondary-class bars are a third or more of the read),
+        # and nothing reads another's column (coverable_ids says why).
+        coverable = coverable_ids(universe_read.table)
+        bars = prices.table.filter(pc.is_in(prices.table["security_id"], value_set=coverable))
+        frame = build_price_frame(bars, rates.table)
+        log.update(sessions=len(frame.sessions), securities=len(frame.ids))
+    lineage += [rates.lineage, prices.lineage, *prices.more_lineage]
+    del rates, prices, bars
     universe = align_universe(universe_read.table, frame.ids)
     lineage.append(universe_read.lineage)
     del universe_read
     with stage("read.statements") as log:
-        statements = source.statements(V1_ITEMS, read_from, chunk_end)
+        # Only the frame's securities: their versions are all fundamental_panel reads.
+        statements = source.statements(V1_ITEMS, read_from, chunk_end, frame.ids.tolist())
         log.update(table_fields(statements.table))
     with stage("read.classification") as log:
         classification = source.classification()
@@ -500,8 +508,8 @@ def _build_chunk(
                 "in_estu": estu[row][keep],
                 "cap": cap[row][keep],
                 "imputed_mask": mask,
-                "estimated_fundamentals": fundamentals.estimated[row][keep],
-                "knowledge_date": fundamentals.knowledge_date[row][keep],
+                "estimated_fundamentals": fundamentals.estimated[fundamentals.at(row)][keep],
+                "knowledge_date": fundamentals.knowledge_date[fundamentals.at(row)][keep],
             }
             for c, v in raw.items():
                 data[f"d_{c}"] = v[k][keep]

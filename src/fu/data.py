@@ -239,7 +239,13 @@ class Source(Protocol):
 
     def prices(self, start: date, end: date, security_ids: Sequence[int] | None = None) -> Read: ...
 
-    def statements(self, items: tuple[str, ...], start: date, end: date) -> Read: ...
+    def statements(
+        self,
+        items: tuple[str, ...],
+        start: date,
+        end: date,
+        security_ids: Sequence[int] | None = None,
+    ) -> Read: ...
 
     def universe(self, start: date, end: date) -> Read: ...
 
@@ -1076,10 +1082,15 @@ class DukSource:
         return self._read("prices", panel)
 
     def statements(
-        self, items: tuple[str, ...], start: date, end: date
+        self,
+        items: tuple[str, ...],
+        start: date,
+        end: date,
+        security_ids: Sequence[int] | None = None,
     ) -> Read:  # pragma: no cover
+        ids = None if security_ids is None else sorted({int(i) for i in security_ids})
         panel = self._panels.panel_statements(
-            dsn=self._dsn, items=list(items), start_date=start, end_date=end
+            dsn=self._dsn, items=list(items), start_date=start, end_date=end, security_ids=ids
         )
         read = self._read("statements", panel)
         check_contract("splits", read.extras["splits"])
@@ -1323,7 +1334,13 @@ class FixtureSource:
             args["security_ids"] = ids
         return Read(t.filter(mask), self._lineage("prices", args))
 
-    def statements(self, items: tuple[str, ...], start: date, end: date) -> Read:
+    def statements(
+        self,
+        items: tuple[str, ...],
+        start: date,
+        end: date,
+        security_ids: Sequence[int] | None = None,
+    ) -> Read:
         t = self.table("statements")
         known = pc.less_equal(t["known_from"], pa.scalar(end, pa.date32()))
         # Kleene logic: an open interval (null known_to) is still in force.
@@ -1332,17 +1349,35 @@ class FixtureSource:
             pc.greater(t["known_to"], pa.scalar(start, pa.date32())),
         )
         wanted = pc.is_in(t["item"], value_set=pa.array(sorted(set(items))))
-        table = t.filter(pc.and_kleene(pc.and_kleene(known, open_after), wanted))
-        args = {
+        mask = pc.and_kleene(pc.and_kleene(known, open_after), wanted)
+        args: dict[str, Any] = {
             "items": sorted(set(items)),
             "start_date": start.isoformat(),
             "end_date": end.isoformat(),
         }
+        if security_ids is not None:
+            ids = sorted({int(i) for i in security_ids})
+            mask = pc.and_kleene(
+                mask, pc.is_in(t["security_id"], value_set=pa.array(ids, pa.int64()))
+            )
+            args["security_ids"] = ids
+        table = t.filter(mask)
         return Read(table, self._lineage("statements", args), {"splits": self.table("splits")})
 
+    def _traded(self, start: date, end: date) -> pa.Array:
+        """The securities with a bar in the range (the universe and filings reads')."""
+        if self.cache or "prices" in self._tables:
+            ids = self.prices(start, end).table["security_id"]
+        else:  # only the two columns, as a timing run's reads should cost what fafnir's do
+            ids = pq.read_table(
+                self.directory / "prices.parquet",
+                columns=["security_id", "trade_date"],
+                filters=[("trade_date", ">=", start), ("trade_date", "<=", end)],
+            )["security_id"]
+        return pc.unique(ids)
+
     def universe(self, start: date, end: date) -> Read:
-        prices = self.prices(start, end).table
-        traded = pc.unique(prices["security_id"])
+        traded = self._traded(start, end)
         t = self.table("universe")
         args = {"start_date": start.isoformat(), "end_date": end.isoformat()}
         return Read(
@@ -1356,7 +1391,7 @@ class FixtureSource:
     def filings(self, start: date, end: date) -> Read:
         """Every filing dated on or before ``end``, before ``start`` too, of securities
         with a bar in the range: fafnir's ``panel_filings`` contract."""
-        traded = pc.unique(self.prices(start, end).table["security_id"])
+        traded = self._traded(start, end)
         t = self.table("filings")
         mask = pc.and_(
             pc.is_in(t["security_id"], value_set=traded),
@@ -1463,8 +1498,16 @@ class CarriedPrices:
         self.reads: list[tuple[date, date, tuple[int, ...] | None]] = []
 
     # -- the other reads --------------------------------------------------------
-    def statements(self, items: tuple[str, ...], start: date, end: date) -> Read:
-        return self.inner.statements(items, start, end)
+    def statements(
+        self,
+        items: tuple[str, ...],
+        start: date,
+        end: date,
+        security_ids: Sequence[int] | None = None,
+    ) -> Read:
+        if security_ids is None:
+            return self.inner.statements(items, start, end)
+        return self.inner.statements(items, start, end, security_ids)
 
     def universe(self, start: date, end: date) -> Read:
         return self.inner.universe(start, end)
@@ -1641,7 +1684,12 @@ class ReadAhead:
       interval is half-open and overlaps the range); the held rows are filtered by the
       same test. ``extras["splits"]`` are the held read's splits of the securities the
       answer has, which are fafnir's splits for them: that read is by security only.
-      The columns are those of :data:`CONTRACT`; fafnir's others are not kept.
+      The columns are those of :data:`CONTRACT`; fafnir's others are not kept. A
+      request naming ``security_ids`` is served from the held read of every security,
+      filtered to those before its text columns are decoded: fafnir's answer to that
+      request, whose filter on securities is a plain one. The engine asks only for its
+      chunk's securities, so the chunk's copy holds their versions alone, not the
+      warehouse's (fu#45).
     - **filings**: fafnir returns every filing dated on or before ``end`` of the
       securities with a bar in the range. The held rows are filtered by date. The
       securities are those with a bar anywhere in ``[R, H]``, so the answer can also
@@ -1705,7 +1753,13 @@ class ReadAhead:
             return None
         return held
 
-    def statements(self, items: tuple[str, ...], start: date, end: date) -> Read:
+    def statements(
+        self,
+        items: tuple[str, ...],
+        start: date,
+        end: date,
+        security_ids: Sequence[int] | None = None,
+    ) -> Read:
         key = tuple(sorted(set(items)))
         held = self._covering("statements", key, start, end)
         if held is None:
@@ -1713,18 +1767,23 @@ class ReadAhead:
             self.reads.append(("statements", start, hi))
             read = self.inner.statements(items, start, hi)
             table = read.table.select(list(CONTRACT["statements"]))
+            lineage, splits = read.lineage, read.extras["splits"]
+            del read  # each plain text column is freed as soon as it is encoded
             for name in _STATEMENT_CODES:
                 i = table.schema.get_field_index(name)
                 table = table.set_column(i, name, pc.dictionary_encode(table[name]))
-            held = _Held(key, start, hi, table, read.lineage, read.extras["splits"])
+            held = _Held(key, start, hi, table, lineage, splits)
             self._held["statements"] = held
-            del read
         t = held.table
         known = pc.less_equal(t["known_from"], pa.scalar(end, pa.date32()))
         open_after = pc.or_kleene(
             pc.is_null(t["known_to"]), pc.greater(t["known_to"], pa.scalar(start, pa.date32()))
         )
-        table = t.filter(pc.and_kleene(known, open_after))
+        mask = pc.and_kleene(known, open_after)
+        if security_ids is not None:
+            wanted = pa.array(sorted({int(i) for i in security_ids}), pa.int64())
+            mask = pc.and_kleene(mask, pc.is_in(t["security_id"], value_set=wanted))
+        table = t.filter(mask)
         for name in _STATEMENT_CODES:
             i = table.schema.get_field_index(name)
             table = table.set_column(i, name, table[name].cast(pa.string()))

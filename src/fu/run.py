@@ -46,7 +46,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from fu import __version__
+from fu import __version__, memory
 from fu import state as state_store
 from fu.artifacts.manifest import model_path_token
 from fu.artifacts.registry import canonical_json, config_hash, registry_schema
@@ -906,6 +906,7 @@ def _compute_run(
                     writer.add_rows("exposure", table)
             estu_state = chunk.state
             del rows, rets, chunk
+            memory.release()  # the chunk's panels back to the system (fu.memory)
 
         assert prev is not None and prev_day is not None
         fingerprint = {

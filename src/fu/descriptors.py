@@ -114,8 +114,9 @@ class Context:
         statement limit); the age compared is the field's own, never its kind's newest.
         """
         f = self.fundamentals
-        values = f.fields[name][self.out_rows]
-        own = f.ages[name][self.out_rows]
+        rows = f.at(self.out_rows)
+        values = f.fields[name][rows]
+        own = f.ages[name][rows]
         limit = self.max_annual_age_days if age == "annual" else self.max_statement_age_days
         ok = np.isfinite(own) & (own <= limit)
         return np.where(ok, values, np.nan)
@@ -127,7 +128,8 @@ class Context:
             np.where(self.frame.has_bar, self.frame.currency_usd.astype(float), np.nan),
             self.frame.shape[0],
         )
-        return np.asarray(self.fundamentals.usd[self.out_rows] & (bar[self.out_rows] == 1.0))
+        f = self.fundamentals
+        return np.asarray(f.usd[f.at(self.out_rows)] & (bar[self.out_rows] == 1.0))
 
     def to_cap(self, numerator: np.ndarray) -> np.ndarray:
         cap = self.cap[self.out_rows]

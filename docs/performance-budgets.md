@@ -74,13 +74,84 @@ float64. A descriptor stage holding 30 such fields is under 400 MB.
 | 2026-12-03 | M8 | The same whole run with the diagnostics computed in it (two runs) | 88.4 s and 89.0 s; peak 1.51 and 1.53 GB; artifact unchanged in size (diagnostic rows 0.27 MB of small files). Against the M5 row above: a few seconds and about 0.1 GB, over the 1.5 GB expected peak and under the 2 GB cap. `fu diagnose` reads only `diagnostic.parquet` and takes well under a second |
 | 2026-12-14 | M0b | `fu industries census` 1999 to date on the host (0.13.0): 57 of 336 months in 21.5 hours | About 22 minutes a month, 95% of it the price read, each month re-reading 460 days of lookback (about 16 months of bars). 0.14.0 reads each date once (`fu.data.CarriedPrices`). On the host, `panel_prices` for 1,000 securities took about 6 s for one month and 29 s for 16 months |
 | 2026-12-14 | M9 | The same census's other reads (fu#32): statements, universe and filings, each re-read with its 460-day lookback every month | About 2 minutes a month together, from `pg_stat_statements` (one read of about 3 million rows, 49 s a call). 0.15.0 reads them about once a year and slices each month (`fu.data.ReadAhead`); classification once a run. The held statements read costs memory across chunks: about 170 MB for 3 million versions with its text columns dictionary-encoded (310 MB plain), measured on a synthetic table of that size, not on the host |
-
+| 2026-12-18 | M9 (fu#45) | The first real run on the host: `fu backfill --chunk month`, 2025-01 to 03, fu 0.19.0, fafnir 3.69.0, 8 GB / 4 vCPU, the run capped at 4 GB | January 11 min (budget about 1.4 min a month) and 3.82 GB; February killed at the 4 GB cap and still climbing; at a 2 GB cap killed inside January. Each month: about 2 to 3 min of reads at 350 MB, a plateau of about 5 min at 1.2 GB, then 1 to 2 min to the peak. Every month re-read its whole lookback, because each `--chunk month` run builds its own carried reads |
+| 2026-12-18 | M9 (fu#45) | Before the fixes: the fixture shaped like the real reads (`scripts/time_run.py --shape real`: a price read 10,300 securities wide, 4.9 million statement versions, every filing header), 2025-01 to 03, `--chunk month` | 2.72, 3.13 and 3.19 GB, growing month by month as on the host; 29.4 s a month |
+| 2026-12-18 | M9 (fu#45) | The same, 0.21.0 | 1.59, 1.60 and 1.67 GB, flat; 25.6 s a month. Every output file the same to the byte |
+| 2026-12-18 | M9 (fu#45) | The fixture's whole year, `--chunk year` (one run; the reads carried from month to month), before and with 0.21.0 | Before: 3.35 GB, 28.5 s a month. 0.21.0: 1.66 GB, 20.5 s a month, the year's artifact written in the run (314 MB) |
+| 2026-12-18 | M9 (fu#45) | The same year, `--chunk quarter`, 0.21.0 | 1.63 to 1.73 GB per quarter; 24.7 s a month (each quarter reads its lookback again) |
 | 2026-12-14 | EI-14.1, 14.3 | The regime estimator on 800 simulated months of log changes, 10 starts (the size ADR 0012 estimates), and a whole `fu regime compute` on the synthetic composite (362 months, from Parquet) | Estimation 0.2 to 0.4 s, peak resident memory 113 MB; the whole run 0.2 s. At that rate 2,000 as-of dates take under 15 minutes of estimation, before the warehouse reads (one as-of read per date), which are measured on the host at EI-14's exit check |
 
 Reading from the warehouse is not in that figure; fafnir's `scripts/time_panel_reads.py`
 measures it on the host. Two changes found by measuring: fundamentals are derived only
 for the rows something reads (a chunk's output rows and pending ESTU reviews), and each
 read is released as soon as it is consumed. Before them the same run took 2 GB.
+
+## The first real-data run (fu#45)
+
+What a month held at its peak before 0.21.0, measured on the shaped fixture: the
+statements read of every security, decoded to text for the chunk (460 MB) beside the
+held read (250 MB); the fundamentals panel, derived for the chunk's 20 rows but
+allocated, NaN, for all 335 rows of its lookback (565 MB); the carried prices (220 MB)
+and the price frame (175 MB), a column for each of the 10,300 securities with a bar,
+though only about two thirds can ever be covered. And about 0.9 GB that nothing used:
+Arrow's allocator keeps what it frees for itself, and glibc, after a large block is
+freed, serves the next ones from a heap it does not give back, which is why each month
+peaked higher than the one before. The fixes, none of which changes a value:
+
+- **Allocators**: `fu` puts Arrow on the system allocator and holds glibc's mmap
+  threshold at 128 KB, so a freed panel goes back to the system, and trims the heap
+  after each chunk (`fu.memory`). `ARROW_DEFAULT_MEMORY_POOL` or `MALLOC_MMAP_THRESHOLD_`
+  set in the environment are left alone.
+- **Fundamentals for the rows read**: the panel holds the rows from the first one
+  something reads (`FundamentalPanel.first_row`); asking for an earlier row is refused.
+- **Narrow before widening**: the frame and every panel after it hold only the
+  securities the coverage universe can hold (`fu.universe.coverable_ids`: own share
+  class, not a fund or an ETF; the attributes are current ones, the same on every
+  session), and the statements slice holds only the frame's securities
+  (`ReadAhead.statements(..., security_ids)`), cut before its text is decoded.
+- Filer status reads the frame's securities' filings only; the currency test and the
+  statement rows are built without a Python object per row (a month's fundamentals
+  9.9 s to 7.1 s).
+
+What the plateau of phase 2 was: the reads arriving while the carried prices and the
+frame are held, about 1.2 GB on the host. The reads themselves are now the largest
+items (the held statements, the carried prices); the next cut, if one is needed, is
+holding the carried prices' text column encoded.
+
+**Chunk size.** `--chunk month` makes one run a month, and each run builds its own
+carried reads: every month pays the whole lookback read (about 16 months of bars), a
+year of statements, the universe and the filings again, about 8 minutes on the host.
+Inside one run the reads are carried from month to month. Use the default, `--chunk
+year`: on the shaped fixture its memory is the same as a month's (1.66 GB with the
+year's artifact written) and the reads are paid once a year. `--chunk quarter` costs
+four times the reads for no saving in memory. Carrying reads across separate runs was
+not done: a run's manifest would then lack the lineage of rows another run read, and
+the same run would get another id when resumed.
+
+### Re-measuring on the host
+
+The operator's run, as on 2026-12-18 but at the cap and with the default chunk, from
+empty state and output directories, with fu 0.21.0 or later installed at `/opt/fu`
+(the other `systemd-run` properties as that day's run):
+
+```bash
+sudo systemd-run --unit fu-timing --uid fafnir --gid fafnir --collect \
+  -p MemoryMax=2G -p MemorySwapMax=0 \
+  -p StandardError=file:$DIR/stages.log \
+  /usr/bin/time -v -o $DIR/time.txt \
+  /opt/fu/.venv/bin/fu --log-stages --format json backfill \
+  --from 2025-01-02 --to 2025-03-31 --chunk year \
+  --dsn "host=/var/run/postgresql dbname=fafnir user=fu_app" \
+  --sic-map /opt/fu/maps/siccodes49.txt --industry-map /opt/fu/maps/industry_map.csv \
+  --config config.json --state-dir $DIR/state --out $DIR/out
+```
+
+`--chunk year` makes the quarter one run whose reads are carried from month to month.
+Send back: whether it finished or was killed; `Elapsed (wall clock) time` and
+`Maximum resident set size` from `time.txt`; `stages.log` (one `fu-stage` line a stage:
+each read's time and size, each month's stages, the artifact's write); and the JSON on
+stdout (`journalctl -u fu-timing`). Minutes a month are the wall time over three; the
+budget is about 1.4, so the full history fits in 8 hours.
 
 ## How each milestone is measured
 
@@ -104,7 +175,9 @@ Each measurement is recorded in the pull request that closes the milestone.
 3. Arithmetic: vectorize first. Only if that fails, add a compiled kernel with the Python
    version kept as its tested reference
    ([ADR 0001](adr/0001-standalone-python-package.md)).
-4. Memory: shorten the chunk before anything else.
+4. Memory: shorten the chunk before anything else. The engine's chunk is a month
+   whatever a backfill's `--chunk` says: `--chunk` sets how often the reads are made,
+   not the peak (fu#45).
 
 The M5 artifact first stored every style's transformed exposure beside its final one,
 344 MB for the synthetic year. The approved storage rule (fafnir ADR 0024 §2: the second

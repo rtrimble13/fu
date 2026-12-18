@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from fu.frames import PriceFrame, carry_forward, rolling_sum, session_month_ends
 from fu.fundamentals import FundamentalPanel
@@ -141,6 +142,24 @@ def carried_cap(frame: PriceFrame, max_stale: int) -> np.ndarray:
     return carry_forward(frame.market_cap, max_stale)
 
 
+def coverable_ids(universe: pa.Table) -> pa.Array:
+    """The securities of a universe read that coverage can ever hold: a primary share
+    class (``own``) that is neither a fund nor an ETF, as :func:`coverage_mask` reads
+    :func:`align_universe`'s columns. A null counts as no, as it does there.
+
+    These attributes are the security's current ones (fafnir holds no history of them),
+    so they are the same on every session of a chunk: a security outside this set is
+    outside the coverage universe, the ESTU and the market return on every one of them.
+    No step reads its column for a covered security's value, so the engine builds its
+    panels for these securities only (fu#45); outputs are the same to the byte.
+    """
+    own = pc.fill_null(pc.equal(universe["share_class_role"], "own"), False)
+    etf = pc.fill_null(universe["is_etf_current"], False)
+    fund = pc.fill_null(universe["is_fund_current"], False)
+    keep = pc.and_(own, pc.invert(pc.or_(etf, fund)))
+    return pc.unique(universe["security_id"].filter(keep))
+
+
 def coverage_mask(
     frame: PriceFrame,
     universe: Universe,
@@ -187,6 +206,11 @@ def filer_status_panel(
     if filings.num_rows == 0:
         return out
     column_of = {int(s): j for j, s in enumerate(ids.tolist())}
+    # The frame's securities only, before any row becomes a Python object: the read
+    # holds every filing of every security with a bar, back to EDGAR's start.
+    filings = filings.filter(
+        pc.is_in(filings["security_id"], value_set=pa.array(ids.tolist(), pa.int64()))
+    )
     by_security: dict[int, dict[np.datetime64, set[int]]] = {}
     sids = filings["security_id"].to_pylist()
     days = np.asarray(filings["filing_date"].to_pylist(), dtype="datetime64[D]")
@@ -301,7 +325,7 @@ def estimation_universe(
             & static
             & domestic[m]
             & (usd_bar[m] == 1.0)
-            & fundamentals.usd[m]
+            & fundamentals.usd[fundamentals.at(m)]
             & (np.nan_to_num(median_price, nan=0.0) >= rule.min_median_price)
             & (history_count[m] >= rule.min_history_sessions)
             & (traded[m] >= rule.min_traded_share * rule.trading_window - 1e-9)
