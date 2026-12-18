@@ -7,6 +7,20 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-18
+
+- The held statements read is of the securities asked for, not every security
+  (fu#45). On the host a run at the 2 GB cap was killed inside it: every security's
+  versions were 8.78 million rows of 17,148 securities, against 4.42 million for the
+  frame's 6,107. `ReadAhead.statements` now reads the securities a request names, and
+  a later request naming others (a chunk's new listings) adds them with a read of
+  their own over the held range, merged in security order. **No output changes**:
+  every answer is still fafnir's own answer to the request, and the golden tests pass
+  unchanged. The manifest lists the added reads' lineage blocks after the first.
+  On the host the read fell to 4.33 million rows (443 MB, 64 s) and January
+  completed at the cap; February is still killed, in `fundamentals`
+  (`docs/performance-budgets.md`, "Host measurements").
+
 ## [0.21.0] - 2026-12-18
 
 - A backfill month fits the 2 GB cap again (fu#45). On a synthetic fixture shaped like

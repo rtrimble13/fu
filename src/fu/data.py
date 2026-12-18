@@ -1652,6 +1652,14 @@ _STATEMENT_CODES = (
 )
 
 
+def _encode_statements(table: pa.Table) -> pa.Table:
+    """``table`` with the :data:`_STATEMENT_CODES` columns dictionary-encoded."""
+    for name in _STATEMENT_CODES:
+        i = table.schema.get_field_index(name)
+        table = table.set_column(i, name, pc.dictionary_encode(table[name]))
+    return table
+
+
 @dataclass
 class _Held:
     """One inner read that later requests are sliced from."""
@@ -1662,6 +1670,10 @@ class _Held:
     table: pa.Table
     lineage: dict[str, Any]
     splits: pa.Table | None = None
+    #: The securities read (statements only); None: every security.
+    ids: frozenset[int] | None = None
+    #: The blocks of the reads that added securities to it, after the first.
+    more_lineage: list[dict[str, Any]] = field(default_factory=list)
 
 
 class ReadAhead:
@@ -1685,11 +1697,16 @@ class ReadAhead:
       same test. ``extras["splits"]`` are the held read's splits of the securities the
       answer has, which are fafnir's splits for them: that read is by security only.
       The columns are those of :data:`CONTRACT`; fafnir's others are not kept. A
-      request naming ``security_ids`` is served from the held read of every security,
-      filtered to those before its text columns are decoded: fafnir's answer to that
-      request, whose filter on securities is a plain one. The engine asks only for its
-      chunk's securities, so the chunk's copy holds their versions alone, not the
-      warehouse's (fu#45).
+      request naming ``security_ids`` is read for those securities alone (fafnir's
+      filter on securities is a plain one), and a later request naming others adds
+      them to the held read with a read of their own over the held range, merged in
+      security order: fafnir orders the read by ``security_id`` first, and each
+      security's rows come whole from one read. The engine asks for its chunk's
+      securities, so what is held is theirs, not the warehouse's. On 2026-12-18 the
+      read of every security was 8.78 million versions of 17,148 securities, about
+      twice what the frame's 6,107 have, and it passed the 2 GB cap on its own
+      (fu#45). A request naming none, after one that named some, reads every
+      security again.
     - **filings**: fafnir returns every filing dated on or before ``end`` of the
       securities with a bar in the range. The held rows are filtered by date. The
       securities are those with a bar anywhere in ``[R, H]``, so the answer can also
@@ -1761,28 +1778,25 @@ class ReadAhead:
         security_ids: Sequence[int] | None = None,
     ) -> Read:
         key = tuple(sorted(set(items)))
+        wanted = None if security_ids is None else frozenset(int(i) for i in security_ids)
         held = self._covering("statements", key, start, end)
+        if held is not None and held.ids is not None and wanted is None:
+            held = None  # every security asked for: what is held is a part of them
         if held is None:
             hi = self._horizon(end)
-            self.reads.append(("statements", start, hi))
-            read = self.inner.statements(items, start, hi)
-            table = read.table.select(list(CONTRACT["statements"]))
-            lineage, splits = read.lineage, read.extras["splits"]
-            del read  # each plain text column is freed as soon as it is encoded
-            for name in _STATEMENT_CODES:
-                i = table.schema.get_field_index(name)
-                table = table.set_column(i, name, pc.dictionary_encode(table[name]))
-            held = _Held(key, start, hi, table, lineage, splits)
+            held = self._read_statements(items, key, start, hi, wanted)
             self._held["statements"] = held
+        elif wanted is not None and held.ids is not None and not wanted <= held.ids:
+            self._add_statements(items, held, wanted - held.ids)
         t = held.table
         known = pc.less_equal(t["known_from"], pa.scalar(end, pa.date32()))
         open_after = pc.or_kleene(
             pc.is_null(t["known_to"]), pc.greater(t["known_to"], pa.scalar(start, pa.date32()))
         )
         mask = pc.and_kleene(known, open_after)
-        if security_ids is not None:
-            wanted = pa.array(sorted({int(i) for i in security_ids}), pa.int64())
-            mask = pc.and_kleene(mask, pc.is_in(t["security_id"], value_set=wanted))
+        if wanted is not None:
+            value_set = pa.array(sorted(wanted), pa.int64())
+            mask = pc.and_kleene(mask, pc.is_in(t["security_id"], value_set=value_set))
         table = t.filter(mask)
         for name in _STATEMENT_CODES:
             i = table.schema.get_field_index(name)
@@ -1790,7 +1804,45 @@ class ReadAhead:
         assert held.splits is not None
         returned = pc.unique(table["security_id"])
         splits = held.splits.filter(pc.is_in(held.splits["security_id"], value_set=returned))
-        return Read(table, held.lineage, {"splits": splits})
+        return Read(table, held.lineage, {"splits": splits}, list(held.more_lineage))
+
+    def _read_statements(
+        self,
+        items: tuple[str, ...],
+        key: tuple[Any, ...],
+        start: date,
+        end: date,
+        ids: frozenset[int] | None,
+    ) -> _Held:
+        """One inner statements read of ``ids`` (None: every security), held."""
+        self.reads.append(("statements", start, end))
+        if ids is None:
+            read = self.inner.statements(items, start, end)
+        else:
+            read = self.inner.statements(items, start, end, sorted(ids))
+        table = read.table.select(list(CONTRACT["statements"]))
+        lineage, splits = read.lineage, read.extras["splits"]
+        del read  # each plain text column is freed as soon as it is encoded
+        return _Held(key, start, end, _encode_statements(table), lineage, splits, ids)
+
+    def _add_statements(self, items: tuple[str, ...], held: _Held, ids: frozenset[int]) -> None:
+        """Read ``ids`` over the held range and merge them in, in security order.
+
+        Each security's rows come whole from one read, in fafnir's order, so a stable
+        sort on ``security_id`` alone gives the order one read of them all returns."""
+        assert held.ids is not None and held.splits is not None
+        more = self._read_statements(items, held.key, held.start, held.end, ids)
+        assert more.splits is not None
+        table = pa.concat_tables([held.table, more.table]).unify_dictionaries().combine_chunks()
+        order = pc.sort_indices(table, sort_keys=[("security_id", "ascending")])
+        splits = pa.concat_tables([held.splits, more.splits])
+        split_order = pc.sort_indices(
+            splits, sort_keys=[("security_id", "ascending"), ("ex_date", "ascending")]
+        )
+        held.table = table.take(order)
+        held.splits = splits.take(split_order)
+        held.ids = held.ids | ids
+        held.more_lineage.append(more.lineage)
 
     def universe(self, start: date, end: date) -> Read:
         held = self._covering("universe", (), start, end)
