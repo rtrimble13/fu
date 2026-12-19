@@ -55,12 +55,22 @@ def _manifest_validate(args: argparse.Namespace) -> Result:
     }
 
 
-def _model_file(args: argparse.Namespace) -> Any:
-    """The model file ``--model-file`` names, or None."""
-    from fu.library import load_model_file
+#: ``--model-file`` on the run commands and the registry export.
+MODEL_FILE_HELP = (
+    "a model version: a file fu model new made, or NAME@VERSION of a built-in one (published)"
+)
 
-    path = getattr(args, "model_file", None)
-    return None if not path else load_model_file(path)
+
+def _model_file(args: argparse.Namespace) -> Any:
+    """The model version ``--model-file`` names, or None: a model file, or
+    ``NAME@VERSION`` of a built-in version, which is published (ADR 0009, amendment of
+    2026-12-19). So ``fu registry export --model-file us_equity_v1@1`` gives the
+    registry file that publishes version 1 in fafnir; without ``--model-file`` the
+    export stays ``draft``."""
+    from fu.library import resolve_model
+
+    spec = getattr(args, "model_file", None)
+    return None if not spec else resolve_model(spec)
 
 
 def _config(args: argparse.Namespace) -> Any:
@@ -819,7 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--sic-map", required=True, help="the SIC to Fama-French 49 file")
         sub.add_argument("--industry-map", required=True, help="Fama-French to model industry")
         sub.add_argument("--config", help="JSON object of model settings to override")
-        sub.add_argument("--model-file", help="a model version fu model new made")
+        sub.add_argument("--model-file", help=MODEL_FILE_HELP)
         sub.add_argument("--state-dir", required=True, help="where runs store their state")
         if out:
             sub.add_argument("--out", required=True, help="directory artifacts are published in")
@@ -864,7 +874,7 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--sic-map", help="the SIC to Fama-French 49 file (a factor run)")
     rep.add_argument("--industry-map", help="Fama-French to model industry (a factor run)")
     rep.add_argument("--config", help="JSON object of model settings to override")
-    rep.add_argument("--model-file", help="a model version fu model new made")
+    rep.add_argument("--model-file", help=MODEL_FILE_HELP)
     rep.add_argument("--state-dir", help="where runs store their state (a factor run)")
     rep.add_argument(
         "--allow-dirty",
@@ -879,7 +889,7 @@ def build_parser() -> argparse.ArgumentParser:
     reg.add_argument("--sic-map", required=True)
     reg.add_argument("--industry-map", required=True)
     reg.add_argument("--config", help="JSON object of model settings to override")
-    reg.add_argument("--model-file", help="a model version fu model new made")
+    reg.add_argument("--model-file", help=MODEL_FILE_HELP)
     reg.add_argument("--out", help="file to write; without it the document is printed")
     reg.set_defaults(handler=_registry_export, name="registry export")
 

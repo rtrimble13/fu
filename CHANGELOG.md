@@ -7,6 +7,17 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-19
+
+- **A built-in model version exports as published by name** (ADR 0009, amendment
+  2026-12-19; fu#45, M9). `--model-file` on the run commands and `fu registry export`
+  also takes `NAME@VERSION` of a built-in version, as `--base-model` already did:
+  `fu registry export --model-file us_equity_v1@1` writes the registry file that
+  publishes version 1 in fafnir, with the same `config_hash` as the plain export.
+  fafnir loads a backfill run only of a published version, and nothing could export
+  version 1 as published before. The plain export still says `draft`, and `--config`
+  is still refused beside a published version.
+
 ## [0.22.0] - 2026-12-18
 
 - **The model industries have descriptive names** (ADR 0004, amendment 2026-12-18; the

@@ -110,6 +110,9 @@ fu --format json backfill --from D --to D --chunk year ...   # resumable chunks
 fu --log-stages --format json backfill ...   # each stage's time and memory to stderr
 fu --format json run reproduce DIR/manifest.json ...          # exit 6 on a mismatch
 fu --format json registry export --sic-map F --industry-map F --out registry.json
+# The same for a published version: a model file, or a built-in NAME@VERSION (ADR 0009,
+# amendment 2026-12-19); syncing it into fafnir publishes it there, the owner's step
+fu --format json registry export --sic-map F --industry-map F --model-file us_equity_v1@1 --out registry.json
 # The industry map (ADR 0004): count the ESTU per Fama-French industry, then merge
 fu --format json industries census --from D --to D --dsn DSN --sic-map F --out DIR
 fu --format json industries build --census DIR --neighbours maps/ff49_neighbours.csv \
