@@ -311,7 +311,10 @@ The first real run (2026-12-18, fu#45): a month took 11 minutes and 3.8 GB again
 minutes and 2 GB. 0.20.0 logs each stage's time and memory (`--log-stages`); 0.21.0
 brings a month on a fixture shaped like the real reads to 1.6 to 1.7 GB with the same
 outputs. The pilot waits on the host re-run of a 2025 quarter with `--chunk year`
-under `MemoryMax=2G` (docs/performance-budgets.md).
+under `MemoryMax=2G` (docs/performance-budgets.md). That ran on 0.21.2 (2026-12-18), and
+the full year 2025 on 0.22.0 (2026-12-19): 15 minutes 21 seconds, peak 1,985 MiB under
+2 GB, about 7 hours projected for the full history. The owner raised the backfill's cap
+to 4 GB the same day for headroom; the daily run stays at 2 GB.
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 

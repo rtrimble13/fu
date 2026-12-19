@@ -50,7 +50,8 @@ with that code.
    completed chunk.
 5. **Bounded resources.** Long ranges are processed in date chunks with a lookback buffer,
    so memory depends on chunk size, not on history. The daily unit runs under a 2 GB
-   memory cap ([performance budgets](../performance-budgets.md)).
+   memory cap, the operator's backfill under 4 GB since 2026-12-19
+   ([performance budgets](../performance-budgets.md)).
 6. **`CLAUDE.md` at the repository root** is the standing instruction file for agents:
    the commands, the invariants that must never be broken (no look-ahead, immutability of
    published versions, no database access outside `fu.data`), the guardrails (what needs
