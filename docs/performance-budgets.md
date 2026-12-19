@@ -10,12 +10,22 @@ code was written. Requirements served: R5, R11.
 | Daily incremental run, end to end (read, compute, write the artifact, diagnose) | 10 minutes or less |
 | Full-history backfill, 1999 to date | 8 hours or less, resumable |
 | Memory, daily run | Under 1 GB expected; hard cap 2 GB |
-| Memory, backfill | 1 to 1.5 GB peak expected; hard cap 2 GB |
+| Memory, backfill | 1 to 1.5 GB peak expected; hard cap 4 GB (2 GB until 2026-12-19) |
 | Regime run, one as-of date (`fu regime compute`; ADR 0012, Gate B) | Under one minute and under 0.5 GB |
 | Regime backfill of the real-time series (`fu regime backfill`) | Under one hour, resumable |
 
-The 2 GB cap is enforced by the scheduler (`MemoryMax=2G` on the systemd unit), because
-fu shares its host with the database.
+The caps are enforced by the scheduler (`MemoryMax` on the systemd unit), because fu
+shares its host with the database: `MemoryMax=2G` on the daily unit, `MemoryMax=4G` on
+the operator's backfill.
+
+**The backfill's cap was raised to 4 GB by the owner on 2026-12-19** (fu#45). The
+full-year 2025 run on the host completed under 2 GB with a peak of 1,985 MiB, about 60 MB
+short of the cap. Each month's peak is in `read.prices` and rose through the year
+(1,912 MB in February, 1,976 MB in November), so a year with more securities or
+sessions could pass 2 GB. 4 GB leaves the database its room on the 8 GB host (`shared_buffers`
+2 GB). The backfill runs outside the nightly window and alone. Lowering the
+`read.prices` peak, for example by streaming a year's bars rather than holding them, is
+a follow-up, not a precondition. The daily run's cap is unchanged.
 
 ## What was measured before deciding
 
@@ -197,6 +207,23 @@ stage log are `FixtureSource` reading its whole statements file for each stateme
 read (1.86 GB in January), which a warehouse read does not do. From the host's own
 numbers, February should enter `fundamentals` at about 1.5 GB and peak near 1.75 GB.
 That is an estimate until the host re-runs the quarter.
+
+**2026-12-19, fu 0.22.0, fafnir 3.74.0, `MemoryMax=2G`, `--chunk year`, 2025-01-02 to
+2025-12-31 (the full year):** completed, exit 0, all 12 months. Wall 15:21 (the run 917 s),
+CPU 48%, artifact 240 MB, peak RSS 1,985 MiB (the cgroup's 2,048 MB includes page cache;
+nothing was killed).
+
+| Month | Total | `read.prices` | `read.universe` | `read.statements` | Peak RSS |
+|---|---|---|---|---|---|
+| January (the year's reads) | 424 s | 273 s | 27 s | 61 s | 1.62 GB |
+| February | 69 s | 50 s | 0.01 s | 1.8 s | 1.91 GB |
+| March to December | 37 to 45 s each | 20 to 29 s | 0.01 s | about 2 s | 1.89 to 1.98 GB |
+
+`read.universe` fell from 246 s to 27 s with rtrimble13/fafnir#473 (fafnir 3.74.0:
+stored trade-date spans and a covering index). A year is about 14.6 minutes, so the
+full history (28 years at 2025's size) projects to about 7 hours against the 8-hour
+budget, and less where earlier years hold fewer securities. Memory, not time, is now
+the constraint: hence the 4 GB cap above.
 
 ## How each milestone is measured
 
