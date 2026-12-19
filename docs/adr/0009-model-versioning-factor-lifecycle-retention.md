@@ -170,3 +170,27 @@ Promotion still happens only by publishing a new version (decision 5), and the s
 on the host (sync, backfill load, promote, purge) stay with fafnir's `fafnir-factors`
 skill. fu's skills, `add-factor` and `retire-factor`, hand those steps over rather than
 repeat them (ADR 0010, amendment).
+
+## Amendment 2026-12-19: publishing a built-in version (M9)
+
+fafnir's loader takes a `backfill` or `daily` run only of a version its registry holds
+as `published` (fafnir ADR 0026), and `fafnir factor registry sync` publishes a version
+when the file says so. A version made with `fu model new` reaches that through
+`fu model publish`. The built-in `us_equity_v1@1` has no model file, and `fu registry
+export` without `--model-file` writes every configuration as `draft`, so nothing could
+export version 1 as published, and M9's pilot could not load (found 2026-12-19, fu#45).
+
+- **`--model-file` also takes `NAME@VERSION` of a built-in version**, as `--base-model`,
+  `--source` and `--production-model` already do (`resolve_model`). A built-in version
+  is published: it is in the released package, reviewed with it, and the package never
+  changes it. `fu registry export --model-file us_equity_v1@1` therefore writes the file
+  that publishes version 1, with the same `config_hash` as the plain export.
+- **The owner's decision is the sync.** Exporting the file changes nothing; `fafnir
+  factor registry sync` with it is the operator's step that publishes the version in the
+  warehouse, after which it never changes (decision 5).
+- **`--config` stays refused beside it**, as beside any published version: a setting
+  overridden for a timing run (2026-12-19's `start_date`) cannot ride into the file that
+  publishes the version.
+- On the run commands, `--model-file us_equity_v1@1` computes what the default
+  computes. The plain export is unchanged, so fafnir's nightly identity check (name,
+  version and hash) reads the same either way.

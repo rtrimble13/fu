@@ -640,3 +640,59 @@ def test_every_library_descriptor_is_held_to_the_leakage_test() -> None:
         base[base["date"] <= cut][cols].reset_index(drop=True),
         check_exact=True,
     )
+
+
+def test_a_built_in_version_exports_published_by_name(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """ADR 0009, amendment of 2026-12-19: ``--model-file NAME@VERSION`` names a built-in
+    version, which is published, so its registry file publishes it in fafnir (whose
+    loader refuses a backfill run of a draft). Without ``--model-file`` the export of
+    the same configuration stays ``draft``, with the same hash."""
+    status, plain = fu(capsys, "registry", "export", *MAPS)
+    assert status == 0
+    status, named = fu(capsys, "registry", "export", *MAPS, "--model-file", "us_equity_v1@1")
+    assert status == 0
+    (p,) = plain["registry"]["models"]
+    (n,) = named["registry"]["models"]
+    assert p["status"] == "draft" and n["status"] == "published"
+    assert n["config_hash"] == p["config_hash"] == v1_hash()
+    assert named["model"] == "us_equity_v1.1"
+    assert {k: v for k, v in n.items() if k != "status"} == {
+        k: v for k, v in p.items() if k != "status"
+    }
+    Draft202012Validator(registry_schema()).validate(named["registry"])
+    # Written to a file, it is what fafnir factor registry sync reads.
+    out = tmp_path / "registry.json"
+    fu(capsys, "registry", "export", *MAPS, "--model-file", "us_equity_v1@1", "--out", str(out))
+    assert json.loads(out.read_text())["models"][0]["status"] == "published"
+
+
+def test_a_built_in_version_by_name_takes_no_settings(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """A published version runs as itself: a timing run's start_date cannot ride into
+    the file that publishes it."""
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"start_date": "2025-01-02"}))
+    status, payload = fu(
+        capsys, "registry", "export", *MAPS,
+        "--model-file", "us_equity_v1@1", "--config", str(config),
+    )  # fmt: skip
+    assert status == ExitCode.USAGE
+    status, payload = fu(capsys, "registry", "export", *MAPS, "--model-file", "us_equity_v1@9")
+    assert status == ExitCode.INPUT
+    assert "no built-in model us_equity_v1@9" in payload["error"]["message"]
+
+
+def test_a_run_of_a_built_in_version_by_name_is_the_default_run() -> None:
+    """``--model-file us_equity_v1@1`` on a run command computes the configuration the
+    default does: the same model, the same settings."""
+    import argparse
+
+    from fu.cli import _config
+
+    base = dict(sic_map=str(SIC), industry_map=str(IND), config=None)
+    named = _config(argparse.Namespace(model_file="us_equity_v1@1", **base))
+    default = _config(argparse.Namespace(model_file=None, **base))
+    assert named == default == US_EQUITY_V1
