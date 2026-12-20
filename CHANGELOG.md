@@ -7,6 +7,14 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-20
+
+- **The license is an SPDX expression.** `pyproject.toml` says `license = "MIT"` with
+  `license-files = ["LICENSE"]` in place of the `{ file = "LICENSE" }` table, which
+  setuptools deprecates and stops supporting on 2027-02-18, and the build requires
+  setuptools 77 or later, the first release that accepts the new form. No computed
+  value changes.
+
 ## [0.22.1] - 2026-12-19
 
 - **A built-in model version exports as published by name** (ADR 0009, amendment
