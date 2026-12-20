@@ -319,6 +319,22 @@ the full year 2025 on 0.22.0 (2026-12-19): 15 minutes 21 seconds, peak 1,985 MiB
 2 GB, about 7 hours projected for the full history. The owner raised the backfill's cap
 to 4 GB the same day for headroom; the daily run stays at 2 GB.
 
+**The pilot (2026-12-20).** `us_equity_v1` version 1 was loaded for 1999 and reviewed
+with the owner:
+- **The ESTU gate found a material difference** (236 securities). Version 2 fixes the
+  filer forms (ADR 0003, amendment 2026-12-20; fu 0.23.0), and its gate run leaves
+  only the stated successor-CIK limitation.
+- **The four review questions were decided** (ADR 0008, amendment 2026-12-20): 5 MADs
+  kept, with the alert judged per style (0.24.0); no return trimming, with
+  `share_high_cooks` reviewed by year after the full history; the descriptor weights
+  as published; value as book-to-price alone.
+- **Still open from step 2: pre-2004 NASDAQ volume.** If the full history needs a
+  rule, it changes Liquidity's definition and so belongs in version 2 before it is
+  published.
+
+Next: decide the NASDAQ volume question, publish version 2, run its 1999 pilot, then
+step 3 (the audit) and step 4.
+
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 
 R-IDs: R9, R10, R11, R15. Decisions: ADRs

@@ -155,7 +155,8 @@ from it.
    horizons above one session uses non-overlapping dates. No promotion decision is made
    in fu: the skill or the person applies the bar.
 
-Default thresholds (diagnostics configuration version 1):
+Default thresholds (diagnostics configuration version 1; version 2 judges the winsor
+hit rate per style, amendment 2026-12-20):
 
 | Scope | Name | Breached when |
 |---|---|---|
@@ -200,3 +201,58 @@ From an independent audit of fu 0.5.0's estimation code before the backfill (ROA
    return that session (halts and screened returns are out). The owner left this as it
    is on 2026-12-04; it is recorded here as a limitation of the research path. The bias
    test portfolios no longer do this (ADR 0007, amendment 2026-12-04).
+
+## Amendment 2026-12-20: the winsor hit rate judged per style (M9 pilot review)
+
+Decided by the owner on the review of the 1999 pilot of `us_equity_v1` (ROADMAP, M9
+step 2).
+
+**Context.** `max_winsor_hit_rate` breached on all 252 pilot days (20% to 33%). It
+judges the model's highest hit rate against one threshold, and three styles clip more
+than the others because of their shape. The pilot's mean daily hit rates were:
+- `nonlinear_size` 23.4%. It is the cube of the Size exposure, so its middle is
+  squeezed toward zero, the MAD is small, and 5 MADs is a narrow band.
+- `dividend_yield` 18.6%. Many non-payers sit at zero.
+- `earnings_yield` 12.1%. Loss-makers sit in the tail.
+
+Every other style was at 8.3% or below. An alert that fires every day flags nothing,
+and the nightly step would report a breach every night.
+
+**Decision.**
+
+1. **The model's winsorization is unchanged:** 5 MADs for every descriptor
+   (`winsor_mads`). The owner declined a different width and a different treatment of
+   dividend yield (among payers only) or of the size cube. Either would be a new model
+   version, and the pilot showed no effect on the estimates that called for one.
+2. **A per-date, per-style row, `winsor_hit_rate`:** the highest share of covered
+   values clipped among the style's descriptors. Its rule is 0.10 in general, with its
+   own threshold for three styles: `nonlinear_size` 0.40, `dividend_yield` 0.30,
+   `earnings_yield` 0.20. These are first settings, about 1.6 times the pilot's mean,
+   to be reviewed on the full history. `max_winsor_hit_rate` is still written, and is
+   no longer judged.
+3. **A rule may name one factor** (`Rule.factor_code`), which takes precedence over
+   the rule of the same scope and name for that factor's rows. A rule with no
+   `factor_code` is written to the recorded configuration exactly as before, so a
+   configuration recorded by an earlier fu reads back to the same document and hash.
+4. **Diagnostics configuration version 2.** The per-style rows are written only under
+   a configuration with a `winsor_hit_rate` rule. An artifact written before them (the
+   1999 pilot) reproduces under its recorded configuration with the rows it had
+   (`fu run reproduce`). Thresholds are not in the model's hash, so no model version
+   changes.
+
+**The pilot review's other decisions (2026-12-20)**, recorded here with the
+diagnostics they answer:
+- **No return trimming.** Returns enter the regression as they are, weighted by the
+  square root of cap. In 1999 the share of influential observations (`share_high_cooks`)
+  stayed under 10% every day, with one large Cook's distance (1.11, 1999-05-28). A bad
+  price is a data fault for fafnir's checks. After the full history, `share_high_cooks`
+  is reviewed year by year (2000–02 and 2008 included), and a trim, if one is needed,
+  is a new model version.
+- **The descriptor weights stand as published** (ADR 0005). Nothing in the pilot
+  argued for a change: the highest VIF was 2.8, and Growth's imputation reflects
+  1999's data, not its weights.
+- **Value stays book-to-price alone** (ADR 0005). Earnings and cash-flow yield are
+  their own style. The pilot's low correlation with French's HML (0.21 daily) is
+  explained by HML's beta and momentum loading in 1999 (fu's factors span 90% of it);
+  a calmer year in the full history is to confirm it.
+

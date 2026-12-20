@@ -7,6 +7,19 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-20
+
+- **The winsor hit rate is judged per style** (ADR 0008, amendment 2026-12-20; the M9
+  pilot review). A new per-date, per-style row, `winsor_hit_rate`, is judged at 0.10,
+  with its own threshold for `nonlinear_size` (0.40), `dividend_yield` (0.30) and
+  `earnings_yield` (0.20), the styles that clip more by their shape. On the 1999 pilot
+  `max_winsor_hit_rate` breached every day; it is still written, and no longer judged.
+  A diagnostics rule may name one factor (`factor_code`). Diagnostics configuration
+  version 2; thresholds are not in the model's hash, so no model version changes. An
+  artifact written before these rows reproduces under its recorded configuration.
+- The pilot review's other decisions are recorded in ADR 0008: no return trimming, the
+  descriptor weights as published, and value as book-to-price alone.
+
 ## [0.23.0] - 2026-12-20
 
 - **`us_equity_v1` version 2, a draft: the filer forms EDGAR writes** (ADR 0003,

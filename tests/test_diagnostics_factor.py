@@ -240,3 +240,73 @@ def test_a_different_threshold_is_a_different_run_but_the_same_model(tmp_path: P
     assert second.run_id != first.run_id
     assert second.manifest["model"]["config_hash"] == first.manifest["model"]["config_hash"]
     assert replace(other) == other
+
+
+def test_the_winsor_hit_rate_is_judged_per_style(run: RunResult) -> None:
+    """ADR 0008, amendment 2026-12-20: each style's hit rate (its descriptors' highest)
+    is a row, judged by the style's own rule where there is one and by the general
+    rule otherwise; the model-wide highest is still reported, and no longer judged."""
+    d = _diag(run.artifact)
+    per = d[d["name"] == "winsor_hit_rate"]
+    assert set(per["factor_code"]) == {s.code for s in CONFIG.styles}
+    own = {"nonlinear_size": 0.40, "dividend_yield": 0.30, "earnings_yield": 0.20}
+    for code, thr in per.groupby("factor_code")["threshold"].unique().items():
+        assert list(thr) == [own.get(code, 0.10)], code
+    assert (per["breached"] == (per["value"] > per["threshold"])).all()
+    top = d[d["name"] == "max_winsor_hit_rate"].set_index("date")
+    assert top["threshold"].isna().all() and not top["breached"].any()
+    assert np.allclose(per.groupby("date")["value"].max().loc[top.index], top["value"])
+
+
+def test_a_factor_rule_round_trips_and_a_recorded_configuration_keeps_its_hash() -> None:
+    """A rule naming a factor is written with its ``factor_code`` and read back; a rule
+    with none is written as before, so a configuration recorded by an earlier fu (the
+    1999 pilot's) reads back to the same document and hash, and is judged as it was."""
+    doc = DEFAULT_DIAGNOSTICS.as_dict()
+    assert DiagnosticsConfig.from_dict(doc) == DEFAULT_DIAGNOSTICS
+    assert all("factor_code" not in r for r in doc["rules"] if r["name"] != "winsor_hit_rate")
+    old = dict(doc, version="1")
+    old["rules"] = [r for r in doc["rules"] if r["name"] != "winsor_hit_rate"] + [
+        {"scope": "exposure", "name": "max_winsor_hit_rate", "kind": "above", "threshold": 0.1}
+    ]
+    recorded = DiagnosticsConfig.from_dict(old)
+    assert recorded.as_dict() == old
+    assert recorded.rule("exposure", "max_winsor_hit_rate").threshold == 0.1  # type: ignore[union-attr]
+    assert not recorded.has_rule("exposure", "winsor_hit_rate")
+    assert DEFAULT_DIAGNOSTICS.rule("exposure", "winsor_hit_rate", "beta").threshold == 0.1  # type: ignore[union-attr]
+    assert (
+        DEFAULT_DIAGNOSTICS.rule("exposure", "winsor_hit_rate", "dividend_yield").threshold == 0.3
+    )  # type: ignore[union-attr]
+    bad = dict(doc, rules=[{**doc["rules"][0], "factor": "x"}])
+    with pytest.raises(ValueError, match="unknown key"):
+        DiagnosticsConfig.from_dict(bad)
+
+
+def test_a_run_under_a_configuration_without_per_style_rules_writes_none(tmp_path: Path) -> None:
+    """So an artifact from before them reproduces with its recorded configuration."""
+    from dataclasses import replace
+
+    from fu.diagnostics.factor import Rule
+    from fu.run import compute_run
+
+    rules = tuple(r for r in DEFAULT_DIAGNOSTICS.rules if r.name != "winsor_hit_rate") + (
+        Rule("exposure", "max_winsor_hit_rate", "above", 0.10),
+    )
+    old = replace(DEFAULT_DIAGNOSTICS, version="1", rules=rules)
+    result = compute_run(
+        golden_source(),
+        CONFIG,
+        load_sic_map(SIC),
+        load_industry_map(IND),
+        OUTPUT_START,
+        date(2020, 4, 30),
+        "research",
+        tmp_path / "out",
+        tmp_path / "state",
+        allow_dirty=True,
+        diagnostics=old,
+    )
+    d = _diag(result.artifact)
+    assert "winsor_hit_rate" not in set(d["name"])
+    top = d[d["name"] == "max_winsor_hit_rate"]
+    assert (top["threshold"] == 0.10).all()
