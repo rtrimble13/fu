@@ -1014,7 +1014,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     new.add_argument("--remove", action="append", default=[], help="a style code, repeated")
     new.add_argument(
-        "--set", action="append", default=[], help="PARAM=VALUE (or estu.PARAM=VALUE), repeated"
+        "--set",
+        action="append",
+        default=[],
+        help="PARAM=VALUE (or estu.PARAM=VALUE), repeated; a list setting takes A,B,C, "
+        "or PARAM+=A,B to append to the source's",
     )
     new.add_argument("--sic-map", required=True)
     new.add_argument("--industry-map", required=True)

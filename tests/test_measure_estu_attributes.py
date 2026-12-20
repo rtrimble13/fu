@@ -71,3 +71,37 @@ def test_the_rules_disagree_on_exactly_the_planted_filers(
     assert snap["securities_whose_attributes_changed"] == 1
     assert snap["by_attribute"]["exchange_code"] == 1
     assert snap["estu_security_dates_of_those_securities"] > 0
+
+
+def test_a_model_file_is_measured_as_itself_and_an_edited_one_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--model-file`` measures the version it names (here a version 2 made with the
+    golden maps; the fixture holds no form version 2 adds, so the result is version
+    1's), and refuses a file whose configuration no longer hashes to its record."""
+    from fu.cli import main as fu_main
+
+    maps = [
+        "--sic-map", str(GOLDEN / "siccodes_synthetic.txt"),
+        "--industry-map", str(GOLDEN / "industry_map_synthetic.csv"),
+    ]  # fmt: skip
+    v2 = tmp_path / "v2.json"
+    assert fu_main(["--format", "json", "model", "new", "--from", "us_equity_v1@1",
+                    "--version", "2", *maps, "--out", str(v2),
+                    "--set", "estu.domestic_forms+=10KSB,S-4"]) == 0  # fmt: skip
+    capsys.readouterr()
+    span = ["--from", OUTPUT_START.isoformat(), "--to", OUTPUT_END.isoformat()]
+    assert _module().main(["--fixture", str(GOLDEN), *maps, *span, "--model-file", str(v2)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["model"] == "us_equity_v1.2"
+    assert out["filer_rule_against_category_rule"]["securities_affected"] == [
+        1018,
+        1024,
+        1025,
+        1027,
+    ]
+    doc = json.loads(v2.read_text())
+    doc["config"]["estu"]["domestic_forms"].append("8-K")
+    v2.write_text(json.dumps(doc))
+    with pytest.raises(Exception, match="edited"):
+        _module().main(["--fixture", str(GOLDEN), *maps, *span, "--model-file", str(v2)])

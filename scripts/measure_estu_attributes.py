@@ -28,7 +28,11 @@ backfill: if either difference is material, the backfill waits for a decision.
         --industry-map tests/fixtures/golden/industry_map_synthetic.csv \\
         --from 2020-03-25 --to 2020-06-16
     python scripts/measure_estu_attributes.py --dsn DSN --sic-map F --industry-map F \\
-        --from D --to D [--snapshot snapshot.parquet]
+        --from D --to D [--model-file FILE] [--snapshot snapshot.parquet]
+
+``--model-file`` names the model version measured: a built-in ``NAME@VERSION`` or a
+model file from ``fu model new`` (checked against its recorded hash with these maps).
+The default is ``us_equity_v1@1``.
 
 Writes one JSON object to stdout. The two research runs each start the model on
 ``--from`` (no stored state is read or written), in a scratch directory that is then
@@ -56,7 +60,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from fu.data import CONTRACT, DukSource, FixtureSource, Read, Source  # noqa: E402
 from fu.industries import load_industry_map, load_sic_map  # noqa: E402
-from fu.model import US_EQUITY_V1, ModelConfig  # noqa: E402
+from fu.library import check_model_hash, resolve_model  # noqa: E402
+from fu.model import ModelConfig  # noqa: E402
 from fu.run import compute_run  # noqa: E402
 
 #: The rule M4b replaced: domicile from today's vendor category.
@@ -212,11 +217,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--from", dest="date_from", type=date.fromisoformat, required=True)
     parser.add_argument("--to", dest="date_to", type=date.fromisoformat, required=True)
     parser.add_argument("--snapshot", type=Path)
+    parser.add_argument(
+        "--model-file",
+        default="us_equity_v1@1",
+        help="the model version measured: NAME@VERSION of a built-in, or a model file",
+    )
     args = parser.parse_args(argv)
+    held = resolve_model(args.model_file)
+    if held.config_hash is not None:
+        check_model_hash(held, load_sic_map(args.sic_map), load_industry_map(args.industry_map))
     source: Source = FixtureSource(args.fixture) if args.fixture else DukSource(args.dsn)
     # Two self-contained research runs: each starts the model on --from, as the pilot's
     # first year does, so neither needs stored state.
-    config = replace(US_EQUITY_V1, start_date=args.date_from.isoformat())
+    config = replace(held.config, start_date=args.date_from.isoformat())
     rules, estu = compare_rules(source, config, args)
     out: dict[str, Any] = {
         "range": [args.date_from.isoformat(), args.date_to.isoformat()],

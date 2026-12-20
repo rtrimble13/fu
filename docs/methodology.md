@@ -49,7 +49,11 @@ r_n(t) = f_mkt(t) + sum_i X_n,i(t-1) f_i(t) + sum_s X_n,s(t-1) f_s(t) + u_n(t)
   when its latest EDGAR filing of either family, filed on or before that date, is a
   10-K or 10-Q form (10-K, 10-K405, 10-KSB, 10-KSB40, 10-KT, 10-Q, 10-QSB, 10-QT and
   their `/A` amendments) rather than a foreign private issuer's (20-F, 40-F, 6-K and
-  amendments). Other forms say nothing. A day with filings of both families changes
+  amendments). Version 2 adds EDGAR's own spellings of the small-business forms
+  (`10KSB`, `10QSB`, `10KSB40`, `10KT405`; version 1's list never matched them) and
+  the forms only a domestic issuer files: S-1, SB-2, S-3, S-3ASR, S-4, S-11, 10-12B,
+  10-12G, 10SB12B, 10SB12G, 8-K, 8-K12B, 8-K12G3, DEF 14A, DEFM14A and PRE 14A
+  (ADR 0003, amendment 2026-12-20). Other forms say nothing. A day with filings of both families changes
   nothing. A security with no filing of either family yet is not a domestic filer.
   The vendor category, read as of today, contributes only the instrument type: common
   stock of any domicile prefix, never an ADR.
@@ -568,6 +572,7 @@ These come from the source data and are stated wherever results are reported.
 | Industry codes carried back before a company's first filing | A mild, flagged look-ahead in early months |
 | Venue, fund or ETF status, the vendor's instrument category and trading currency are held only as of today | The ESTU reads them as current or terminal attributes for every date: a mild look-ahead in membership. Domicile is point in time (SEC filer status); fafnir's nightly snapshot accrues history of the rest from 2026, and the M9 pilot measures the effect before the full backfill |
 | SEC filer status comes from the headers fafnir lands, one per company and quarter | Status changes are dated to the quarter's landed filing; a company with no landed filing of either family is outside the ESTU until it has one |
+| fafnir links a security to its current CIK only | A company whose registrant is a later holding company or successor has no filing before that registrant's first, and is outside the ESTU until then (113 securities in 1999, among them Comcast until 2002; about 1,130 across the history). No look-ahead fills it: the fix is a CIK history in fafnir, for which no source is known |
 | The model industries are coarse: 26 | Thin Fama-French industries are merged by rule (`maps/README.md` lists the groups; ADR 0004, amendments 2026-12-17 and 2026-12-18). Metals & Mining holds steel, gold, coal and other mining, for example, whose returns differ |
 | Spin-off price adjustment depends on manually maintained rows in the warehouse | Possible one-day return errors on spin-off dates; screened and flagged |
 | Growth needs several fiscal years | Largely imputed in the first years; see its first fully observed date |

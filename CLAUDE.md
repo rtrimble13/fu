@@ -38,6 +38,7 @@ feature. When in doubt, refuse and explain.
 | Regime runs and artifacts: `fu regime compute\|backfill`, `fu run reproduce` of a regime run, the composite's vintage dates in `fu.data` | EI-14.3 | **built** (0.17.0); fafnir loads and serves them (3.45.0); its nightly step is rtrimble13/fafnir#436 |
 | The regime model's review report (`fu regime evaluate`) | EI-14.4 | **built** (0.18.0); the report on the warehouse, the owner's review and the first publication are open |
 | A real-data backfill month inside the 2 GB cap; stage logging (`--log-stages`) | fu#45, M9 | **built** (0.20.0 to 0.21.2) on a synthetic fixture shaped like the host's reads; on the host (2026-12-18, 0.21.1) January completed at the cap and February was killed; on 0.21.2 the 2025 quarter completed (2026-12-18), and on 0.22.0 the full year 2025 (2026-12-19; 1,985 MiB peak, 15 minutes); the backfill's cap is 4 GB since then, the daily run's 2 GB |
+| The filer forms EDGAR writes (`10KSB`…) and the domestic-only forms; `us_equity_v1` version 2 as a draft model file (`models/`); list settings in `fu model new --set` | M9 pilot ESTU gate (ADR 0003, amendment 2026-12-20) | **built** (0.23.0); publishing version 2 and re-running the gate on it are the owner's; a successor CIK stays a stated limitation |
 
 Deployed on the host: 0.14.0 (`/opt/fu`, 67cea7a, since 2026-12-14); 0.15.0 to 0.18.0 are
 not installed there yet.
