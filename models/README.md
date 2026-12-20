@@ -8,6 +8,6 @@ draft published, the owner's decision. The file's `.registry.json` is what
 
 | File | Version | Status | What it changes |
 |---|---|---|---|
-| `us_equity_v1-2.json` | `us_equity_v1` 2 | draft | Version 1 with the domestic filer family extended: EDGAR's spellings of the small-business forms and the forms only a domestic issuer files (ADR 0003, amendment 2026-12-20). Made with `maps/siccodes49.txt` and `maps/industry_map.csv`. |
+| `us_equity_v1-2.json` | `us_equity_v1` 2 | draft | Version 1 with the domestic filer family extended: EDGAR's spellings of the small-business forms and the forms only a domestic issuer files (ADR 0003, amendment 2026-12-20), and Liquidity with NASDAQ's pre-2004 volume restated (`stom_adj`, `stoq_adj`, `stoa_adj` at version 1's weights; ADR 0005, amendment 2026-12-20). Made with `maps/siccodes49.txt` and `maps/industry_map.csv` by `fu model new --from us_equity_v1@1 --version 2 --set 'estu.domestic_forms+=…' --style liquidity=stom_adj:0.35,stoq_adj:0.35,stoa_adj:0.30`. |
 
 Version 1 is built in (`us_equity_v1@1`) and has no file.

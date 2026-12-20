@@ -40,6 +40,7 @@ feature. When in doubt, refuse and explain.
 | A real-data backfill month inside the 2 GB cap; stage logging (`--log-stages`) | fu#45, M9 | **built** (0.20.0 to 0.21.2) on a synthetic fixture shaped like the host's reads; on the host (2026-12-18, 0.21.1) January completed at the cap and February was killed; on 0.21.2 the 2025 quarter completed (2026-12-18), and on 0.22.0 the full year 2025 (2026-12-19; 1,985 MiB peak, 15 minutes); the backfill's cap is 4 GB since then, the daily run's 2 GB |
 | The filer forms EDGAR writes (`10KSB`…) and the domestic-only forms; `us_equity_v1` version 2 as a draft model file (`models/`); list settings in `fu model new --set` | M9 pilot ESTU gate (ADR 0003, amendment 2026-12-20) | **built** (0.23.0); publishing version 2 is the owner's; the gate on version 2 ran 2026-12-20 (only the successor-CIK limitation left); a successor CIK stays a stated limitation |
 | The pilot review's decisions; the winsor hit rate judged per style (diagnostics configuration version 2) | M9 step 2 (ADR 0008, amendment 2026-12-20) | **built** (0.24.0) |
+| NASDAQ's pre-2004 volume restated in version 2's Liquidity (`stom_adj`, `stoq_adj`, `stoa_adj`); `fu model new --style` | M9 step 2 (ADR 0005, amendment 2026-12-20) | **built** (0.25.0); version 2 remade as a draft (`832fb34c…`); publishing it is the owner's |
 
 Deployed on the host: 0.14.0 (`/opt/fu`, 67cea7a, since 2026-12-14); 0.15.0 to 0.18.0 are
 not installed there yet.
@@ -124,7 +125,8 @@ fu --format json factor add CODE --descriptor D[:W] [--from-module F] --out DIR 
    [--from D --to D --fixture DIR|--dsn DSN --sic-map F --industry-map F]
 fu --format json factor evaluate --candidate DIR/candidate.parquet --artifact RUN
 fu --format json model new --from us_equity_v1@1 --version 2 [--add DIR/factor.json] \
-   [--remove CODE] [--set P=V] --sic-map F --industry-map F --out models/M-2.json
+   [--remove CODE] [--set P=V] [--style CODE=D:W,...] --sic-map F --industry-map F \
+   --out models/M-2.json
 fu --format json model publish models/M-2.json --yes    # the owner's decision only
 fu --format json factor retire CODE --registry F --status deprecated|retired \
    --production-model M [--replacement-model F]         # never purges

@@ -628,7 +628,7 @@
       "code": "liquidity",
       "definition_ref": "fu.descriptors.liquidity",
       "definition_version": "1",
-      "description": "Style: stom x 0.35, stoq x 0.35, stoa x 0.3",
+      "description": "Style: stom_adj x 0.35, stoq_adj x 0.35, stoa_adj x 0.3",
       "factor_family": "style",
       "first_observed_date": null,
       "inputs": {
@@ -705,8 +705,8 @@
     }
   ],
   "generated_by": {
-    "fu_git_sha": "a56a2b6d9dd4de7fc10def41038b4e7b9fc7f440",
-    "fu_version": "0.22.2"
+    "fu_git_sha": "ea171a68538dd903978eb64ecd949c2bdc892613",
+    "fu_version": "0.25.0"
   },
   "models": [
     {
@@ -830,7 +830,7 @@
         "specific_min_obs": 63,
         "winsor_mads": 5.0
       },
-      "config_hash": "6702adbc6ad328fe24a1227e11f5aa512a7f17cdbc7c64d4ecd917df8995eb22",
+      "config_hash": "832fb34c59e328a9e168f24860730a07ad5b6709397b9da92a3e7fd536e20de0",
       "factors": [
         {
           "code": "market",
@@ -1162,9 +1162,9 @@
           "code": "liquidity",
           "definition_version": "1",
           "descriptor_weights": {
-            "stoa": 0.3,
-            "stom": 0.35,
-            "stoq": 0.35
+            "stoa_adj": 0.3,
+            "stom_adj": 0.35,
+            "stoq_adj": 0.35
           },
           "orthogonalize_against": [],
           "position": 37,

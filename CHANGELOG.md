@@ -7,6 +7,20 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-20
+
+- **`us_equity_v1` version 2 restates NASDAQ's pre-2004 volume in Liquidity** (ADR 0005,
+  amendment 2026-12-20; the M9 pilot review). New raw descriptors `stom_adj`, `stoq_adj`
+  and `stoa_adj` divide a NASDAQ bar's volume by Gao and Ritter's (2010) divisor for its
+  session: 2.0 before 2001-02-01, 1.8 to 2001-12-31, 1.6 in 2002–03, 1.0 from 2004. The
+  venue is the security's exchange today. Version 2's Liquidity uses them at version
+  1's weights; `models/us_equity_v1-2.json` is remade (config_hash `832fb34c…`, was
+  `6702adbc…`), still a draft. Version 1 and `stom`, `stoq`, `stoa` are unchanged.
+- **`fu model new --style CODE=D:W,...`** gives a style of the source new descriptors in
+  place: its code, order and orthogonalization stay.
+- A descriptor may declare `universe.exchange_code_current` as an input; the
+  descriptor context carries each column's exchange.
+
 ## [0.24.0] - 2026-12-20
 
 - **The winsor hit rate is judged per style** (ADR 0008, amendment 2026-12-20; the M9

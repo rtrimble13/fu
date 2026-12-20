@@ -726,12 +726,50 @@ def test_a_list_setting_is_set_whole_or_appended(
         assert why in payload["error"]["message"], payload
 
 
-def test_the_v2_model_file_is_v1_with_the_corrected_domestic_forms() -> None:
-    """``models/us_equity_v1-2.json`` (ADR 0003, amendment 2026-12-20): made from the
-    published version 1 by ``fu model new`` with the repository's maps, it differs from
-    it only in ``estu.domestic_forms``, which keeps version 1's list and adds EDGAR's
-    hyphenless small-business spellings and the forms only a domestic issuer files.
-    Version 1 itself is unchanged: its forms, and its hash with the same maps."""
+def test_a_style_takes_new_descriptors_in_place(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """``--style CODE=D:W,...`` gives a style of the source new descriptors: its code,
+    place and orthogonalization stay. An unknown style, an unregistered descriptor,
+    weights not summing to 1, the source's own descriptors and a repeat are refused."""
+    out = tmp_path / "m.json"
+    args = ["model", "new", "--from", "us_equity_v1@1", "--version", "2", *MAPS, "--out", str(out)]
+    liquidity = "liquidity=stom_adj:0.35,stoq_adj:0.35,stoa_adj:0.30"
+    status, payload = fu(capsys, *args, "--style", liquidity)
+    assert status == 0, payload
+    assert payload["restyled"] == {
+        "liquidity": [["stom_adj", 0.35], ["stoq_adj", 0.35], ["stoa_adj", 0.3]]
+    }
+    assert payload["styles"] == [s.code for s in US_EQUITY_V1.styles]
+    from fu.library import load_model_file
+
+    made = load_model_file(out).config
+    for old, new in zip(US_EQUITY_V1.styles, made.styles, strict=True):
+        assert (new.code, new.orthogonalize_against) == (old.code, old.orthogonalize_against)
+        if old.code != "liquidity":
+            assert new == old
+    for bad, status_wanted, why in (
+        ("turnover=stom_adj:1", ExitCode.INPUT, "not a style"),
+        ("liquidity=nope:1", ExitCode.INPUT, "not registered"),
+        ("liquidity=stom_adj:0.5,stoa_adj:0.4", ExitCode.USAGE, "sum to"),
+        ("liquidity=stom:0.35,stoq:0.35,stoa:0.30", ExitCode.INPUT, "the source's"),
+        ("liquidity", ExitCode.USAGE, "expected CODE="),
+    ):
+        status, payload = fu(capsys, *args, "--dry-run", "--style", bad)
+        assert status == status_wanted, (bad, payload)
+        assert why in payload["error"]["message"], payload
+    status, payload = fu(capsys, *args, "--dry-run", "--style", liquidity, "--style", liquidity)
+    assert status == ExitCode.USAGE and "given twice" in payload["error"]["message"], payload
+
+
+def test_the_v2_model_file_is_v1_with_the_domestic_forms_and_liquidity_changed() -> None:
+    """``models/us_equity_v1-2.json``: made from the published version 1 by ``fu model
+    new`` with the repository's maps, it differs from it in two settings only.
+    ``estu.domestic_forms`` keeps version 1's list and adds EDGAR's hyphenless
+    small-business spellings and the forms only a domestic issuer files (ADR 0003,
+    amendment 2026-12-20). Liquidity reads turnover with NASDAQ's pre-2004 volume
+    restated, at version 1's weights (ADR 0005, amendment 2026-12-20). Version 1
+    itself is unchanged: its forms, its Liquidity, and its hash with the same maps."""
     from fu.library import check_model_hash, config_to_dict, load_model_file
 
     root = Path(__file__).resolve().parents[1]
@@ -755,5 +793,12 @@ def test_the_v2_model_file_is_v1_with_the_corrected_domestic_forms() -> None:
     assert (new.pop("version"), old.pop("version")) == ("2", "1")
     for key in ("sic_map_sha256", "industry_map_sha256"):
         assert new.pop(key) and old.pop(key) == ""
+    liquidity = {"stom_adj": 0.35, "stoq_adj": 0.35, "stoa_adj": 0.30}
+    assert dict(held.config.style("liquidity").descriptors) == liquidity
+    assert dict(US_EQUITY_V1.style("liquidity").descriptors) == {
+        "stom": 0.35, "stoq": 0.35, "stoa": 0.30,
+    }  # fmt: skip
+    for doc in (new, old):
+        doc["styles"] = [s for s in doc["styles"] if s["code"] != "liquidity"]
     assert new == old
     assert held.config.estu.foreign_forms == US_EQUITY_V1.estu.foreign_forms
