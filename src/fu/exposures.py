@@ -469,6 +469,7 @@ def _build_chunk(
         out_rows=out_rows,
         max_statement_age_days=config.max_statement_age_days,
         max_annual_age_days=config.max_annual_age_days,
+        exchange=universe.exchange,
     )
     with stage("descriptors"):
         raw = desc.compute(codes, ctx)

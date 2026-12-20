@@ -63,7 +63,12 @@ PRICE_INPUTS: tuple[str, ...] = (
 )
 RATE_INPUTS: tuple[str, ...] = ("rates.rf_return",)
 STATEMENT_INPUTS: tuple[str, ...] = tuple(f"statements.{i}" for i in V1_ITEMS)
-KNOWN_INPUTS: frozenset[str] = frozenset(PRICE_INPUTS + RATE_INPUTS + STATEMENT_INPUTS)
+#: The universe read's attributes a descriptor may read. They are as fafnir holds them
+#: today, not as of the session: a descriptor reading one states that limitation.
+UNIVERSE_INPUTS: tuple[str, ...] = ("universe.exchange_code_current",)
+KNOWN_INPUTS: frozenset[str] = frozenset(
+    PRICE_INPUTS + RATE_INPUTS + STATEMENT_INPUTS + UNIVERSE_INPUTS
+)
 
 #: The longest window a descriptor may need: what the exposure engine reads before
 #: each chunk (``fu.exposures.LOOKBACK_DAYS`` calendar days) covers 252 sessions and the
@@ -834,6 +839,35 @@ def _string_list(key: str, raw: str, base: tuple[str, ...]) -> tuple[str, ...]:
     return base + tuple(items)
 
 
+def _restyle(
+    styles: list[Style], specs: list[str], factor_rows: dict[str, Any]
+) -> dict[str, Style]:
+    """``CODE=D:W,D:W`` per spec: the style ``CODE`` with these descriptors."""
+    out: dict[str, Style] = {}
+    codes = {s.code: s for s in styles}
+    for spec in specs:
+        code, sep, raw = spec.partition("=")
+        code = code.strip()
+        if not sep or not raw.strip():
+            raise UsageError(f"--style {spec!r}: expected CODE=DESCRIPTOR:WEIGHT,...")
+        if code not in codes:
+            raise InputError(f"--style {code}: not a style of the source model")
+        if code in out:
+            raise UsageError(f"--style {code}: given twice")
+        if code in factor_rows:
+            raise InputError(
+                f"--style {code}: a factor added from the library keeps its definition; "
+                "define the new one with fu factor add and --add it"
+            )
+        parsed = _parse_descriptors([part.strip() for part in raw.split(",")])
+        for d, _ in parsed:
+            check_descriptor(d)
+        if parsed == codes[code].descriptors:
+            raise InputError(f"--style {code}: these are the source's descriptors and weights")
+        out[code] = replace(codes[code], descriptors=parsed)
+    return out
+
+
 def new_model(
     source: ModelFile,
     *,
@@ -846,6 +880,7 @@ def new_model(
     industry_map: Any,
     out: Path,
     dry_run: bool = False,
+    restyle: list[str] | None = None,
 ) -> tuple[ModelFile, dict[str, Any]]:
     """A new draft model version from ``source``; ``source`` itself is never written.
 
@@ -854,6 +889,9 @@ def new_model(
     the imputation anchor or a style another style is orthogonalized against, adding a
     factor already present, and a configuration identical to the source's (the same
     configuration is the same model version).
+
+    ``restyle`` (``CODE=D:W,D:W``) gives a style of the source new descriptors and
+    weights in place: its code, its order and what it is orthogonalized against stay.
     """
     config = source.config
     new_name = name or config.name
@@ -880,6 +918,8 @@ def new_model(
         if code == IMPUTATION_ANCHOR:
             raise InputError(f"--remove {code}: the other styles are imputed on it")
     kept = [s for s in styles if s.code not in remove]
+    restyled = _restyle(kept, restyle or [], source.factor_rows)
+    kept = [restyled.get(s.code, s) for s in kept]
     for s in kept:
         bad = sorted(set(s.orthogonalize_against) & set(remove))
         if bad:
@@ -957,6 +997,7 @@ def new_model(
         "predecessor": made.predecessor,
         "added": added,
         "removed": list(remove),
+        "restyled": {c: [list(d) for d in st.descriptors] for c, st in restyled.items()},
         "set": applied,
         "styles": [s.code for s in kept],
         "out": str(out),

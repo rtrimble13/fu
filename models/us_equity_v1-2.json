@@ -225,15 +225,15 @@
         "code": "liquidity",
         "descriptors": [
           [
-            "stom",
+            "stom_adj",
             0.35
           ],
           [
-            "stoq",
+            "stoq_adj",
             0.35
           ],
           [
-            "stoa",
+            "stoa_adj",
             0.3
           ]
         ],
@@ -281,7 +281,7 @@
     "version": "2",
     "winsor_mads": 5.0
   },
-  "config_hash": "6702adbc6ad328fe24a1227e11f5aa512a7f17cdbc7c64d4ecd917df8995eb22",
+  "config_hash": "832fb34c59e328a9e168f24860730a07ad5b6709397b9da92a3e7fd536e20de0",
   "factor_rows": {},
   "factor_status": {},
   "model_file_version": 1,

@@ -495,6 +495,7 @@ def _model_new(args: argparse.Namespace) -> Result:
         add=[Path(p) for p in args.add],
         remove=list(args.remove),
         sets=list(args.set),
+        restyle=list(args.style),
         sic_map=sic_map,
         industry_map=industry_map,
         out=out,
@@ -1013,6 +1014,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--add", action="append", default=[], help="a factor.json from fu factor add, repeated"
     )
     new.add_argument("--remove", action="append", default=[], help="a style code, repeated")
+    new.add_argument(
+        "--style",
+        action="append",
+        default=[],
+        help="CODE=DESCRIPTOR:WEIGHT,...: new descriptors for a style of the source, "
+        "in place; repeated",
+    )
     new.add_argument(
         "--set",
         action="append",

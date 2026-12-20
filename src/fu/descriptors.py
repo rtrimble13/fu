@@ -51,6 +51,10 @@ class Context:
     out_rows: np.ndarray  # frame rows the descriptors are wanted for
     max_statement_age_days: int
     max_annual_age_days: int
+    #: Each column's exchange as fafnir holds it today (``universe.exchange_code_current``);
+    #: ``None`` where the universe read has no row. Only descriptors declaring that input
+    #: read it.
+    exchange: np.ndarray | None = None
     _memo: dict[str, object] = field(default_factory=dict)
 
     # ---- returns ---------------------------------------------------------------
@@ -348,6 +352,76 @@ def stoq(ctx: Context) -> np.ndarray:
 @descriptor("stoa", ("prices.volume", "prices.shares_outstanding"), YEAR)
 def stoa(ctx: Context) -> np.ndarray:
     return _log_turnover(ctx, YEAR, 12.0)
+
+
+# ---------------------------------------------------------------------------
+# Turnover with NASDAQ's pre-2004 volume restated (us_equity_v1 version 2)
+# ---------------------------------------------------------------------------
+#: Gao and Ritter (2010, Appendix B): NASDAQ's reported volume counted both the trade
+#: with a market maker and the trades among market makers. Its volume is divided by
+#: 2.0 before 2001-02-01, by 1.8 to the end of 2001 (the "riskless principal" rule) and
+#: by 1.6 in 2002 and 2003 (commissions in place of mark-ups); from 2004 by 1.0. Each
+#: row is (first session it applies to, divisor), ascending; before the first, 2.0.
+NASDAQ_VOLUME_DIVISORS: tuple[tuple[str, float], ...] = (
+    ("2001-02-01", 1.8),
+    ("2002-01-01", 1.6),
+    ("2004-01-01", 1.0),
+)
+NASDAQ_EARLY_DIVISOR = 2.0
+_NASDAQ = "NASDAQ"
+
+
+def nasdaq_volume_divisor(sessions: np.ndarray) -> np.ndarray:
+    """The divisor for NASDAQ volume on each session (Gao and Ritter 2010)."""
+    days = np.asarray(sessions, dtype="datetime64[D]")
+    out = np.full(len(days), NASDAQ_EARLY_DIVISOR)
+    for start, divisor in NASDAQ_VOLUME_DIVISORS:
+        out[days >= np.datetime64(start, "D")] = divisor
+    return out
+
+
+def _turnover_adjusted(ctx: Context) -> np.ndarray:
+    """Daily turnover with NASDAQ volume divided by its divisor on the bar's session.
+
+    The venue is the security's exchange today: fafnir holds no exchange history. A
+    company that moved between NASDAQ and another exchange is restated, or not, for
+    its whole history by where it lists now (methodology, section 6).
+    """
+    if ctx.exchange is None:
+        raise ValueError("the adjusted turnover descriptors need the context's exchange")
+    nasdaq = np.asarray([e == _NASDAQ for e in ctx.exchange], dtype=bool)
+    divisor = np.where(nasdaq[None, :], nasdaq_volume_divisor(ctx.frame.sessions)[:, None], 1.0)
+    return np.asarray(_turnover(ctx) / divisor)
+
+
+def _log_turnover_adjusted(ctx: Context, length: int, months: float) -> np.ndarray:
+    total, _ = _window_sum(_turnover_adjusted(ctx), ctx.out_rows, length)
+    bars, _ = _window_sum(ctx.frame.has_bar.astype(float), ctx.out_rows, length)
+    with np.errstate(all="ignore"):
+        out = np.log(total / months)
+    return np.where((bars >= length / 2) & (total > 0), out, np.nan)
+
+
+_ADJUSTED_TURNOVER_INPUTS = (
+    "prices.volume",
+    "prices.shares_outstanding",
+    "universe.exchange_code_current",
+)
+
+
+@descriptor("stom_adj", _ADJUSTED_TURNOVER_INPUTS, MONTH)
+def stom_adj(ctx: Context) -> np.ndarray:
+    return _log_turnover_adjusted(ctx, MONTH, 1.0)
+
+
+@descriptor("stoq_adj", _ADJUSTED_TURNOVER_INPUTS, 3 * MONTH)
+def stoq_adj(ctx: Context) -> np.ndarray:
+    return _log_turnover_adjusted(ctx, 3 * MONTH, 3.0)
+
+
+@descriptor("stoa_adj", _ADJUSTED_TURNOVER_INPUTS, YEAR)
+def stoa_adj(ctx: Context) -> np.ndarray:
+    return _log_turnover_adjusted(ctx, YEAR, 12.0)
 
 
 @descriptor("book_to_price", ("statements.total_equity_parent", "prices.market_cap"), 0)

@@ -166,6 +166,15 @@ weights) is listed in [ADR 0005's amendment](adr/0005-v1-factor-set-and-history-
 The market return inside Beta and Residual Volatility is the cap-weighted coverage
 universe's, so raw descriptors stay model-independent.
 
+**NASDAQ volume before 2004** (`us_equity_v1` version 2). NASDAQ's reported volume
+counted both the trade with a market maker and the trades among market makers, so
+version 2's Liquidity reads `stom_adj`, `stoq_adj` and `stoa_adj`: turnover with a
+NASDAQ bar's volume divided by 2.0 before 2001-02-01, by 1.8 to the end of 2001 and by
+1.6 in 2002 and 2003 (Gao and Ritter 2010), each bar by its own session's divisor. The
+venue is the security's exchange today
+([ADR 0005, amendment](adr/0005-v1-factor-set-and-history-start.md#amendment-2026-12-20-nasdaqs-pre-2004-volume-in-liquidity-us_equity_v1-version-2)).
+Version 1 reads raw volume.
+
 ## 7. Estimation
 
 Weighted least squares on the ESTU with weights proportional to the square root of market
@@ -570,7 +579,7 @@ These come from the source data and are stated wherever results are reported.
 | Some knowledge dates are estimated | Used, flagged, and reported as a share of rows |
 | SEC SIC codes are coarse and sometimes odd; securities with no SEC filer match have no history | Industry factors are noisier than with a commercial classification; unclassified names are outside the ESTU |
 | Industry codes carried back before a company's first filing | A mild, flagged look-ahead in early months |
-| Venue, fund or ETF status, the vendor's instrument category and trading currency are held only as of today | The ESTU reads them as current or terminal attributes for every date: a mild look-ahead in membership. Domicile is point in time (SEC filer status); fafnir's nightly snapshot accrues history of the rest from 2026, and the M9 pilot measures the effect before the full backfill |
+| Venue, fund or ETF status, the vendor's instrument category and trading currency are held only as of today | The ESTU reads them as current or terminal attributes for every date: a mild look-ahead in membership. Version 2's Liquidity restates pre-2004 volume by today's venue, so a company that changed venue is restated, or not, by where it lists now. Domicile is point in time (SEC filer status); fafnir's nightly snapshot accrues history of the rest from 2026, and the M9 pilot measures the effect before the full backfill |
 | SEC filer status comes from the headers fafnir lands, one per company and quarter | Status changes are dated to the quarter's landed filing; a company with no landed filing of either family is outside the ESTU until it has one |
 | fafnir links a security to its current CIK only | A company whose registrant is a later holding company or successor has no filing before that registrant's first, and is outside the ESTU until then (113 securities in 1999, among them Comcast until 2002; about 1,130 across the history). No look-ahead fills it: the fix is a CIK history in fafnir, for which no source is known |
 | The model industries are coarse: 26 | Thin Fama-French industries are merged by rule (`maps/README.md` lists the groups; ADR 0004, amendments 2026-12-17 and 2026-12-18). Metals & Mining holds steel, gold, coal and other mining, for example, whose returns differ |

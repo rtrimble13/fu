@@ -328,12 +328,11 @@ with the owner:
   kept, with the alert judged per style (0.24.0); no return trimming, with
   `share_high_cooks` reviewed by year after the full history; the descriptor weights
   as published; value as book-to-price alone.
-- **Still open from step 2: pre-2004 NASDAQ volume.** If the full history needs a
-  rule, it changes Liquidity's definition and so belongs in version 2 before it is
-  published.
+- **Pre-2004 NASDAQ volume** (ADR 0005, amendment 2026-12-20): version 2's Liquidity
+  divides NASDAQ volume by Gao and Ritter's (2010) divisors, by the security's exchange
+  today (0.25.0).
 
-Next: decide the NASDAQ volume question, publish version 2, run its 1999 pilot, then
-step 3 (the audit) and step 4.
+Next: publish version 2, run its 1999 pilot, then step 3 (the audit) and step 4.
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 

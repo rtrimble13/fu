@@ -54,7 +54,7 @@ the one-year pilot before the full backfill.
 | Earnings Yield | TTM net income to common / cap (0.75); TTM operating cash flow / cap (0.25) |
 | Growth | Trend growth over the last five fiscal years (at least three) in sales per share (0.5) and in earnings per share (0.5): slope of the annual values on time, divided by their mean absolute value |
 | Leverage | Market leverage: (cap + total debt) / cap (0.5); total debt / total assets (0.5) |
-| Liquidity | Log share turnover (volume / shares outstanding) summed over 21 sessions (0.35), averaged per month over 63 sessions (0.35) and over 252 sessions (0.30) |
+| Liquidity | Log share turnover (volume / shares outstanding) summed over 21 sessions (0.35), averaged per month over 63 sessions (0.35) and over 252 sessions (0.30). From version 2, NASDAQ's volume before 2004 is restated (amendment 2026-12-20) |
 | Dividend Yield | TTM cash dividends per share / price, both in the day's share terms (1.0) |
 | Profitability | TTM gross profit / total assets (0.5); TTM net income / average common equity (0.5). The second is missing when equity is not positive |
 | Investment | One-year growth in total assets (0.5); one-year net share issuance (0.5). A high exposure means heavy investment and issuance |
@@ -224,3 +224,53 @@ From an independent audit of fu 0.5.0's estimation code before the backfill (ROA
    listed in `absent`, a `style_absent` diagnostic, never flagged imputed. A date with
    nothing to impute is not held to this floor. The golden fixture sits exactly at it
    (30 to 34 observed values over 2 industries, floor 30), so its numbers are unchanged.
+
+## Amendment 2026-12-20: NASDAQ's pre-2004 volume in Liquidity (us_equity_v1 version 2)
+
+Decided by the owner on the review of the 1999 pilot (ROADMAP, M9 step 2), with
+version 2 still a draft.
+
+**Context.** Before 2004, NASDAQ reported more volume than the NYSE for the same
+trading: it counted both the trade with a market maker and the trades among market
+makers. Liquidity's descriptors are log turnover from raw volume, so before 2004 every
+NASDAQ name's turnover is too high against NYSE and AMEX names. That is a level shift
+by venue (ln 2 = 0.69 in 1999), and in 1999–2001 it falls mostly on technology.
+
+The published adjustment is Gao and Ritter (2010, *The Marketing of Seasoned Equity
+Offerings*, JFE, Appendix B). It divides NASDAQ volume by 2.0 before 2001-02-01, by 1.8
+from then to 2001-12-31 (the "riskless principal" rule, about 10% less reported
+volume), by 1.6 in 2002 and 2003 (commissions in place of mark-ups, about 10% less
+again), and by 1.0 from 2004. In fafnir's data, NASDAQ's median annual turnover over
+NYSE names of the same size (the three largest of five size groups of the two venues)
+is 1.84–2.50 in 1999, 1.41–1.63 in 2003 and 1.11–1.28 in 2006. After the divisors it is
+0.92–1.25, 0.88–1.02 and 1.11–1.28. The schedule fits the warehouse, and the 1999 excess
+is not the bubble alone.
+
+**Decision.**
+
+1. **Three new raw descriptors, `stom_adj`, `stoq_adj`, `stoa_adj`.** They are `stom`,
+   `stoq` and `stoa` with each NASDAQ bar's volume divided by the divisor of its own
+   session, so a window across a change uses both divisors. They depend on no model
+   setting, so raw descriptors stay model-independent. `stom`, `stoq` and `stoa` are
+   unchanged.
+2. **Version 2's Liquidity uses them at version 1's weights** (0.35, 0.35, 0.30), made
+   with `fu model new --style liquidity=stom_adj:0.35,stoq_adj:0.35,stoa_adj:0.30`.
+   Version 1 is unchanged and keeps its hash (`bbc3719b…`).
+3. **The venue is the security's exchange today** (`universe.exchange_code_current`, a
+   new input a descriptor may declare). fafnir holds no exchange history before its
+   2026 snapshot, and no source of one is known. A company that left NASDAQ for the NYSE
+   after 2003 keeps its inflated volume, and one that moved to NASDAQ is divided for
+   years it traded elsewhere. A delisted company carries its last venue, which for most
+   is the venue it traded on. This is the same limitation the ESTU's venue rule has, and
+   it is stated with it (methodology, section 12).
+4. **No other venue is adjusted.** AMEX reported as the NYSE did.
+
+**Rejected.**
+- **No rule.** It leaves the venue bias in pre-2004 Liquidity.
+- **Standardizing Liquidity within each venue before 2004.** It also removes the real
+  difference in liquidity between venues, and needs the venue too.
+- **An exchange history first.** No source of one is known.
+
+The ESTU does not read Liquidity, so the gate run on version 2's filer forms
+(ADR 0003, amendment 2026-12-20) stands.
+
