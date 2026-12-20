@@ -7,6 +7,11 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- **`us_equity_v1` version 2 is published** (the owner, 2026-12-20; config_hash
+  `832fb34c…`). `models/us_equity_v1-2.json` and its registry file are the published
+  files synced into fafnir, byte for byte. The new-version runbook says how to publish
+  on the host without changing the deployed checkout.
+
 ## [0.25.0] - 2026-12-20
 
 - **`us_equity_v1` version 2 restates NASDAQ's pre-2004 volume in Liquidity** (ADR 0005,

@@ -332,7 +332,10 @@ with the owner:
   divides NASDAQ volume by Gao and Ritter's (2010) divisors, by the security's exchange
   today (0.25.0).
 
-Next: publish version 2, run its 1999 pilot, then step 3 (the audit) and step 4.
+Version 2 (`832fb34c…`) was published by the owner and synced into fafnir on
+2026-12-20, and its 1999 pilot started the same day.
+
+Next: review version 2's pilot, then step 3 (the audit) and step 4.
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 

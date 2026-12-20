@@ -65,6 +65,15 @@ fu --format json registry export --model-file models/us_equity_v1-2.json \
    --sic-map ... --industry-map ... --out models/us_equity_v1-2.registry.json
 ```
 
+**On the host, publish a copy outside the deployed checkout.** `fu model publish`
+rewrites the file in place, and a changed file in `/opt/fu` is in the way of the next
+`git checkout` of a release. Copy the draft beside the registry files fafnir reads
+(version 2: `/mnt/fafnir-data/factor-artifacts/`), publish and export there, check
+both files' sha256 against the same steps run from the repository, sync, and run the
+version's backfills with `--model-file` on that copy. Then commit the published file
+and registry file to `models/`, byte for byte, so the repository records the
+publication.
+
 Without `--yes` it exits 2. A version using a research descriptor module is refused:
 its descriptors go into `fu.descriptors`, in a release, first. Once published, the file
 is never rewritten: `fu model new --out` onto it exits 3. fafnir freezes the version
