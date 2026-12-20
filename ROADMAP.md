@@ -289,8 +289,11 @@ on 0.6.0. M9 step 3 still applies to the full-history code path.
 R-IDs: R1, R2, R3, R4, R6, R8.
 
 1. A one-year pilot for the full universe, loaded into fafnir's development store.
-2. A review of the pilot's diagnostics with the owner, including the descriptor weights
-   and the question of return trimming.
+2. A review of the pilot's diagnostics with the owner, including the descriptor weights,
+   the question of return trimming, and pre-2004 NASDAQ volume: it double-counts
+   dealer trades (Gao and Ritter 2010), and Liquidity's turnover uses raw volume
+   (`fu.descriptors._turnover`), so the review decides whether the full backfill needs a
+   rule first. The pilot year cannot show it.
    **Gate (M4b): the ESTU attribute measurement is reviewed before the full backfill.**
    `scripts/measure_estu_attributes.py` over the pilot year reports the ESTU
    security-dates on which the filer rule and the category rule disagree and the
@@ -401,8 +404,8 @@ model version.
 - **Advanced risk adjustments**: Newey-West serial-correlation adjustment, a
   volatility-regime adjustment, eigenfactor adjustment, Bayesian shrinkage of specific
   risk. Ordered by what the v1 bias statistics show.
-- **A wider factor library**: more technical and fundamental factors, through the
-  add-factor workflow.
+- **A wider factor library**: planned, and approved on 2026-12-20, as the
+  [factor library expansion](#next-the-factor-library-expansion) below.
 - **Other index constructions**: quintile long-short and investable portfolios on the
   same factors.
 - **A statistical (PCA) model family**: the `model_family` field is reserved for it.
@@ -411,6 +414,40 @@ model version.
 - **C++ kernels**, only if a measured run misses a budget.
 - **Extraction of the generic regression diagnostics** into their own package, when a
   second consumer exists.
+
+## Next: the factor library expansion
+
+Approved by the owner on 2026-12-20; not started. It follows this project and changes
+none of its milestones. The plan, with its order, dependencies and gates, is fafnir's
+[`doc/plans/factor-library-roadmap.md`](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/factor-library-roadmap.md);
+the evidence for every candidate is its
+[research report](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/factor-library-research.md).
+Every candidate goes through the add-factor skill, and every change to the model is a
+new model version that only the owner promotes (ADR 0009). Version 2 of `us_equity_v1`
+is the M9 pilot's draft, so FL-1's version takes the next free number.
+
+fu's part:
+
+| ID | What fu builds | Depends on |
+|---|---|---|
+| FL-0 | Verify the formulas and vendor definitions FL-1 needs against primary sources (the research could not reach most of them) | — |
+| FL-1 | Batch A from today's inputs. New-style candidates, at most three promoted: Earnings Quality (cash-flow accruals), Earnings Momentum (SUE, quarterly ΔROA), Industry Momentum (relative to the model industry), Earnings Variability. Variants of existing styles: ROA, margin and turnover in Profitability; residual momentum and moving-average distance in Momentum; industry-adjusted and volatility-scaled Short-Term Reversal; sales-to-price in Value; Amihud in Liquidity. Cheap tests: Non-linear Beta, the Frazzini-Pedersen beta | M9's full history loaded; M10 nightly |
+| FL-2 | `fu.data` reads the further statement items and daily open/high/low that fafnir's `duk` serves; each new input in `KNOWN_INPUTS`, the leakage test and the manifest's lineage | M12; fafnir's half |
+| FL-3 | Batch B: EBITDA/EV and FCF/EV, cash-based profitability, ΔNOA, capex and inventory growth, net debt issuance, the Payout Yield redesign, interest coverage, range-based volatility | FL-1's version published; FL-2 |
+| FL-4 | `MAX_LOOKBACK_SESSIONS` to about 1,260, with an ADR and a measured budget under the daily 2 GB cap; Long-Term Reversal, composite issuance, full-window residual momentum | FL-3 |
+| FL-5 | A Short Interest style from fafnir's FINRA archive; implied-volatility descriptors with the options expansion | about three years of archive; the options expansion |
+
+Two questions for FL-1's first change: whether a descriptor may declare the model
+industry (Industry Momentum and the industry-adjusted reversal need it), and whether
+`fu.data` serves quarterly values as first reported (SUE's q−4 comparator leaks if
+not). Earnings Quality, FL-1's first candidate, can be the real factor that M10's
+end-to-end add-factor run needs.
+
+Declined as styles, with reasons in the research report: distress scores, F-score and
+QMJ composites, downside beta, classic trader indicators (RSI, MACD, stochastics,
+Bollinger bands, OBV and their kin, which Momentum and Short-Term Reversal already
+span), skewness, ROIC, ESG. Fast factors (1-day reversal, Seasonality) wait for an
+optional trading-horizon variant.
 
 ## Operation Fafnir: Economic Indicators
 
