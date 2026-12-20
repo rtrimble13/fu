@@ -22,11 +22,16 @@ Exposure, per date, model-wide: ``covered_count``, ``estu_count``,
 and ``max_abs_estu_std_dev`` (over styles: the cap-weighted ESTU mean, which should be 0,
 and the equal-weighted ESTU standard deviation's distance from 1), ``max_vif`` (over
 styles, on the ESTU, weights the square root of cap), ``max_winsor_hit_rate`` (over the
-styles' descriptors: the share of covered values clipped), ``thin_industries`` (model
+styles' descriptors: the share of covered values clipped; reported, judged per style
+since 2026-12-20), ``thin_industries`` (model
 industries with ESTU members but fewer than ``thin_industry_members``),
 ``estu_cap_share_carried_back`` (ESTU cap on a carried-back industry code) and
 ``estu_cap_share_estimated`` (ESTU cap on estimated fundamental knowledge dates).
-Exposure, per date, per style: ``imputed_share`` (of the style's ESTU values).
+Exposure, per date, per style: ``imputed_share`` (of the style's ESTU values) and
+``winsor_hit_rate`` (the highest share of covered values clipped among the style's
+descriptors; written only under a configuration with a ``winsor_hit_rate`` rule, so an
+artifact from before it reproduces). A rule may name one factor (``factor_code``),
+which then takes precedence over the general rule of that name for its rows.
 Exposure, per run, per style: ``estu_skew_mean``, ``estu_kurtosis_mean`` (excess),
 ``exposure_autocorrelation_mean`` (each session's cross-sectional correlation with the
 previous session's, on names in both), ``exposure_turnover_mean`` (the mean absolute
@@ -93,6 +98,10 @@ class Rule:
     name: str
     kind: str
     threshold: float
+    #: A rule for one factor's rows (``factor_code``) only; it takes precedence over the
+    #: rule of the same scope and name for every factor. Left out of the recorded
+    #: configuration when ``None``, so a configuration with no such rule hashes as before.
+    factor_code: str | None = None
 
     def breached(self, value: float | None, observations: float | None = None) -> bool:
         if value is None or not math.isfinite(value):
@@ -112,7 +121,13 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule("exposure", "max_abs_estu_cap_mean", "above", 1e-6),
     Rule("exposure", "max_abs_estu_std_dev", "above", 1e-6),
     Rule("exposure", "max_vif", "above", 10.0),
-    Rule("exposure", "max_winsor_hit_rate", "above", 0.10),
+    # The winsor hit rate is judged per style (``winsor_hit_rate``), not over the
+    # model's highest: three styles clip more by their shape, measured on the M9 pilot
+    # (ADR 0008, amendment 2026-12-20). ``max_winsor_hit_rate`` is still computed.
+    Rule("exposure", "winsor_hit_rate", "above", 0.10),
+    Rule("exposure", "winsor_hit_rate", "above", 0.40, "nonlinear_size"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.30, "dividend_yield"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.20, "earnings_yield"),
     Rule("exposure", "estu_cap_share_carried_back", "above", 0.05),
     Rule("exposure", "imputed_share", "above", 0.50),
     Rule("return", "share_high_cooks", "above", 0.10),
@@ -134,7 +149,7 @@ BIAS_NAMES = (
 class DiagnosticsConfig:
     """The diagnostics' settings and thresholds, versioned (module docstring)."""
 
-    version: str = "1"
+    version: str = "2"
     rules: tuple[Rule, ...] = DEFAULT_RULES
     #: A bias statistic is judged only on this many observations or more.
     bias_min_observations: int = 60
@@ -151,15 +166,26 @@ class DiagnosticsConfig:
     #: this is left out of the portfolio bias statistic (and counted).
     bias_max_missing_weight: float = 0.05
 
-    def rule(self, scope: str, name: str) -> Rule | None:
+    def rule(self, scope: str, name: str, factor_code: str | None = None) -> Rule | None:
+        """The rule for a row: one naming its factor first, else the general one."""
+        general = None
         for r in self.rules:
             if r.scope == scope and r.name == name:
-                return r
-        return None
+                if r.factor_code is None:
+                    general = general or r
+                elif factor_code is not None and r.factor_code == factor_code:
+                    return r
+        return general
+
+    def has_rule(self, scope: str, name: str) -> bool:
+        return any(r.scope == scope and r.name == name for r in self.rules)
 
     def as_dict(self) -> dict[str, Any]:
         doc = asdict(self)
-        doc["rules"] = [asdict(r) for r in self.rules]
+        doc["rules"] = [
+            {k: v for k, v in asdict(r).items() if k != "factor_code" or v is not None}
+            for r in self.rules
+        ]
         return doc
 
     def sha256(self) -> str:
@@ -183,8 +209,18 @@ class DiagnosticsConfig:
             for r in doc["rules"]:
                 if r.get("kind") not in KINDS or r.get("kind") == "bias":
                     raise ValueError(f"rule {r}: kind must be above, abs_above or below")
+                unknown_keys = set(r) - {"scope", "name", "kind", "threshold", "factor_code"}
+                if unknown_keys:
+                    raise ValueError(f"rule {r}: unknown key(s) {', '.join(sorted(unknown_keys))}")
+                code = r.get("factor_code")
                 parsed.append(
-                    Rule(str(r["scope"]), str(r["name"]), str(r["kind"]), float(r["threshold"]))
+                    Rule(
+                        str(r["scope"]),
+                        str(r["name"]),
+                        str(r["kind"]),
+                        float(r["threshold"]),
+                        None if code is None else str(code),
+                    )
                 )
             rules = tuple(parsed)
         scalars = {k: v for k, v in doc.items() if k != "rules"}
@@ -255,7 +291,7 @@ def judge(row: DiagnosticRow, config: DiagnosticsConfig, observations: int | Non
             thr is not None and row.value is not None and abs(row.value - 1.0) > thr
         )
         return
-    rule = config.rule(row.scope, row.name)
+    rule = config.rule(row.scope, row.name, row.factor_code)
     if rule is None:
         row.threshold, row.breached = None, False
         return
@@ -451,14 +487,20 @@ class RunDiagnostics:
         if have_moments:
             self._add(day, "exposure", "max_abs_estu_cap_mean", max_mean)
             self._add(day, "exposure", "max_abs_estu_std_dev", max_sd)
-        rates = [
-            winsor_hits[d] / len(ids)
-            for style in self.style_codes
-            for d in self.style_descriptors.get(style, ())
-            if d in winsor_hits and len(ids)
-        ]
-        if rates:
-            self._add(day, "exposure", "max_winsor_hit_rate", max(rates))
+        per_style: dict[str, float] = {}
+        for style in self.style_codes:
+            clipped = [
+                winsor_hits[d] for d in self.style_descriptors.get(style, ()) if d in winsor_hits
+            ]
+            if clipped and len(ids):
+                per_style[style] = max(clipped) / len(ids)
+        if per_style:
+            self._add(day, "exposure", "max_winsor_hit_rate", max(per_style.values()))
+            # Per style only where the configuration judges it, so an artifact written
+            # before these rows existed reproduces with its recorded configuration.
+            if self.config.has_rule("exposure", "winsor_hit_rate"):
+                for style, rate in per_style.items():
+                    self._add(day, "exposure", "winsor_hit_rate", rate, style)
 
         # Collinearity among the styles on the ESTU (weights the square root of cap).
         full = estu & np.all(np.isfinite(exposures), axis=1)
