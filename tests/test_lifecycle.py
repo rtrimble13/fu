@@ -696,3 +696,64 @@ def test_a_run_of_a_built_in_version_by_name_is_the_default_run() -> None:
     named = _config(argparse.Namespace(model_file="us_equity_v1@1", **base))
     default = _config(argparse.Namespace(model_file=None, **base))
     assert named == default == US_EQUITY_V1
+
+
+def test_a_list_setting_is_set_whole_or_appended(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """``--set estu.domestic_forms=A,B`` replaces the list; ``+=A,B`` appends to the
+    source's, in order. An empty, repeated or already present item is refused, and so
+    is ``+=`` on a scalar."""
+    base = list(US_EQUITY_V1.estu.domestic_forms)
+    out = tmp_path / "m.json"
+    args = ["model", "new", "--from", "us_equity_v1@1", "--version", "2", *MAPS, "--dry-run"]
+    status, payload = fu(
+        capsys, *args, "--out", str(out), "--set", "estu.domestic_forms+=10KSB, 8-K"
+    )
+    assert status == 0, payload
+    assert payload["set"]["estu.domestic_forms"] == [*base, "10KSB", "8-K"]
+    status, payload = fu(capsys, *args, "--out", str(out), "--set", "estu.domestic_forms=10-K,10-Q")
+    assert status == 0, payload
+    assert payload["set"]["estu.domestic_forms"] == ["10-K", "10-Q"]
+    for bad, why in (
+        ("estu.domestic_forms+=10-K", "listed twice"),
+        ("estu.domestic_forms=10-K,,10-Q", "empty item"),
+        ("estu.domestic_forms=8-K,8-K", "listed twice"),
+        ("estu.min_median_price+=2", "only a list setting"),
+    ):
+        status, payload = fu(capsys, *args, "--out", str(out), "--set", bad)
+        assert status == ExitCode.USAGE, bad
+        assert why in payload["error"]["message"], payload
+
+
+def test_the_v2_model_file_is_v1_with_the_corrected_domestic_forms() -> None:
+    """``models/us_equity_v1-2.json`` (ADR 0003, amendment 2026-12-20): made from the
+    published version 1 by ``fu model new`` with the repository's maps, it differs from
+    it only in ``estu.domestic_forms``, which keeps version 1's list and adds EDGAR's
+    hyphenless small-business spellings and the forms only a domestic issuer files.
+    Version 1 itself is unchanged: its forms, and its hash with the same maps."""
+    from fu.library import check_model_hash, config_to_dict, load_model_file
+
+    root = Path(__file__).resolve().parents[1]
+    sic, ind = (
+        load_sic_map(root / "maps" / "siccodes49.txt"),
+        load_industry_map(root / "maps" / "industry_map.csv"),
+    )
+    held = load_model_file(root / "models" / "us_equity_v1-2.json")
+    assert held.status == "draft"
+    assert check_model_hash(held, sic, ind) == held.config_hash
+    v1 = json.loads(registry_json(US_EQUITY_V1, sic, ind))["models"][0]["config_hash"]
+    assert v1 == "bbc3719b97328800201bef867f56288053fb472a17dcc520dae59abfb284d15a"
+    assert held.predecessor == {"name": "us_equity_v1", "version": "1", "config_hash": v1}
+    assert US_EQUITY_V1.estu.domestic_forms == (
+        "10-K", "10-K405", "10-KSB", "10-KSB40", "10-KT", "10-Q", "10-QSB", "10-QT",
+    )  # fmt: skip
+    new, old = config_to_dict(held.config), config_to_dict(US_EQUITY_V1)
+    assert tuple(new["estu"].pop("domestic_forms")[:8]) == US_EQUITY_V1.estu.domestic_forms
+    old["estu"].pop("domestic_forms")
+    # Besides the label, a model file binds the maps it was made with (their sha256).
+    assert (new.pop("version"), old.pop("version")) == ("2", "1")
+    for key in ("sic_map_sha256", "industry_map_sha256"):
+        assert new.pop(key) and old.pop(key) == ""
+    assert new == old
+    assert held.config.estu.foreign_forms == US_EQUITY_V1.estu.foreign_forms

@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
 
 from fu.model import EstuRule
-from fu.universe import FILER_DOMESTIC, FILER_FOREIGN, FILER_UNKNOWN, filer_status_panel
+from fu.universe import (
+    FILER_DOMESTIC,
+    FILER_FOREIGN,
+    FILER_UNKNOWN,
+    _form_family,
+    filer_status_panel,
+)
 
 RULE = EstuRule()
 SESSIONS = np.array(
@@ -84,3 +91,28 @@ def test_securities_outside_the_frame_and_order_of_rows_do_not_matter() -> None:
     b = _status(list(reversed(rows)))
     assert np.array_equal(a, b)
     assert (a[:, 0] == FILER_DOMESTIC).all()
+
+
+def test_version_2_counts_the_hyphenless_spellings_and_domestic_only_forms() -> None:
+    """ADR 0003, amendment 2026-12-20. EDGAR's index writes the small-business reports
+    without a hyphen (``10KSB``, ``10QSB``, ``10KSB40``, ``10KT405``), which version 1's
+    list never matches; version 2 counts them, and the forms only a domestic issuer
+    files (registration, current reports, proxies). An S-8 (foreign issuers file it
+    too) and the F-forms still say nothing. Version 1 is unchanged."""
+    from fu.library import load_model_file
+
+    root = Path(__file__).resolve().parents[1]
+    v2 = load_model_file(root / "models" / "us_equity_v1-2.json").config.estu
+    for form in ("10KSB", "10QSB/A", "10KSB40", "10KT405", "S-1", "SB-2", "S-4", "10-12B",
+                 "10SB12G", "8-K", "8-K12G3", "DEF 14A"):  # fmt: skip
+        assert _form_family(form, v2) == FILER_DOMESTIC, form
+        if form != "8-K":  # version 1 never counted these
+            assert _form_family(form, RULE) is None, form
+    for form in ("S-8", "F-1", "F-4", "SC 13G", "424B4"):
+        assert _form_family(form, v2) is None, form
+    # A new holding company: unknown under version 1 until its first 10-Q, domestic
+    # under version 2 from its S-4.
+    rows = [(1, date(2020, 2, 14), "S-4"), (1, date(2020, 3, 31), "10-Q")]
+    assert _status(rows)[:, 0].tolist() == [FILER_UNKNOWN] * 4 + [FILER_DOMESTIC] * 2
+    s = filer_status_panel(_filings(rows), SESSIONS, np.array([1], np.int64), v2)[:, 0]
+    assert s.tolist() == [FILER_UNKNOWN] + [FILER_DOMESTIC] * 5

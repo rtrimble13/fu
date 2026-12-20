@@ -252,6 +252,86 @@ regenerated.
 reconstructing every attribute's history before the backfill (option 3: exchange from
 vendor events, category from a source that does not exist), both declined by the owner.
 
+## Amendment 2026-12-20 (M9 pilot): the filer forms EDGAR writes; version 2
+
+R-IDs: R1, R6, R12. Decided by the owner on the M9 pilot's ESTU gate (option A of the
+gate review, 2026-12-20).
+
+**Context.** The gate (`scripts/measure_estu_attributes.py`, item 4 of the M4b
+amendment) ran on the 1999 pilot of `us_equity_v1` version 1. The filer rule admitted
+701,017 ESTU security-dates against the category rule's 733,987: 5.2% changed, from
+236 securities, a material difference. All 236 were classified from fafnir's landed
+headers:
+
+| Cause | Securities |
+|---|---|
+| The current CIK is a later holding company or successor; the predecessor's filings are not in the warehouse | 137 |
+| EDGAR writes the small-business forms without a hyphen; version 1's list never matches them | 15 |
+| A new listing is unknown from its IPO to its first 10-Q; its prospectus does not count | 17 |
+| Foreign forms in the year: the rule working as meant | 8 |
+| Knock-on: the size rule keeps the top 98% of *eligible* cap, so the cut moves | 59 |
+
+1. **The spelling.** EDGAR's index writes `10KSB`, `10QSB`, `10KSB40` and `10KT405`
+   (and their `/A`), never `10-KSB`. They were filed from 1994 to 2009, and the M4b
+   list never matched them. In fafnir's headers, about 1,000 securities a year in
+   1996–2007 filed only these, so the rule held them unknown, and so outside the ESTU,
+   for as long as they filed them. Most are below the size cut, which is why only 15
+   showed in 1999.
+2. **Forms only a domestic issuer files.** A foreign private issuer files a different
+   form for each of these, so each says *domestic* as reliably as a 10-K does:
+   - registration: S-1, SB-2, S-3, S-3ASR, S-4, S-11, 10-12B, 10-12G, 10SB12B, 10SB12G
+     (a foreign issuer files F-1, F-3, F-4, 20-F or 40-F registrations);
+   - current reports: 8-K, 8-K12B, 8-K12G3 (a foreign issuer files 6-K);
+   - proxies: DEF 14A, DEFM14A, PRE 14A (foreign private issuers are exempt from the
+     proxy rules).
+
+   fafnir lands one header per CIK and quarter, preferring a 10-K or 10-Q, so these
+   are landed exactly in the quarters with no periodic report: a new holding
+   company's S-4 or 8-K12B, an IPO's S-1, a spin-off's 10-12B. Measured on fafnir's
+   headers against the nearest periodic report of the same CIK within a year, they
+   agree with the domestic family in 98.6% (S-4) to 100% of the classifiable cases.
+   Over all landed years, about 50 filings disagree (S-4 18, 8-K 18, DEF 14A 6, S-1 5,
+   others 1 each). Such a foreign issuer counts as domestic only until its next landed
+   foreign report, typically the next quarter.
+
+**Decision.**
+
+1. **Version 2 of `us_equity_v1`** (`models/us_equity_v1-2.json`, made by
+   `fu model new --from us_equity_v1@1 --version 2 --set 'estu.domestic_forms+=…'`
+   with the repository's maps) has version 1's configuration with the domestic family
+   extended by the forms of items 1 and 2. It is a draft; publishing it is the owner's
+   decision (`fu model publish`). Version 1 is published and does not change
+   (CLAUDE.md, invariant 6): its list, and its hash `bbc3719b…`, are held by a test.
+2. **The foreign family is unchanged.** For membership, foreign and unknown are the
+   same (neither is domestic), so a foreign form adds nothing to an unknown status. It
+   could only interrupt a domestic one, wrongly when the form is ambiguous: F-4
+   disagrees with the nearest periodic report in 10% of cases. S-8 is in neither
+   family, because foreign issuers file it too.
+3. **No look-ahead is added.** An unknown status stays not domestic
+   (`unknown_filer_is_domestic = False`). The owner declined both letting an unknown
+   status take its first later filing's family (a look-ahead) and the category's
+   domicile (the rule M4b replaced).
+4. **`fu model new --set` takes a list setting**: `KEY=A,B,C` replaces the list and
+   `KEY+=A,B` appends to the source's. An empty, repeated or already present item is
+   refused. The gate script takes `--model-file`, so the gate can be run on version 2.
+
+**Consequences.**
+- Version 2 recovers the 15 small-business filers and the 17 new listings, the six
+  holding companies whose only 1999 filing was an S-4, C-Cube's 10-12G, and those of
+  the 16 reorganised in 1998–99 that landed an S-4 or 8-K before their first 10-Q:
+  about 55 of the 123 securities outside the knock-on. The knock-on moves with them.
+  The gate is run again on version 2 before the full backfill.
+- **Stated limitation: a successor CIK.** fafnir links a security to one CIK (its
+  current one) and lands headers only for linked CIKs. A company whose current
+  registrant is a later holding company or successor has no filing before that
+  registrant's first. It stays unknown, and outside the ESTU, until then: 113
+  securities in 1999 (Comcast until 2002, Exelon and T. Rowe Price until 2000, MGE
+  Energy, Walgreens Boots Alliance, APA, Viatris…). Across the history, about 1,130
+  securities traded at least a year before their current CIK's first filing, most of
+  them with a first filing in 1999–2002. The fix is in fafnir, a CIK history that
+  links a registrant to its predecessor. No source for it is known, so it is not
+  planned. methodology.md lists it as a limitation.
+
 ## Amendment 2026-12-04: the audit before the backfill
 
 From an independent audit of fu 0.5.0's estimation code before the backfill (ROADMAP, the M9 gate).

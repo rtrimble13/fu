@@ -7,6 +7,28 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-20
+
+- **`us_equity_v1` version 2, a draft: the filer forms EDGAR writes** (ADR 0003,
+  amendment 2026-12-20; the M9 pilot's ESTU gate). `models/us_equity_v1-2.json` is
+  version 1 with the domestic filer family extended by:
+  - EDGAR's spelling of the small-business reports (`10KSB`, `10QSB`, `10KSB40`,
+    `10KT405`), which version 1's `10-KSB`, `10-QSB` and `10-KSB40` never matched.
+    About 1,000 securities a year in 1996–2007 were held unknown, so outside the
+    ESTU.
+  - The forms only a domestic issuer files: registration (S-1, SB-2, S-3, S-3ASR,
+    S-4, S-11, 10-12B, 10-12G, 10SB12B, 10SB12G), current reports (8-K, 8-K12B,
+    8-K12G3) and proxies (DEF 14A, DEFM14A, PRE 14A).
+
+  Version 1 is published and unchanged; publishing version 2 is the owner's decision.
+  A company whose current CIK is a later successor stays outside the ESTU until that
+  registrant's first filing: a stated limitation (methodology, section 12).
+- **`fu model new --set` takes a list setting**: `KEY=A,B,C` sets the whole list,
+  `KEY+=A,B` appends to the source's. An empty, repeated or present item is refused.
+- **`scripts/measure_estu_attributes.py --model-file`** measures a given model version
+  (a built-in `NAME@VERSION` or a model file, hash-checked); the default stays
+  `us_equity_v1@1`.
+
 ## [0.22.2] - 2026-12-20
 
 - **The license is an SPDX expression.** `pyproject.toml` says `license = "MIT"` with

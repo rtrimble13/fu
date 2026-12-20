@@ -773,12 +773,19 @@ _SETTABLE_PREFIXES = {"estu": EstuRule, "delisting": DelistingRule}
 
 
 def _apply_sets(config: ModelConfig, sets: list[str]) -> tuple[ModelConfig, dict[str, Any]]:
-    """``PARAM=VALUE`` for a scalar setting, or ``estu.PARAM`` / ``delisting.PARAM``."""
+    """``PARAM=VALUE`` for a setting, or ``estu.PARAM`` / ``delisting.PARAM``.
+
+    A scalar takes its value. A list of strings (``estu.domestic_forms``) takes
+    ``A,B,C`` as the whole list, or ``PARAM+=A,B`` to append to the source's: items are
+    trimmed, and an empty, repeated or (with ``+=``) already present item is refused.
+    """
     applied: dict[str, Any] = {}
     for item in sets:
         key, sep, raw = item.partition("=")
         if not sep:
             raise UsageError(f"--set {item!r}: expected PARAM=VALUE")
+        append = key.endswith("+")
+        key = key.removesuffix("+")
         target: Any = config
         prefix, dot, leaf = key.partition(".")
         if dot:
@@ -791,21 +798,40 @@ def _apply_sets(config: ModelConfig, sets: list[str]) -> tuple[ModelConfig, dict
         if leaf not in names or leaf in ("name", "version", "styles", "descriptor_modules"):
             raise UsageError(f"--set {key}: not a settable model setting")
         current = getattr(target, leaf)
-        if not isinstance(current, (str, int, float, bool)):
-            raise UsageError(f"--set {key}: only scalar settings can be set this way")
-        try:
-            if isinstance(current, bool):
-                value: Any = {"true": True, "false": False}[raw.lower()]
-            else:
-                value = type(current)(raw)
-        except (KeyError, ValueError) as exc:
-            raise UsageError(f"--set {key}={raw}: not a {type(current).__name__}") from exc
+        value: Any
+        if isinstance(current, tuple) and all(isinstance(v, str) for v in current):
+            value = _string_list(key, raw, current if append else ())
+        elif append:
+            raise UsageError(f"--set {key}+=: only a list setting can be appended to")
+        elif not isinstance(current, (str, int, float, bool)):
+            raise UsageError(f"--set {key}: only scalar and string-list settings can be set")
+        else:
+            try:
+                if isinstance(current, bool):
+                    value = {"true": True, "false": False}[raw.lower()]
+                else:
+                    value = type(current)(raw)
+            except (KeyError, ValueError) as exc:
+                raise UsageError(f"--set {key}={raw}: not a {type(current).__name__}") from exc
         if dot:
             config = replace(config, **{prefix: replace(target, **{leaf: value})})
         else:
             config = replace(config, **{leaf: value})
-        applied[key] = value
+        applied[key] = list(value) if isinstance(value, tuple) else value
     return config, applied
+
+
+def _string_list(key: str, raw: str, base: tuple[str, ...]) -> tuple[str, ...]:
+    """``A,B,C`` as a tuple appended to ``base``; nothing empty, repeated or present."""
+    items = [part.strip() for part in raw.split(",")]
+    if any(not part for part in items):
+        raise UsageError(f"--set {key}: an empty item in {raw!r}")
+    seen = set(base)
+    for part in items:
+        if part in seen:
+            raise UsageError(f"--set {key}: {part!r} is listed twice")
+        seen.add(part)
+    return base + tuple(items)
 
 
 def new_model(
