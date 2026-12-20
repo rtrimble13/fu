@@ -778,7 +778,7 @@ def test_the_v2_model_file_is_v1_with_the_domestic_forms_and_liquidity_changed()
         load_industry_map(root / "maps" / "industry_map.csv"),
     )
     held = load_model_file(root / "models" / "us_equity_v1-2.json")
-    assert held.status == "draft"
+    assert held.status == "published"  # by the owner, 2026-12-20
     assert check_model_hash(held, sic, ind) == held.config_hash
     v1 = json.loads(registry_json(US_EQUITY_V1, sic, ind))["models"][0]["config_hash"]
     assert v1 == "bbc3719b97328800201bef867f56288053fb472a17dcc520dae59abfb284d15a"
