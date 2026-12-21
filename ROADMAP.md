@@ -361,8 +361,18 @@ style among the payers (`winsor_among_nonzero`, 0.27.0), and on the winsor alert
 thresholds for Profitability, Investment and Leverage (diagnostics configuration
 version 3).
 
-Next: the owner publishes version 4 and its 1999 pilot runs; its review, then step 3
-(the audit) and step 4.
+Version 4 was published on 2026-12-21 (19:00 UTC) on the owner's authorization, by the
+agent on the host through `fu-host` (fu#60; fafnir ADR 0010, amendment 2026-12-21), and
+synced into fafnir; the published files match a rehearsal of the same steps byte for
+byte. Its 1999 pilot was loaded the same day (fafnir ingestion run 2154) and reviewed:
+no diagnostic breaches (version 3: 558); Dividend Yield winsorized at about 1.5% of the
+covered names every day (version 3: 11-34% in the first half, none from July); fit and the
+French correlations unchanged or better (HML 0.231). Leverage's new threshold (0.16)
+is the thin one, 1.7 points above 1999's highest daily rate. The owner decided to take
+version 4 forward.
+
+Next: step 3 (the audit) on version 4, the 1999 dividends over 10% of the price with no
+ex-date drop classified, then step 4 (the full history, level B).
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 

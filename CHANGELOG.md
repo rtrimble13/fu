@@ -7,6 +7,11 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- **`us_equity_v1` version 4 is published** (2026-12-21, on the owner's authorization,
+  through `fu-host`; config_hash `5f1f2e35…`). `models/us_equity_v1-4.json` and its
+  registry file are the published files synced into fafnir, byte for byte (sha256
+  `87a99330…` and `aabd5b79…`).
+
 ## [0.27.0] - 2026-12-21
 
 - **Winsorizing among nonzero values; `us_equity_v1` version 4 winsorizes Dividend

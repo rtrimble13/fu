@@ -850,8 +850,9 @@ def test_the_v4_model_file_is_v3_with_dividend_yield_winsorized_among_payers() -
     )
     held = load_model_file(root / "models" / "us_equity_v1-4.json")
     v3 = load_model_file(root / "models" / "us_equity_v1-3.json")
-    assert held.status == "draft"
+    assert held.status == "published"  # through fu-host on the owner's authorization, 2026-12-21
     assert check_model_hash(held, sic, ind) == held.config_hash
+    assert held.config_hash == "5f1f2e35bddaac39d0a578e57df772db3b5d85ae2a98387feaa24dacaa52c9a7"
     assert check_model_hash(v3, sic, ind) == v3.config_hash
     assert v3.config_hash == "bb81d205a12a59c725b977513c18c44ae9b95c27da645081ded7cf64783d5326"
     assert held.predecessor == {
