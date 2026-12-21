@@ -35,6 +35,8 @@ Written by `fu industries build`, never by hand. A different map is a new model 
   review dates from 1999-01 to 2026-11, run on the warehouse host 2026-12-14 to 16;
   kept there in `/srv/fafnir-m0b/census-20261214b`. sha256 of `census.json`:
   `4efa7c0249e43251d8da0d351b195ccbcc4f94f1a860e98b2986e8f2a1b861f7`.
+  It stands for versions 2 to 4, whose ESTU differs from version 1's only in the filer
+  forms (the owner, 2026-12-21; ADR 0004, amendment 2026-12-21).
 - **Neighbour order:** `ff49_neighbours.csv` as committed with the map. Its `label`
   column names each group by the industry it stands on (ADR 0004, amendment
   2026-12-18); a name with a comma is quoted, as CSV quotes it.

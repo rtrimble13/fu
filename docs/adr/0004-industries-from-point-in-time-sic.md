@@ -180,3 +180,28 @@ R-IDs: R1, R2.
    when the map is built: two groups under one code would be one industry factor. A
    name may hold a comma; `industry_map.csv` is written and read as CSV, quoting it.
 
+## Amendment 2026-12-21: version 1's census stands for versions 2 to 4, and the map's look-ahead stated
+
+Written after M9 step 3, the independent audit of 0.27.0 (fu#67, findings R1-1 and R1-2).
+R-IDs: R1, R6.
+
+1. **The census on version 1's ESTU stands for versions 2, 3 and 4** (the owner,
+   2026-12-21). The map in `maps/industry_map.csv` was built from `fu industries census`
+   run with `us_equity_v1@1` (`maps/README.md`). Versions 2 to 4 changed the ESTU only
+   at its margin: the filer forms that count as domestic (ADR 0003, amendment 2026-12-20).
+   The thin rule judges an industry over 335 review dates and 28 years, so a margin that
+   small is not expected to change which industries merge. The census is not re-run for
+   them, and their `industry_map_sha256` is version 1's by decision, not by default.
+   A later version whose ESTU change could move an industry across the thin rule gets its
+   own census, and a different map is a new model version. The difference for version 4
+   can be measured without the CLI: `fu.census.industry_census` takes any `ModelConfig`
+   (`fu industries census` takes only a built-in model and refuses an `estu` override).
+2. **The map is a look-ahead, and it is stated.** Which Fama-French industries are merged
+   is decided from ESTU counts over the whole history (decision 4; the 2026-12-13
+   amendment, item 2). So a security's model industry in 1999 depends on how many ESTU
+   names its industry held after 1999. The Consequences' "no classification look-ahead"
+   is about a security's own SIC code, which is point in time from its first filing; it
+   is not about the merge. The look-ahead is in the merge rule alone, it is fixed before
+   any run, and it is listed in the methodology's known limitations (section 12). The
+   leakage test cannot catch it, because the map is an input, not something the engine
+   reads by date.

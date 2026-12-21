@@ -7,6 +7,11 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- **The industry map's census stands for versions 2 to 4** (the owner, 2026-12-21,
+  after M9 step 3's finding R1-2), and the map's whole-history merge rule is stated as a
+  look-ahead (finding R1-1): ADR 0004 amendment 2026-12-21, methodology §12,
+  `maps/README.md`. No number changes.
+
 - **`us_equity_v1` version 4 is published** (2026-12-21, on the owner's authorization,
   through `fu-host`; config_hash `5f1f2e35…`). `models/us_equity_v1-4.json` and its
   registry file are the published files synced into fafnir, byte for byte (sha256
