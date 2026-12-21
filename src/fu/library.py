@@ -963,6 +963,9 @@ def new_model(
         sic_map_sha256="",
         industry_map_sha256="",
     )
+    from fu.exposures import check_winsor_among_nonzero
+
+    check_winsor_among_nonzero(config)
     # The new version is bound to the maps given: they are in its hash, and a run with
     # other maps is refused (fu.run.bind_maps).
     from fu.run import bind_maps

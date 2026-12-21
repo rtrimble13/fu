@@ -122,7 +122,11 @@ Details and reasons: [ADR 0003](adr/0003-universe-and-point-in-time-rules.md).
 
 For each date, using that date's cross-section only:
 
-1. Winsorize each descriptor at `median +/- 5 x 1.4826 x MAD` over the ESTU.
+1. Winsorize each descriptor at `median +/- 5 x 1.4826 x MAD` over the ESTU. A
+   descriptor the model lists in `winsor_among_nonzero` takes its median and MAD over
+   the ESTU's nonzero values and leaves a zero as it is: version 4's Dividend Yield,
+   whose zero is a non-payer (ADR 0008, amendment 2026-12-21). With a MAD of 0 nothing
+   is clipped.
 2. Standardize to cap-weighted mean 0 and equal-weighted standard deviation 1 on the ESTU.
 3. Combine descriptors into a style with the recorded weights.
 4. Re-standardize. The result is the **transformed** exposure.

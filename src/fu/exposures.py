@@ -66,13 +66,22 @@ _MAD_SCALE = 1.4826
 # ---------------------------------------------------------------------------
 # The cross-sectional steps
 # ---------------------------------------------------------------------------
-def winsorize(x: np.ndarray, estu: np.ndarray, k: float) -> tuple[np.ndarray, int]:
+def winsorize(
+    x: np.ndarray, estu: np.ndarray, k: float, *, among_nonzero: bool = False
+) -> tuple[np.ndarray, int]:
     """Clip at ``median +/- k x 1.4826 x MAD`` of the ESTU's values; the count clipped.
 
     With a MAD of 0 (half the ESTU on one value) nothing is clipped: the bounds would
     collapse onto the median.
+
+    ``among_nonzero``: the median and MAD are the ESTU's nonzero values', and a zero is
+    left as it is (``ModelConfig.winsor_among_nonzero``). A descriptor whose zero is a
+    state, such as a non-payer's dividend yield, is then clipped by the spread of the
+    values it measures, however many zeros the ESTU holds.
     """
     ref = x[estu & np.isfinite(x)]
+    if among_nonzero:
+        ref = ref[ref != 0.0]
     if ref.size == 0:
         return x.copy(), 0
     med = float(np.median(ref))
@@ -81,8 +90,25 @@ def winsorize(x: np.ndarray, estu: np.ndarray, k: float) -> tuple[np.ndarray, in
         return x.copy(), 0
     lo, hi = med - k * mad, med + k * mad
     with np.errstate(invalid="ignore"):
-        hits = int(np.sum((x < lo) | (x > hi)))
+        outside = (x < lo) | (x > hi)
+        if among_nonzero:
+            outside &= x != 0.0
+            return np.where(outside, np.clip(x, lo, hi), x), int(np.sum(outside))
+        hits = int(np.sum(outside))
     return np.clip(x, lo, hi), hits
+
+
+def check_winsor_among_nonzero(config: ModelConfig) -> None:
+    """Refuse a ``winsor_among_nonzero`` entry that is not one of the model's descriptors.
+
+    A misspelt name would otherwise change nothing, silently.
+    """
+    used = {d for s in config.styles for d, _ in s.descriptors}
+    unknown = sorted(set(config.winsor_among_nonzero) - used)
+    if unknown:
+        raise InputError(
+            "winsor_among_nonzero names descriptors the model does not use: " + ", ".join(unknown)
+        )
 
 
 def standardize_with(
@@ -210,6 +236,8 @@ def exposures_on(
     if config.styles[0].code != IMPUTATION_ANCHOR:
         raise InputError("the model's first style must be size: the others are imputed on it")
     estu = estu & coverage
+    check_winsor_among_nonzero(config)
+    nonzero = set(config.winsor_among_nonzero)
     out = CrossSection({}, {}, {}, [], {}, {})
     for style in config.styles:
         parts = []
@@ -220,7 +248,9 @@ def exposures_on(
             else:
                 values = raw[code]
             values = np.where(coverage, values, np.nan)
-            clipped, hits = winsorize(values, estu, config.winsor_mads)
+            clipped, hits = winsorize(
+                values, estu, config.winsor_mads, among_nonzero=code in nonzero
+            )
             out.winsor_hits[code] = hits
             parts.append((standardize(clipped, cap, estu), weight))
         transformed = standardize(combine(parts), cap, estu)

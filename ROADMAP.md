@@ -353,7 +353,16 @@ Dividend Yield returns +0.04% (t = 0.55; largest Cook's distance 0.53), and the 
 raises Dividend Yield's imputed share over 1999 from 1.28% to 1.43%. The only load
 warning left is the IUSACELL coverage hole every version has.
 
-Next: review version 3's pilot, then step 3 (the audit) and step 4.
+Version 3's pilot was reviewed on 2026-12-21. Against French's factors and in its
+diagnostics it is version 1's or better. The review found that Dividend Yield was not
+winsorized at all from 1999-07-01: half the ESTU paid nothing, so the MAD was 0. The
+owner decided on version 4 (ADR 0008, amendment 2026-12-21), which winsorizes the
+style among the payers (`winsor_among_nonzero`, 0.27.0), and on the winsor alert's own
+thresholds for Profitability, Investment and Leverage (diagnostics configuration
+version 3).
+
+Next: the owner publishes version 4 and its 1999 pilot runs; its review, then step 3
+(the audit) and step 4.
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 

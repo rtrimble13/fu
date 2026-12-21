@@ -256,3 +256,47 @@ diagnostics they answer:
   explained by HML's beta and momentum loading in 1999 (fu's factors span 90% of it);
   a calmer year in the full history is to confirm it.
 
+## Amendment 2026-12-21: Dividend Yield winsorized among the payers; three thresholds
+
+**Context.** The review of version 3's 1999 pilot (run `f0bf0dd1…`) read the per-style
+`winsor_hit_rate` rows, which the version 1 pilot did not have.
+
+- **Dividend Yield's hit rate is exactly 0 on every day from 1999-07-01** (and on
+  06-08 and 06-09), after 11–34% on the days before it. `fu.exposures.winsorize` clips
+  nothing when the MAD is 0, which it is when half the ESTU hold one value: from July
+  half the ESTU paid no dividend and sat at zero. The style's treatment switches from
+  clipped to unclipped as the payer share crosses one half. It fell through the 1990s
+  and will cross again in the full history. This is also why MGI Properties' 380%
+  yield reached version 2's regression unclipped on 1999-11-26; version 3's cap
+  bounds the yield at 25%, but in the second half the style's tail was whatever the
+  cap left.
+- **Profitability and Investment breach the general 0.10 rule on 192 and 193 of 252
+  days** (means 11.9% and 11.3%), Leverage on 67 (9.8%). The thresholds of 2026-12-20
+  were set from the version 1 pilot's figures, at or below 8.3% for these styles. The
+  row takes a style's *highest* descriptor, which sits above them.
+
+The owner declined payers-only winsorization on 2026-12-20 (decision 1 above) because
+the version 1 pilot showed no effect on the estimates. The rule switching itself off
+for half the year is a new fact, not the MGI case again.
+
+**Decision** (the owner, 2026-12-21):
+
+1. **A model setting, `winsor_among_nonzero`**: the descriptors whose median and MAD
+   are taken over the ESTU's nonzero values, with a zero left as it is. A zero there is
+   a state (a non-payer has no yield), not a measurement to clip toward or away from.
+   The setting is left out of the hashed configuration when empty, so versions 1 to 3
+   keep their documents and hashes. A name the model does not use is refused (by
+   `fu model new` and by the exposure engine), never ignored.
+2. **`us_equity_v1` version 4** is version 3 with
+   `winsor_among_nonzero = ["dividend_to_price_capped"]` (config_hash `5f1f2e35…`),
+   and the model the full history is computed with, once its pilot is reviewed.
+   Every other descriptor keeps the 5-MAD rule over every value.
+3. **Diagnostics configuration version 3**: the winsor hit rate's own thresholds for
+   `profitability` 0.18, `investment` 0.18 and `leverage` 0.16, on the same rule as
+   before (about 1.6 times the mean, here of the row itself in version 3's pilot).
+   They are reviewed with the others on the full history.
+
+**Rejected:** a fallback scale in `winsorize` for every descriptor when the MAD is 0
+(the scaled mean absolute deviation, say). It would change every descriptor's rule,
+and the only descriptor that met the case in 1999 is the one with a structural zero.
+
