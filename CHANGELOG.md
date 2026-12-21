@@ -7,6 +7,10 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- **`us_equity_v1` version 3 is published** (the owner, 2026-12-21; config_hash
+  `bb81d205…`). `models/us_equity_v1-3.json` and its registry file are the published
+  files synced into fafnir, byte for byte (sha256 `61dd7475…` and `39b81439…`).
+
 ## [0.26.0] - 2026-12-21
 
 - **`us_equity_v1` version 3 caps the dividend yield** (ADR 0005, amendment 2026-12-21;
