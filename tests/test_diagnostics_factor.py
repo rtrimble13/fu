@@ -243,13 +243,18 @@ def test_a_different_threshold_is_a_different_run_but_the_same_model(tmp_path: P
 
 
 def test_the_winsor_hit_rate_is_judged_per_style(run: RunResult) -> None:
-    """ADR 0008, amendment 2026-12-20: each style's hit rate (its descriptors' highest)
-    is a row, judged by the style's own rule where there is one and by the general
-    rule otherwise; the model-wide highest is still reported, and no longer judged."""
+    """ADR 0008, amendments 2026-12-20 and 2026-12-21: each style's hit rate (its
+    descriptors' highest) is a row, judged by the style's own rule where there is one
+    and by the general rule otherwise; the model-wide highest is still reported, and no
+    longer judged. Configuration version 3 has six styles with their own rule."""
     d = _diag(run.artifact)
     per = d[d["name"] == "winsor_hit_rate"]
     assert set(per["factor_code"]) == {s.code for s in CONFIG.styles}
-    own = {"nonlinear_size": 0.40, "dividend_yield": 0.30, "earnings_yield": 0.20}
+    assert DEFAULT_DIAGNOSTICS.version == "3"
+    own = {
+        "nonlinear_size": 0.40, "dividend_yield": 0.30, "earnings_yield": 0.20,
+        "profitability": 0.18, "investment": 0.18, "leverage": 0.16,
+    }  # fmt: skip
     for code, thr in per.groupby("factor_code")["threshold"].unique().items():
         assert list(thr) == [own.get(code, 0.10)], code
     assert (per["breached"] == (per["value"] > per["threshold"])).all()

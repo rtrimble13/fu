@@ -124,10 +124,16 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     # The winsor hit rate is judged per style (``winsor_hit_rate``), not over the
     # model's highest: three styles clip more by their shape, measured on the M9 pilot
     # (ADR 0008, amendment 2026-12-20). ``max_winsor_hit_rate`` is still computed.
+    # Three more from version 3, measured on the row itself in version 3's 1999 pilot:
+    # the row takes a style's highest descriptor, which sits above the descriptors'
+    # average the first settings were set from (ADR 0008, amendment 2026-12-21).
     Rule("exposure", "winsor_hit_rate", "above", 0.10),
     Rule("exposure", "winsor_hit_rate", "above", 0.40, "nonlinear_size"),
     Rule("exposure", "winsor_hit_rate", "above", 0.30, "dividend_yield"),
     Rule("exposure", "winsor_hit_rate", "above", 0.20, "earnings_yield"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.18, "profitability"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.18, "investment"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.16, "leverage"),
     Rule("exposure", "estu_cap_share_carried_back", "above", 0.05),
     Rule("exposure", "imputed_share", "above", 0.50),
     Rule("return", "share_high_cooks", "above", 0.10),
@@ -149,7 +155,7 @@ BIAS_NAMES = (
 class DiagnosticsConfig:
     """The diagnostics' settings and thresholds, versioned (module docstring)."""
 
-    version: str = "2"
+    version: str = "3"
     rules: tuple[Rule, ...] = DEFAULT_RULES
     #: A bias statistic is judged only on this many observations or more.
     bias_min_observations: int = 60

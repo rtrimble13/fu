@@ -34,6 +34,43 @@ def test_winsorize_clips_at_five_mads_of_the_estu(cs: dict[str, np.ndarray]) -> 
     assert hits == int(np.sum((x < med - 5 * mad) | (x > med + 5 * mad)))
 
 
+def test_winsorize_with_half_the_estu_at_zero_clips_nothing_unless_among_nonzero() -> None:
+    """A dividend yield with most of the ESTU at zero: the MAD over every value is 0, so
+    the plain rule clips nothing (the 1999 pilot from July). Among nonzero values the
+    bounds come from the payers alone, an outlying payer is clipped, and every zero
+    stays exactly zero (ADR 0008, amendment 2026-12-21)."""
+    rng = np.random.default_rng(11)
+    n = 1000
+    x = np.where(rng.random(n) < 0.55, 0.0, rng.lognormal(np.log(0.03), 0.4, n))
+    x[1] = 3.80  # a liquidating REIT's yield
+    x[2] = np.nan
+    estu = np.ones(n, bool)
+    plain, plain_hits = winsorize(x, estu, 5.0)
+    assert plain_hits == 0
+    assert np.array_equal(plain, x, equal_nan=True)
+    clipped, hits = winsorize(x, estu, 5.0, among_nonzero=True)
+    payers = x[np.isfinite(x) & (x != 0.0)]
+    med = np.median(payers)
+    mad = np.median(np.abs(payers - med)) * 1.4826
+    assert clipped[1] == pytest.approx(med + 5 * mad)
+    assert hits == int(np.sum((payers < med - 5 * mad) | (payers > med + 5 * mad))) >= 1
+    zero = x == 0.0
+    assert np.all(clipped[zero] == 0.0) and np.isnan(clipped[2])
+    inside = ~zero & np.isfinite(x) & (x >= med - 5 * mad) & (x <= med + 5 * mad)
+    assert np.array_equal(clipped[inside], x[inside])
+
+
+def test_winsorize_among_nonzero_is_the_plain_rule_without_zeros(
+    cs: dict[str, np.ndarray],
+) -> None:
+    """With no zeros the two rules agree exactly."""
+    x, estu = cs["x"].copy(), cs["estu"]
+    x[0] = 1e6
+    a, ha = winsorize(x, estu, 5.0)
+    b, hb = winsorize(x, estu, 5.0, among_nonzero=True)
+    assert ha == hb and np.array_equal(a, b)
+
+
 def test_standardize_holds_the_estu_moments_exactly(cs: dict[str, np.ndarray]) -> None:
     x, cap, estu = cs["x"].copy(), cs["cap"], cs["estu"]
     x[3] = np.nan

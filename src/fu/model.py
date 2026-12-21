@@ -127,6 +127,13 @@ class ModelConfig:
     delisting: DelistingRule = field(default_factory=DelistingRule)
     #: Winsorize at median +/- k x 1.4826 x MAD over the ESTU.
     winsor_mads: float = 5.0
+    #: Descriptors winsorized among their nonzero values: the median and MAD are those
+    #: of the ESTU's nonzero values, and a zero is left as it is. For a descriptor whose
+    #: zero is a state rather than a measurement (a non-payer's dividend yield): with
+    #: half the ESTU at zero the MAD is 0 and nothing would be clipped at all (ADR 0008,
+    #: amendment 2026-12-21; us_equity_v1 version 4). Left out of the hashed
+    #: configuration when empty, so the versions before it keep their hashes.
+    winsor_among_nonzero: tuple[str, ...] = ()
     #: A coverage security's market cap is carried from its last bar for at most
     #: this many sessions; after that it leaves the coverage universe.
     max_stale_sessions: int = 21
@@ -263,6 +270,10 @@ class ModelConfig:
             data.pop("descriptor_modules")
         else:
             data["descriptor_modules"] = [list(m) for m in self.descriptor_modules]
+        if not self.winsor_among_nonzero:
+            data.pop("winsor_among_nonzero")
+        else:
+            data["winsor_among_nonzero"] = list(self.winsor_among_nonzero)
         data["artifact"] = {
             "transformed_stored_for": list(self.transformed_stored),
             "transformed_rule": self.transformed_rule,

@@ -7,6 +7,24 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-21
+
+- **Winsorizing among nonzero values; `us_equity_v1` version 4 winsorizes Dividend
+  Yield among the payers** (ADR 0008, amendment 2026-12-21; the review of version 3's
+  pilot). A new model setting, `winsor_among_nonzero`, names descriptors whose median
+  and MAD are taken over the ESTU's nonzero values, with a zero left as it is. From
+  1999-07-01 half the ESTU paid nothing, the MAD over every value was 0, and the 5-MAD
+  rule clipped nothing at all. The setting is left out of the hashed configuration
+  when empty, so versions 1 to 3 keep their hashes; a name the model does not use is
+  refused. `models/us_equity_v1-4.json` is version 3 with
+  `--set winsor_among_nonzero=dividend_to_price_capped` (config_hash `5f1f2e35…`), a
+  draft.
+- **Diagnostics configuration version 3:** the winsor hit rate's own thresholds for
+  `profitability` 0.18, `investment` 0.18 and `leverage` 0.16 (ADR 0008, amendment
+  2026-12-21). The per-style row takes a style's highest descriptor and read 11–12%
+  for the first two in version 3's pilot, so the general 0.10 rule fired on about 190
+  of 252 days. Thresholds are not in the model's hash.
+
 - **`us_equity_v1` version 3 is published** (the owner, 2026-12-21; config_hash
   `bb81d205…`). `models/us_equity_v1-3.json` and its registry file are the published
   files synced into fafnir, byte for byte (sha256 `61dd7475…` and `39b81439…`).

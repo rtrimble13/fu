@@ -833,3 +833,35 @@ def test_the_v3_model_file_is_v2_with_the_dividend_yield_capped() -> None:
     for doc in (new, old):
         doc["styles"] = [s for s in doc["styles"] if s["code"] != "dividend_yield"]
     assert new == old
+
+
+def test_the_v4_model_file_is_v3_with_dividend_yield_winsorized_among_payers() -> None:
+    """``models/us_equity_v1-4.json``: made from the published version 3 by ``fu model
+    new`` with the repository's maps, it differs from it in one setting only,
+    ``winsor_among_nonzero`` naming Dividend Yield's descriptor (ADR 0008, amendment
+    2026-12-21). Version 3 is unchanged, and so is its hash: the empty setting is left
+    out of the hashed configuration."""
+    from fu.library import check_model_hash, config_to_dict, load_model_file
+
+    root = Path(__file__).resolve().parents[1]
+    sic, ind = (
+        load_sic_map(root / "maps" / "siccodes49.txt"),
+        load_industry_map(root / "maps" / "industry_map.csv"),
+    )
+    held = load_model_file(root / "models" / "us_equity_v1-4.json")
+    v3 = load_model_file(root / "models" / "us_equity_v1-3.json")
+    assert held.status == "draft"
+    assert check_model_hash(held, sic, ind) == held.config_hash
+    assert check_model_hash(v3, sic, ind) == v3.config_hash
+    assert v3.config_hash == "bb81d205a12a59c725b977513c18c44ae9b95c27da645081ded7cf64783d5326"
+    assert held.predecessor == {
+        "name": "us_equity_v1", "version": "3", "config_hash": v3.config_hash,
+    }  # fmt: skip
+    assert held.config.winsor_among_nonzero == ("dividend_to_price_capped",)
+    assert v3.config.winsor_among_nonzero == ()
+    new, old = config_to_dict(held.config), config_to_dict(v3.config)
+    assert (new.pop("version"), old.pop("version")) == ("4", "3")
+    assert (new.pop("winsor_among_nonzero"), old.pop("winsor_among_nonzero")) == (
+        ("dividend_to_price_capped",), (),
+    )  # fmt: skip
+    assert new == old
