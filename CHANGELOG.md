@@ -7,6 +7,15 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-21
+
+- **`us_equity_v1` version 3 caps the dividend yield** (ADR 0005, amendment 2026-12-21;
+  the review of version 2's pilot). A new raw descriptor `dividend_to_price_capped` is
+  `dividend_to_price`, missing above 25% (kept at 25%), so a liquidating distribution in
+  the cash-flow statement's dividends paid is not read as a yield; the style imputes it
+  by its recorded rule. `models/us_equity_v1-3.json` is made from version 2 with
+  `--style dividend_yield=dividend_to_price_capped:1.0` (config_hash `bb81d205…`), a
+  draft. Versions 1 and 2 and `dividend_to_price` are unchanged.
 - **`us_equity_v1` version 2 is published** (the owner, 2026-12-20; config_hash
   `832fb34c…`). `models/us_equity_v1-2.json` and its registry file are the published
   files synced into fafnir, byte for byte. The new-version runbook says how to publish

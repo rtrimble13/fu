@@ -1,0 +1,1461 @@
+{
+  "factors": [
+    {
+      "code": "market",
+      "definition_ref": "fu.estimation",
+      "definition_version": "1",
+      "description": "Market: every security has exposure 1",
+      "factor_family": "market",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": []
+      },
+      "lookback_sessions": null,
+      "name": "Market",
+      "status": "active"
+    },
+    {
+      "code": "ind_apparel_household_goods",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Apparel & Household Goods",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Apparel & Household Goods",
+      "status": "active"
+    },
+    {
+      "code": "ind_autos_parts",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Autos & Parts",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Autos & Parts",
+      "status": "active"
+    },
+    {
+      "code": "ind_banks",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Banks",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Banks",
+      "status": "active"
+    },
+    {
+      "code": "ind_building_materials",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Building Materials",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Building Materials",
+      "status": "active"
+    },
+    {
+      "code": "ind_business_services",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Business Services",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Business Services",
+      "status": "active"
+    },
+    {
+      "code": "ind_capital_goods",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Capital Goods",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Capital Goods",
+      "status": "active"
+    },
+    {
+      "code": "ind_chemicals_packaging",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Chemicals & Packaging",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Chemicals & Packaging",
+      "status": "active"
+    },
+    {
+      "code": "ind_computer_hardware",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Computer Hardware",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Computer Hardware",
+      "status": "active"
+    },
+    {
+      "code": "ind_construction",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Construction",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Construction",
+      "status": "active"
+    },
+    {
+      "code": "ind_financial_services_real_estate",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Financial Services & Real Estate",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Financial Services & Real Estate",
+      "status": "active"
+    },
+    {
+      "code": "ind_food_beverages_tobacco",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Food, Beverages & Tobacco",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Food, Beverages & Tobacco",
+      "status": "active"
+    },
+    {
+      "code": "ind_health_care_services",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Health Care Services",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Health Care Services",
+      "status": "active"
+    },
+    {
+      "code": "ind_insurance",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Insurance",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Insurance",
+      "status": "active"
+    },
+    {
+      "code": "ind_lab_measuring_equipment",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Lab & Measuring Equipment",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Lab & Measuring Equipment",
+      "status": "active"
+    },
+    {
+      "code": "ind_medical_equipment",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Medical Equipment",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Medical Equipment",
+      "status": "active"
+    },
+    {
+      "code": "ind_metals_mining",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Metals & Mining",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Metals & Mining",
+      "status": "active"
+    },
+    {
+      "code": "ind_oil_gas",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Oil & Gas",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Oil & Gas",
+      "status": "active"
+    },
+    {
+      "code": "ind_pharmaceuticals",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Pharmaceuticals",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Pharmaceuticals",
+      "status": "active"
+    },
+    {
+      "code": "ind_restaurants_leisure",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Restaurants & Leisure",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Restaurants & Leisure",
+      "status": "active"
+    },
+    {
+      "code": "ind_retail",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Retail",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Retail",
+      "status": "active"
+    },
+    {
+      "code": "ind_semiconductors",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Semiconductors",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Semiconductors",
+      "status": "active"
+    },
+    {
+      "code": "ind_software",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Software",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Software",
+      "status": "active"
+    },
+    {
+      "code": "ind_telecommunications",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Telecommunications",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Telecommunications",
+      "status": "active"
+    },
+    {
+      "code": "ind_transportation",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Transportation",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Transportation",
+      "status": "active"
+    },
+    {
+      "code": "ind_utilities",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Utilities",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Utilities",
+      "status": "active"
+    },
+    {
+      "code": "ind_wholesale",
+      "definition_ref": "fu.industries",
+      "definition_version": "1",
+      "description": "Industry: Wholesale",
+      "factor_family": "industry",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_classification"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Wholesale",
+      "status": "active"
+    },
+    {
+      "code": "size",
+      "definition_ref": "fu.descriptors.size",
+      "definition_version": "1",
+      "description": "Style: log_cap x 1.0",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Size",
+      "status": "active"
+    },
+    {
+      "code": "nonlinear_size",
+      "definition_ref": "fu.descriptors.nonlinear_size",
+      "definition_version": "1",
+      "description": "Style: size_cubed x 1.0",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Nonlinear Size",
+      "status": "active"
+    },
+    {
+      "code": "beta",
+      "definition_ref": "fu.descriptors.beta",
+      "definition_version": "1",
+      "description": "Style: beta x 1.0",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Beta",
+      "status": "active"
+    },
+    {
+      "code": "residual_volatility",
+      "definition_ref": "fu.descriptors.residual_volatility",
+      "definition_version": "1",
+      "description": "Style: dastd x 0.75, cmra x 0.15, hsigma x 0.1",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Residual Volatility",
+      "status": "active"
+    },
+    {
+      "code": "momentum",
+      "definition_ref": "fu.descriptors.momentum",
+      "definition_version": "1",
+      "description": "Style: momentum x 1.0",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Momentum",
+      "status": "active"
+    },
+    {
+      "code": "short_term_reversal",
+      "definition_ref": "fu.descriptors.short_term_reversal",
+      "definition_version": "1",
+      "description": "Style: short_term_reversal x 1.0",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Short Term Reversal",
+      "status": "active"
+    },
+    {
+      "code": "value",
+      "definition_ref": "fu.descriptors.value",
+      "definition_version": "1",
+      "description": "Style: book_to_price x 1.0",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings",
+          "panel_statements"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Value",
+      "status": "active"
+    },
+    {
+      "code": "earnings_yield",
+      "definition_ref": "fu.descriptors.earnings_yield",
+      "definition_version": "1",
+      "description": "Style: earnings_to_price x 0.75, cash_flow_to_price x 0.25",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings",
+          "panel_statements"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Earnings Yield",
+      "status": "active"
+    },
+    {
+      "code": "growth",
+      "definition_ref": "fu.descriptors.growth",
+      "definition_version": "1",
+      "description": "Style: sales_growth x 0.5, earnings_growth x 0.5",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings",
+          "panel_statements"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Growth",
+      "status": "active"
+    },
+    {
+      "code": "leverage",
+      "definition_ref": "fu.descriptors.leverage",
+      "definition_version": "1",
+      "description": "Style: market_leverage x 0.5, debt_to_assets x 0.5",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings",
+          "panel_statements"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Leverage",
+      "status": "active"
+    },
+    {
+      "code": "liquidity",
+      "definition_ref": "fu.descriptors.liquidity",
+      "definition_version": "1",
+      "description": "Style: stom_adj x 0.35, stoq_adj x 0.35, stoa_adj x 0.3",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Liquidity",
+      "status": "active"
+    },
+    {
+      "code": "dividend_yield",
+      "definition_ref": "fu.descriptors.dividend_yield",
+      "definition_version": "1",
+      "description": "Style: dividend_to_price_capped x 1.0",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Dividend Yield",
+      "status": "active"
+    },
+    {
+      "code": "profitability",
+      "definition_ref": "fu.descriptors.profitability",
+      "definition_version": "1",
+      "description": "Style: gross_profit_to_assets x 0.5, return_on_equity x 0.5",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings",
+          "panel_statements"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Profitability",
+      "status": "active"
+    },
+    {
+      "code": "investment",
+      "definition_ref": "fu.descriptors.investment",
+      "definition_version": "1",
+      "description": "Style: asset_growth x 0.5, share_issuance x 0.5",
+      "factor_family": "style",
+      "first_observed_date": null,
+      "inputs": {
+        "reads": [
+          "panel_prices",
+          "rates",
+          "panel_universe",
+          "panel_filings",
+          "panel_statements"
+        ]
+      },
+      "lookback_sessions": null,
+      "name": "Investment",
+      "status": "active"
+    }
+  ],
+  "generated_by": {
+    "fu_git_sha": "b7d8507d611803c9cb174f7e6391f13349a195c8",
+    "fu_version": "0.26.0"
+  },
+  "models": [
+    {
+      "config": {
+        "artifact": {
+          "transformed_recovered_from": [
+            "diagnostic:exposure/restandardize_shift",
+            "diagnostic:exposure/restandardize_scale"
+          ],
+          "transformed_rule": {
+            "beta": "recovered",
+            "dividend_yield": "recovered",
+            "earnings_yield": "recovered",
+            "growth": "recovered",
+            "investment": "recovered",
+            "leverage": "recovered",
+            "liquidity": "recovered",
+            "momentum": "recovered",
+            "nonlinear_size": "stored",
+            "profitability": "recovered",
+            "residual_volatility": "stored",
+            "short_term_reversal": "recovered",
+            "size": "equal",
+            "value": "recovered"
+          },
+          "transformed_stored_for": [
+            "nonlinear_size",
+            "residual_volatility"
+          ]
+        },
+        "delisting": {
+          "carry_sessions": 252,
+          "distressed_nasdaq": -0.55,
+          "distressed_nyse_amex": -0.3,
+          "distressed_reasons": [
+            "bankruptcyliquidation",
+            "regulatorydelisting"
+          ],
+          "merger": 0.0,
+          "merger_reasons": [
+            "acquisitionby",
+            "mergerto"
+          ],
+          "unknown": -0.3
+        },
+        "estu": {
+          "cap_entry_share": 0.98,
+          "cap_exit_share": 0.99,
+          "common_stock_categories": [
+            "Domestic Common Stock",
+            "Domestic Common Stock Primary Class",
+            "Domestic Common Stock Secondary Class",
+            "Canadian Common Stock",
+            "Canadian Common Stock Primary Class",
+            "Canadian Common Stock Secondary Class",
+            "Foreign Common Stock",
+            "Foreign Common Stock Primary Class",
+            "Foreign Common Stock Secondary Class"
+          ],
+          "currency": "USD",
+          "domestic_forms": [
+            "10-K",
+            "10-K405",
+            "10-KSB",
+            "10-KSB40",
+            "10-KT",
+            "10-Q",
+            "10-QSB",
+            "10-QT",
+            "10KSB",
+            "10KSB40",
+            "10QSB",
+            "10KT405",
+            "S-1",
+            "SB-2",
+            "S-3",
+            "S-3ASR",
+            "S-4",
+            "S-11",
+            "10-12B",
+            "10-12G",
+            "10SB12B",
+            "10SB12G",
+            "8-K",
+            "8-K12B",
+            "8-K12G3",
+            "DEF 14A",
+            "DEFM14A",
+            "PRE 14A"
+          ],
+          "exchanges": [
+            "NYSE",
+            "NASDAQ",
+            "AMEX"
+          ],
+          "foreign_forms": [
+            "20-F",
+            "40-F",
+            "6-K"
+          ],
+          "min_history_sessions": 60,
+          "min_median_price": 1.0,
+          "min_traded_share": 0.9,
+          "price_window": 20,
+          "trading_window": 63,
+          "unknown_filer_is_domestic": false
+        },
+        "factor_cov_half_life": 126,
+        "factor_cov_min_sessions": 252,
+        "index_base_level": 100.0,
+        "industry_map_sha256": "a5cfec7f2ee44532152bb80518de62dbc81c31644da77a200e673034304c5c1e",
+        "max_annual_age_days": 550,
+        "max_stale_sessions": 21,
+        "max_statement_age_days": 450,
+        "min_obs_per_imputation_parameter": 10,
+        "min_regression_dof": 5,
+        "min_style_observations": 30,
+        "return_screen_max": 5.0,
+        "sic_map_sha256": "5d0c29b0325078ac3a51829840569af2d12eaed537328f979b6c56447c24827f",
+        "specific_half_life": 84,
+        "specific_min_obs": 63,
+        "winsor_mads": 5.0
+      },
+      "config_hash": "bb81d205a12a59c725b977513c18c44ae9b95c27da645081ded7cf64783d5326",
+      "factors": [
+        {
+          "code": "market",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 0,
+          "role": "market"
+        },
+        {
+          "code": "ind_apparel_household_goods",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 1,
+          "role": "industry"
+        },
+        {
+          "code": "ind_autos_parts",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 2,
+          "role": "industry"
+        },
+        {
+          "code": "ind_banks",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 3,
+          "role": "industry"
+        },
+        {
+          "code": "ind_building_materials",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 4,
+          "role": "industry"
+        },
+        {
+          "code": "ind_business_services",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 5,
+          "role": "industry"
+        },
+        {
+          "code": "ind_capital_goods",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 6,
+          "role": "industry"
+        },
+        {
+          "code": "ind_chemicals_packaging",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 7,
+          "role": "industry"
+        },
+        {
+          "code": "ind_computer_hardware",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 8,
+          "role": "industry"
+        },
+        {
+          "code": "ind_construction",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 9,
+          "role": "industry"
+        },
+        {
+          "code": "ind_financial_services_real_estate",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 10,
+          "role": "industry"
+        },
+        {
+          "code": "ind_food_beverages_tobacco",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 11,
+          "role": "industry"
+        },
+        {
+          "code": "ind_health_care_services",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 12,
+          "role": "industry"
+        },
+        {
+          "code": "ind_insurance",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 13,
+          "role": "industry"
+        },
+        {
+          "code": "ind_lab_measuring_equipment",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 14,
+          "role": "industry"
+        },
+        {
+          "code": "ind_medical_equipment",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 15,
+          "role": "industry"
+        },
+        {
+          "code": "ind_metals_mining",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 16,
+          "role": "industry"
+        },
+        {
+          "code": "ind_oil_gas",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 17,
+          "role": "industry"
+        },
+        {
+          "code": "ind_pharmaceuticals",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 18,
+          "role": "industry"
+        },
+        {
+          "code": "ind_restaurants_leisure",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 19,
+          "role": "industry"
+        },
+        {
+          "code": "ind_retail",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 20,
+          "role": "industry"
+        },
+        {
+          "code": "ind_semiconductors",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 21,
+          "role": "industry"
+        },
+        {
+          "code": "ind_software",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 22,
+          "role": "industry"
+        },
+        {
+          "code": "ind_telecommunications",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 23,
+          "role": "industry"
+        },
+        {
+          "code": "ind_transportation",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 24,
+          "role": "industry"
+        },
+        {
+          "code": "ind_utilities",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 25,
+          "role": "industry"
+        },
+        {
+          "code": "ind_wholesale",
+          "definition_version": "1",
+          "descriptor_weights": {},
+          "orthogonalize_against": [],
+          "position": 26,
+          "role": "industry"
+        },
+        {
+          "code": "size",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "log_cap": 1.0
+          },
+          "orthogonalize_against": [],
+          "position": 27,
+          "role": "style"
+        },
+        {
+          "code": "nonlinear_size",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "size_cubed": 1.0
+          },
+          "orthogonalize_against": [
+            "size"
+          ],
+          "position": 28,
+          "role": "style"
+        },
+        {
+          "code": "beta",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "beta": 1.0
+          },
+          "orthogonalize_against": [],
+          "position": 29,
+          "role": "style"
+        },
+        {
+          "code": "residual_volatility",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "cmra": 0.15,
+            "dastd": 0.75,
+            "hsigma": 0.1
+          },
+          "orthogonalize_against": [
+            "beta",
+            "size"
+          ],
+          "position": 30,
+          "role": "style"
+        },
+        {
+          "code": "momentum",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "momentum": 1.0
+          },
+          "orthogonalize_against": [],
+          "position": 31,
+          "role": "style"
+        },
+        {
+          "code": "short_term_reversal",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "short_term_reversal": 1.0
+          },
+          "orthogonalize_against": [],
+          "position": 32,
+          "role": "style"
+        },
+        {
+          "code": "value",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "book_to_price": 1.0
+          },
+          "orthogonalize_against": [],
+          "position": 33,
+          "role": "style"
+        },
+        {
+          "code": "earnings_yield",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "cash_flow_to_price": 0.25,
+            "earnings_to_price": 0.75
+          },
+          "orthogonalize_against": [],
+          "position": 34,
+          "role": "style"
+        },
+        {
+          "code": "growth",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "earnings_growth": 0.5,
+            "sales_growth": 0.5
+          },
+          "orthogonalize_against": [],
+          "position": 35,
+          "role": "style"
+        },
+        {
+          "code": "leverage",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "debt_to_assets": 0.5,
+            "market_leverage": 0.5
+          },
+          "orthogonalize_against": [],
+          "position": 36,
+          "role": "style"
+        },
+        {
+          "code": "liquidity",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "stoa_adj": 0.3,
+            "stom_adj": 0.35,
+            "stoq_adj": 0.35
+          },
+          "orthogonalize_against": [],
+          "position": 37,
+          "role": "style"
+        },
+        {
+          "code": "dividend_yield",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "dividend_to_price_capped": 1.0
+          },
+          "orthogonalize_against": [],
+          "position": 38,
+          "role": "style"
+        },
+        {
+          "code": "profitability",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "gross_profit_to_assets": 0.5,
+            "return_on_equity": 0.5
+          },
+          "orthogonalize_against": [],
+          "position": 39,
+          "role": "style"
+        },
+        {
+          "code": "investment",
+          "definition_version": "1",
+          "descriptor_weights": {
+            "asset_growth": 0.5,
+            "share_issuance": 0.5
+          },
+          "orthogonalize_against": [],
+          "position": 40,
+          "role": "style"
+        }
+      ],
+      "indices": [
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "market",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_apparel_household_goods",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_autos_parts",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_banks",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_building_materials",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_business_services",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_capital_goods",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_chemicals_packaging",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_computer_hardware",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_construction",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_financial_services_real_estate",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_food_beverages_tobacco",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_health_care_services",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_insurance",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_lab_measuring_equipment",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_medical_equipment",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_metals_mining",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_oil_gas",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_pharmaceuticals",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_restaurants_leisure",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_retail",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_semiconductors",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_software",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_telecommunications",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_transportation",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_utilities",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "ind_wholesale",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "size",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "nonlinear_size",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "beta",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "residual_volatility",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "momentum",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "short_term_reversal",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "value",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "earnings_yield",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "growth",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "leverage",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "liquidity",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "dividend_yield",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "profitability",
+          "method": "pure_factor"
+        },
+        {
+          "base_date": "1999-01-04",
+          "base_level": 100.0,
+          "factor": "investment",
+          "method": "pure_factor"
+        }
+      ],
+      "model_family": "barra_xs",
+      "name": "us_equity_v1",
+      "start_date": "1999-01-04",
+      "status": "draft",
+      "version": "3"
+    }
+  ],
+  "registry_version": 1
+}

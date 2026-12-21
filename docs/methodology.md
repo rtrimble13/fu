@@ -175,6 +175,13 @@ venue is the security's exchange today
 ([ADR 0005, amendment](adr/0005-v1-factor-set-and-history-start.md#amendment-2026-12-20-nasdaqs-pre-2004-volume-in-liquidity-us_equity_v1-version-2)).
 Version 1 reads raw volume.
 
+**A cap on the dividend yield** (`us_equity_v1` version 3). The cash-flow statement's
+dividends paid holds a liquidating distribution with the regular ones, so version 3's
+Dividend Yield reads `dividend_to_price_capped`: TTM dividends paid over cap, missing
+(and then imputed by the style's rule) where it is above 25%, kept at 25%
+([ADR 0005, amendment](adr/0005-v1-factor-set-and-history-start.md#amendment-2026-12-21-a-cap-on-the-dividend-yield-us_equity_v1-version-3)).
+Versions 1 and 2 read `dividend_to_price`.
+
 ## 7. Estimation
 
 Weighted least squares on the ESTU with weights proportional to the square root of market
