@@ -1,0 +1,295 @@
+{
+  "config": {
+    "delisting": {
+      "carry_sessions": 252,
+      "distressed_nasdaq": -0.55,
+      "distressed_nyse_amex": -0.3,
+      "distressed_reasons": [
+        "bankruptcyliquidation",
+        "regulatorydelisting"
+      ],
+      "merger": 0.0,
+      "merger_reasons": [
+        "acquisitionby",
+        "mergerto"
+      ],
+      "unknown": -0.3
+    },
+    "descriptor_modules": [],
+    "estu": {
+      "cap_entry_share": 0.98,
+      "cap_exit_share": 0.99,
+      "common_stock_categories": [
+        "Domestic Common Stock",
+        "Domestic Common Stock Primary Class",
+        "Domestic Common Stock Secondary Class",
+        "Canadian Common Stock",
+        "Canadian Common Stock Primary Class",
+        "Canadian Common Stock Secondary Class",
+        "Foreign Common Stock",
+        "Foreign Common Stock Primary Class",
+        "Foreign Common Stock Secondary Class"
+      ],
+      "currency": "USD",
+      "domestic_forms": [
+        "10-K",
+        "10-K405",
+        "10-KSB",
+        "10-KSB40",
+        "10-KT",
+        "10-Q",
+        "10-QSB",
+        "10-QT",
+        "10KSB",
+        "10KSB40",
+        "10QSB",
+        "10KT405",
+        "S-1",
+        "SB-2",
+        "S-3",
+        "S-3ASR",
+        "S-4",
+        "S-11",
+        "10-12B",
+        "10-12G",
+        "10SB12B",
+        "10SB12G",
+        "8-K",
+        "8-K12B",
+        "8-K12G3",
+        "DEF 14A",
+        "DEFM14A",
+        "PRE 14A"
+      ],
+      "exchanges": [
+        "NYSE",
+        "NASDAQ",
+        "AMEX"
+      ],
+      "foreign_forms": [
+        "20-F",
+        "40-F",
+        "6-K"
+      ],
+      "min_history_sessions": 60,
+      "min_median_price": 1.0,
+      "min_traded_share": 0.9,
+      "price_window": 20,
+      "trading_window": 63,
+      "unknown_filer_is_domestic": false
+    },
+    "factor_cov_half_life": 126,
+    "factor_cov_min_sessions": 252,
+    "index_base_level": 100.0,
+    "industry_map_sha256": "a5cfec7f2ee44532152bb80518de62dbc81c31644da77a200e673034304c5c1e",
+    "max_annual_age_days": 550,
+    "max_stale_sessions": 21,
+    "max_statement_age_days": 450,
+    "min_obs_per_imputation_parameter": 10,
+    "min_regression_dof": 5,
+    "min_style_observations": 30,
+    "model_family": "barra_xs",
+    "name": "us_equity_v1",
+    "return_screen_max": 5.0,
+    "sic_map_sha256": "5d0c29b0325078ac3a51829840569af2d12eaed537328f979b6c56447c24827f",
+    "specific_half_life": 84,
+    "specific_min_obs": 63,
+    "start_date": "1999-01-04",
+    "styles": [
+      {
+        "code": "size",
+        "descriptors": [
+          [
+            "log_cap",
+            1.0
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "nonlinear_size",
+        "descriptors": [
+          [
+            "size_cubed",
+            1.0
+          ]
+        ],
+        "orthogonalize_against": [
+          "size"
+        ]
+      },
+      {
+        "code": "beta",
+        "descriptors": [
+          [
+            "beta",
+            1.0
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "residual_volatility",
+        "descriptors": [
+          [
+            "dastd",
+            0.75
+          ],
+          [
+            "cmra",
+            0.15
+          ],
+          [
+            "hsigma",
+            0.1
+          ]
+        ],
+        "orthogonalize_against": [
+          "beta",
+          "size"
+        ]
+      },
+      {
+        "code": "momentum",
+        "descriptors": [
+          [
+            "momentum",
+            1.0
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "short_term_reversal",
+        "descriptors": [
+          [
+            "short_term_reversal",
+            1.0
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "value",
+        "descriptors": [
+          [
+            "book_to_price",
+            1.0
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "earnings_yield",
+        "descriptors": [
+          [
+            "earnings_to_price",
+            0.75
+          ],
+          [
+            "cash_flow_to_price",
+            0.25
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "growth",
+        "descriptors": [
+          [
+            "sales_growth",
+            0.5
+          ],
+          [
+            "earnings_growth",
+            0.5
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "leverage",
+        "descriptors": [
+          [
+            "market_leverage",
+            0.5
+          ],
+          [
+            "debt_to_assets",
+            0.5
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "liquidity",
+        "descriptors": [
+          [
+            "stom_adj",
+            0.35
+          ],
+          [
+            "stoq_adj",
+            0.35
+          ],
+          [
+            "stoa_adj",
+            0.3
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "dividend_yield",
+        "descriptors": [
+          [
+            "dividend_to_price_capped",
+            1.0
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "profitability",
+        "descriptors": [
+          [
+            "gross_profit_to_assets",
+            0.5
+          ],
+          [
+            "return_on_equity",
+            0.5
+          ]
+        ],
+        "orthogonalize_against": []
+      },
+      {
+        "code": "investment",
+        "descriptors": [
+          [
+            "asset_growth",
+            0.5
+          ],
+          [
+            "share_issuance",
+            0.5
+          ]
+        ],
+        "orthogonalize_against": []
+      }
+    ],
+    "version": "3",
+    "winsor_mads": 5.0
+  },
+  "config_hash": "bb81d205a12a59c725b977513c18c44ae9b95c27da645081ded7cf64783d5326",
+  "factor_rows": {},
+  "factor_status": {},
+  "model_file_version": 1,
+  "module_paths": {},
+  "predecessor": {
+    "config_hash": "832fb34c59e328a9e168f24860730a07ad5b6709397b9da92a3e7fd536e20de0",
+    "name": "us_equity_v1",
+    "version": "2"
+  },
+  "status": "draft"
+}

@@ -274,3 +274,59 @@ is not the bubble alone.
 The ESTU does not read Liquidity, so the gate run on version 2's filer forms
 (ADR 0003, amendment 2026-12-20) stands.
 
+
+## Amendment 2026-12-21: a cap on the dividend yield (us_equity_v1 version 3)
+
+Decided by the owner on the review of version 2's 1999 pilot (ROADMAP, M9 step 2).
+
+**Context.** Version 2's pilot loaded with a `factor_return_outlier`: Dividend Yield
+returned +6.52% on 1999-11-26, 46.8 times its trailing standard deviation (t = 51),
+against −0.004% in version 1. One security did it: MGI Properties, a REIT liquidating
+under a plan its shareholders approved in October 1998. Its 1999 distributions were all
+liquidating ($24.16 a share, its FY1999 10-K), and the cash-flow statement's dividends
+paid holds them with the regular ones. On 1999-11-26 its trailing year's distributions
+were about $276 million ($19.99 a share over the four quarters to August, 13.77 million
+shares) against a market cap near $73 million: a "yield" of about 380%, the top of the
+cross-section after winsorizing. fafnir
+also held its $4.50 distribution one session after its real ex-date, so its total return
+read −45% on 11-24 and +80% on 11-26; fafnir corrected the date on 2026-12-21 (the
+company's 8-K of 1999-11-04: payable 11-23, so ex 11-24). With the date wrong, that one
+observation's Cook's distance was 66.8 (0.55 in version 1, where it was outside the
+ESTU). With the date right, its exposure is still a liquidation's, not a yield.
+
+Dividend Yield is meant to measure a recurring payout. A liquidating distribution returns
+capital, and the descriptor cannot tell it apart: it reads one aggregate from the
+cash-flow statement, never the distributions themselves (the limitations table above).
+
+**Decision.**
+
+1. **A new raw descriptor, `dividend_to_price_capped`.** It is `dividend_to_price`,
+   missing where the value is above 0.25 (`DIVIDEND_TO_PRICE_CAP`), kept at 0.25. A
+   missing value is imputed by the style's recorded rule (size and industry within the
+   ESTU) and flagged imputed. It depends on no model setting; `dividend_to_price` is
+   unchanged.
+2. **Why 25%.** A year's dividends above a quarter of a company's value is not a
+   recurring yield: it is a liquidation, a special distribution far larger than any
+   regular payout, or a price that collapsed under an unchanged dividend. 25% is also
+   where the NYSE stops treating a single distribution as ordinary (above it the ex-date
+   moves to after the payment date). It is a definition, not a fit: no sample chose it.
+3. **Version 3's Dividend Yield reads it**, weight 1.0, made from version 2 with
+   `fu model new --style dividend_yield=dividend_to_price_capped:1.0`. Versions 1 and 2
+   are unchanged and keep their hashes (`bbc3719b…`, `832fb34c…`).
+4. **Returns are untouched.** A liquidating distribution reached its holders: total
+   returns, and so every regression's left-hand side, keep it.
+
+**Limitations.** A special distribution between about 10% and 25% of cap still counts as
+yield for a year. A company whose price collapsed under a dividend it kept paying loses
+its observed yield while it is above the cap. Both are measured after the full history
+(the share of observations above the cap, by year, from `imputed_share`).
+
+**Rejected.**
+- **Per-distribution records, dropping any one above 25% of the prior close.** More
+  exact, but fu reads no distributions: it needs a new read through `duk` (fafnir), a
+  contract change and a descriptor on another source. Left for a later version, decided
+  after the full history.
+- **Return trimming.** Decided against on 2026-12-20 (ADR 0008, amendment) and not
+  reopened on one case, which was in any event a data error that trimming would have
+  hidden.
+- **No rule.** It leaves liquidations as the highest yields in the market.

@@ -445,6 +445,24 @@ def dividend_to_price(ctx: Context) -> np.ndarray:
     return ctx.to_cap(ctx.fundamental("ttm_dividends", "flow"))
 
 
+#: The largest trailing year's dividends paid, as a share of market cap, that
+#: ``dividend_to_price_capped`` takes for a recurring yield (us_equity_v1 version 3).
+#: Above it the year held a liquidating distribution or a special one far larger than
+#: any regular payout, which the cash-flow statement's dividends paid does not tell
+#: apart; the value is missing, and the style imputes it by its recorded rule. At the
+#: cap it is kept. The 25% is the NYSE's line between an ordinary distribution and one
+#: that moves the ex-date to after the payment date (ADR 0005, amendment 2026-12-21).
+DIVIDEND_TO_PRICE_CAP = 0.25
+
+
+@descriptor("dividend_to_price_capped", ("statements.dividends_paid", "prices.market_cap"), 0)
+def dividend_to_price_capped(ctx: Context) -> np.ndarray:
+    """``dividend_to_price``, missing where it is above :data:`DIVIDEND_TO_PRICE_CAP`."""
+    dtop = dividend_to_price(ctx)
+    with np.errstate(invalid="ignore"):
+        return np.where(dtop <= DIVIDEND_TO_PRICE_CAP, dtop, np.nan)
+
+
 @descriptor("sales_growth", ("statements.revenue", "statements.weighted_average_shares"), 0)
 def sales_growth(ctx: Context) -> np.ndarray:
     return ctx.fundamental("sales_growth", "annual")

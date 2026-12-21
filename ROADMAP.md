@@ -335,7 +335,15 @@ with the owner:
 Version 2 (`832fb34c…`) was published by the owner and synced into fafnir on
 2026-12-20, and its 1999 pilot started the same day.
 
-Next: review version 2's pilot, then step 3 (the audit) and step 4.
+**Version 2's pilot (loaded 2026-12-21).** One `factor_return_outlier`: Dividend Yield
++6.52% on 1999-11-26 (t = 51), from one liquidating REIT (MGI Properties) whose
+distributions the cash-flow statement holds as dividends, and whose $4.50 distribution
+fafnir held one session late (corrected 2026-12-21). The owner decided a cap (ADR 0005,
+amendment 2026-12-21): version 3's Dividend Yield reads `dividend_to_price_capped`,
+missing above 25% of cap (0.26.0; `bb81d205…`, a draft).
+
+Next: the owner publishes version 3 and its 1999 pilot runs on the corrected data; then
+its review, step 3 (the audit) and step 4.
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 
@@ -441,8 +449,8 @@ none of its milestones. The plan, with its order, dependencies and gates, is faf
 the evidence for every candidate is its
 [research report](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/factor-library-research.md).
 Every candidate goes through the add-factor skill, and every change to the model is a
-new model version that only the owner promotes (ADR 0009). Version 2 of `us_equity_v1`
-is the M9 pilot's draft, so FL-1's version takes the next free number.
+new model version that only the owner promotes (ADR 0009). Versions 2 and 3 of
+`us_equity_v1` are the M9 pilot's, so FL-1's version takes the next free number.
 
 fu's part:
 
