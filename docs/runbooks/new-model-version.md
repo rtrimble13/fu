@@ -74,6 +74,14 @@ version's backfills with `--model-file` on that copy. Then commit the published 
 and registry file to `models/`, byte for byte, so the repository records the
 publication.
 
+**The agent's form of these steps** (fu#60): once the owner has authorized publishing
+the version, the agent on the host runs them through `/usr/local/sbin/fu-host`
+(`stage-model`, `publish --dry-run`, `publish --yes`, `export`), rehearses the same two
+steps on the repository's file in a scratch directory, compares the sha256 of both
+pairs, and syncs: fafnir's `fafnir-factors` skill, `references/commands.md`,
+"Publishing a version". `fu-host` accepts only files in the artefact folder's `models/`
+and fixes the maps, so the steps above cannot drift from them.
+
 Without `--yes` it exits 2. A version using a research descriptor module is refused:
 its descriptors go into `fu.descriptors`, in a release, first. Once published, the file
 is never rewritten: `fu model new --out` onto it exits 3. fafnir freezes the version
