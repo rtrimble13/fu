@@ -1,6 +1,6 @@
 ---
 name: retire-factor
-description: Retire a factor from fu's library — soft retirement that keeps its definition, history and lineage. A research or candidate factor is retired with one registry change; a factor of the production model is first removed in a new model version (`fu model new --remove`), deprecated while that version is drafted, backfilled, compared and promoted, and retired after. Use whenever the task is dropping, deprecating or retiring a factor, `fu factor retire`, `fu model new --remove`, or "this factor is redundant / broken / no longer wanted". A hard purge is never fu's: it is fafnir's operator command. Host steps are handed to fafnir's fafnir-factors skill. For adding a factor use add-factor.
+description: Retire a factor from fu's library — soft retirement that keeps its definition, history and lineage. A research or candidate factor is retired with one registry change; a factor of the production model is first removed in a new model version (`fu model new --remove`), deprecated while that version is drafted, backfilled, compared and promoted, and retired after. Use whenever the task is dropping, deprecating or retiring a factor, `fu factor retire`, `fu model new --remove`, or "this factor is redundant / broken / no longer wanted". A hard purge is never fu's: it is fafnir's command, authorized by the owner one purge at a time. Host steps are handed to fafnir's fafnir-factors skill. For adding a factor use add-factor.
 ---
 
 # Retire a factor
@@ -19,8 +19,8 @@ Read first: `CLAUDE.md`, ADR 0009 and its amendment, `docs/runbooks/retire-facto
 |---|---|
 | Find the factor's status and the production version (`duk factor models`) | Retiring any factor of a published model (the decision itself) |
 | `fu factor retire` with `--dry-run`, or printing the change (no `--out`) | `fu model publish --yes` of the version without it |
-| `fu model new --remove` (a **draft**), its research runs, `fu diagnose`, `fu index rebuild` | Syncing a registry file (operator); the replacement's full-history load; `fafnir factor promote` |
-| Writing the registry change to a file, the ADR draft, the pull request | Any hard purge: `fafnir factor purge` (operator, after its dry run, with `--yes`) |
+| `fu model new --remove` (a **draft**), its research runs, `fu diagnose`, `fu index rebuild` | Syncing a registry file; the replacement's full-history load; `fafnir factor promote` (each level B: the owner authorizes, fafnir-factors runs it) |
+| Writing the registry change to a file, the ADR draft, the pull request | Any hard purge: `fafnir factor purge` (level C: the owner authorizes that one purge after its dry run) |
 
 ## Decide which case it is
 
@@ -46,7 +46,7 @@ fu --format json factor retire CODE --registry research/CODE/registry.json \
 `--registry` is any registry file holding the factor's row (the one `fu factor add`
 wrote, or a `fu registry export`). The output is a factors-only registry file: the row
 with its new status, no model. Hand `fafnir factor registry sync research/CODE/retire.json
---dry-run` to the operator through fafnir-factors. Done.
+--dry-run` to fafnir-factors (level B: the owner authorizes the sync). Done.
 
 ## Case B: in the production model
 
@@ -72,13 +72,13 @@ with its new status, no model. Hand `fafnir factor registry sync research/CODE/r
    diagnostic), the evidence, the replacement version's hash.
 4. **The replacement's host steps**, exactly as add-factor's
    [host hand-off](../add-factor/references/host-handoff.md): sync the draft, backfill,
-   compare, `fu model publish --yes` (owner), sync it published, promote (operator).
+   compare, `fu model publish --yes`, sync it published, promote (each level B).
 5. **Retire it** once the replacement is production:
    ```bash
    fu --format json factor retire CODE --registry models/CODE-deprecated.json \
       --status retired --production-model models/us_equity_v1-2.json --out models/CODE-retired.json
    ```
-   and hand its sync to the operator.
+   and hand its sync to fafnir-factors (level B).
 
 Never re-sync an older version's registry file after a retirement: it lists every
 factor of that version as `active` and would undo the status.
@@ -95,11 +95,12 @@ fafnir factor purge --model us_equity_v1 --version 1 --dry-run
 fafnir factor purge --model us_equity_v1 --version 1 --yes
 ```
 
-Both are the operator's, through fafnir-factors, after the owner confirms. The raw
+The purge is level C: the owner authorizes that one purge after seeing its dry run,
+and the agent on the host runs it through fafnir-factors, alone, never inside a plan. The raw
 descriptor history is model-independent and is not removed by retiring a factor.
 
 ## Reporting
 
 Say which case it was, the production version you checked and how, the registry
-change's content, every command proposed to the operator with its dry-run output, and
+change's content, every command handed to fafnir-factors with its dry-run output and level, and
 what remains (the replacement's backfill, the final retirement).

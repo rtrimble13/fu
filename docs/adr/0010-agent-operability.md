@@ -173,3 +173,29 @@ with its amendment for EI-7.5 and 7.6.
    Outputs are written beside `--out` and renamed into place at the end, so a refused
    or failed command leaves nothing half-written; `--dry-run` computes everything and
    writes nothing.
+
+## Amendment 2026-12-21: the owner authorizes, the agent on the host runs (fu#60)
+
+R-IDs: R9, R11.
+
+1. **What changes.** Point 5 of the 2026-12-04 amendment gave publishing to the owner
+   and the host steps (sync, full-history loads, promotion, a hard purge) to the
+   operator. They stay the owner's **decisions**. Who runs them changes: the owner
+   authorizes each item after its dry run is shown, and the agent on the warehouse host
+   runs it. fafnir's ADR 0010 (amendment 2026-12-21) holds the levels and the rule for
+   what an authorization is; in short, **A** the agent runs (research and pilots of at
+   most 2 calendar years, comparisons, staging and exporting a model file), **B** the
+   owner authorizes per item (publishing, sync, promotion, a full history), **C** a
+   purge authorized alone, **D** the operator's (deploys, and anything that changes the
+   agent's own access).
+2. **How the agent reaches `fu` on the host.** Only through fafnir's `fu-host`
+   (`/usr/local/sbin/fu-host`), which runs a fixed list of this repository's commands
+   (`compute --run-type research`, `backfill`, `diagnose`, `model publish`,
+   `registry export`) as the service user with fixed maps, state and output
+   directories, the backfill lock and the 4 GB cap. Nothing in fu changes: the commands,
+   their JSON output and their exit codes are already the interface it needs (decisions
+   1 to 3), which is what made this possible.
+3. **Unchanged.** `fu model publish` without `--yes` or `--dry-run` still exits 2; a
+   published version is still never edited (ADR 0009); `fu factor retire --purge`
+   still refuses. The skills, `CLAUDE.md`'s "Ask before" line, the host hand-off and
+   the new-model-version runbook now say who runs each step.

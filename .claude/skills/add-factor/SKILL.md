@@ -20,16 +20,21 @@ workflow with the rules an agent follows.
 | You, without asking | The owner, before it happens |
 |---|---|
 | Write the specification, the descriptor, its tests, an ADR draft | Choosing to promote a factor into a model version |
-| `fu factor add`, with or without `--dry-run`, on the fixture or over a research range through `--dsn` | Any full-history load into the warehouse (M9 rules) |
-| `fu factor evaluate` against a loaded production run | `fu model publish --yes` (a published version is never undone) |
-| `fu model new` (a **draft**), `fu registry export`, every `--dry-run` | `fafnir factor registry sync` of a file that adds or publishes a model (operator) |
-| `fu compute` / `fu backfill` with `--run-type research` into a scratch `--out` | `fafnir factor promote` (operator) |
-| `fu index rebuild`, `fu diagnose`, `fu run reproduce` | Merging the pull request; deploying the fu release on the host (operator) |
+| `fu factor add`, with or without `--dry-run`, on the fixture or over a research range through `--dsn` | Any full-history load into the warehouse (M9 rules; level B: the owner authorizes, fafnir-factors runs it) |
+| `fu factor evaluate` against a loaded production run | `fu model publish --yes` (a published version is never undone; level B, on the host through `fu-host publish`) |
+| `fu model new` (a **draft**), `fu registry export`, every `--dry-run` | `fafnir factor registry sync` of a file that adds or publishes a model (level B) |
+| `fu compute` / `fu backfill` with `--run-type research` into a scratch `--out` | `fafnir factor promote` (level B) |
+| `fu index rebuild`, `fu diagnose`, `fu run reproduce` | Merging the pull request; deploying the fu release on the host (the operator's, level D) |
 | Opening the pull request, with the evaluation report attached | |
 
+"The owner, before it happens" means the owner **authorizes** the item, after its dry
+run was shown; the agent on the host then runs it through fafnir-factors, whose rule 3
+sets each command's level (A yours, B authorized per item, C a purge authorized alone,
+D the operator's; fafnir ADR 0010, amendment 2026-12-21, fu#60).
+
 A factors-only registry file (`fu factor add` writes one; it holds no model) changes no
-model version. Syncing it is still an operator command on the host: propose it, with
-its dry run, through fafnir-factors.
+model version. Syncing it is still level B on the host: propose it, with its dry run,
+through fafnir-factors.
 
 ## The workflow
 
@@ -97,10 +102,11 @@ its dry run, through fafnir-factors.
 8. **Check the draft on the fixture and a research range.**
    `fu compute --model-file models/us_equity_v1-2.json --run-type research ...`,
    `fu diagnose`, `fu index rebuild` on the result. Breaches are evidence: report them.
-9. **Host steps (fafnir-factors, operator).** Hand over, with each dry run's output:
+9. **Host steps (fafnir-factors, by level).** On the host, through fafnir-factors, each
+   with its dry run's output, and each level-B item only once the owner authorizes it:
    `fafnir factor registry sync models/us_equity_v1-2.registry.json --dry-run`; the
-   full-history backfill of the draft version (`fu backfill --model-file ...` then
-   `fafnir factor load` per chunk, owner-approved); a comparison against production; then
+   full-history backfill (`fu-host backfill-history` then `fafnir factor load` per chunk,
+   level B); a comparison against production; then
    `fu model publish --yes` (owner) and the published registry file synced; then
    `fafnir factor promote --model us_equity_v1 --version 2 --dry-run`, then `--yes`.
    See [references/host-handoff.md](references/host-handoff.md). Do not re-describe those
@@ -123,5 +129,5 @@ its dry run, through fafnir-factors.
 
 Say which model version the factor was evaluated against and over which dates, the
 evaluation's figures as printed, what the owner must decide, and the exact commands
-proposed for the operator with their dry-run output. Never say a factor "works" or is
+handed to fafnir-factors with their dry-run output and level. Never say a factor "works" or is
 "significant" beyond what the report states.
