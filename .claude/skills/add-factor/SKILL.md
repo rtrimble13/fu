@@ -24,7 +24,7 @@ workflow with the rules an agent follows.
 | `fu factor evaluate` against a loaded production run | `fu model publish --yes` (a published version is never undone; level B, on the host through `fu-host publish`) |
 | `fu model new` (a **draft**), `fu registry export`, every `--dry-run` | `fafnir factor registry sync` of a file that adds or publishes a model (level B) |
 | `fu compute` / `fu backfill` with `--run-type research` into a scratch `--out` | `fafnir factor promote` (level B) |
-| `fu index rebuild`, `fu diagnose`, `fu run reproduce` | Merging the pull request; deploying the fu release on the host (the operator's, level D) |
+| `fu index rebuild`, `fu diagnose`, `fu run reproduce` | Merging the pull request; deploying the fu release on the host (level B: the owner authorizes it, the host agent runs `fafnir-host deploy fu vX.Y.Z`) |
 | Opening the pull request, with the evaluation report attached | |
 
 "The owner, before it happens" means the owner **authorizes** the item, after its dry

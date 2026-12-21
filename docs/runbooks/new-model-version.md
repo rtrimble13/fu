@@ -86,7 +86,7 @@ Without `--yes` it exits 2. A version using a research descriptor module is refu
 its descriptors go into `fu.descriptors`, in a release, first. Once published, the file
 is never rewritten: `fu model new --out` onto it exits 3. fafnir freezes the version
 when the published registry file is synced; promotion to production is
-`fafnir factor promote`, the operator's
+`fafnir factor promote`, level B: the owner authorizes it and the host agent runs it
 ([host hand-off](../../.claude/skills/add-factor/references/host-handoff.md)).
 
 ## Index levels
