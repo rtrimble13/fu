@@ -704,7 +704,7 @@
     }
   ],
   "generated_by": {
-    "fu_git_sha": "b7d8507d611803c9cb174f7e6391f13349a195c8",
+    "fu_git_sha": "a8fc5a56dc02bebb1036c02cf8199b8d98d40c25",
     "fu_version": "0.26.0"
   },
   "models": [
@@ -1453,7 +1453,7 @@
       "model_family": "barra_xs",
       "name": "us_equity_v1",
       "start_date": "1999-01-04",
-      "status": "draft",
+      "status": "published",
       "version": "3"
     }
   ],

@@ -802,3 +802,34 @@ def test_the_v2_model_file_is_v1_with_the_domestic_forms_and_liquidity_changed()
         doc["styles"] = [s for s in doc["styles"] if s["code"] != "liquidity"]
     assert new == old
     assert held.config.estu.foreign_forms == US_EQUITY_V1.estu.foreign_forms
+
+
+def test_the_v3_model_file_is_v2_with_the_dividend_yield_capped() -> None:
+    """``models/us_equity_v1-3.json``: made from the published version 2 by ``fu model
+    new`` with the repository's maps, it differs from it in Dividend Yield's descriptor
+    only: ``dividend_to_price_capped`` in place of ``dividend_to_price``, weight 1.0
+    (ADR 0005, amendment 2026-12-21). Version 2 itself is unchanged."""
+    from fu.library import check_model_hash, config_to_dict, load_model_file
+
+    root = Path(__file__).resolve().parents[1]
+    sic, ind = (
+        load_sic_map(root / "maps" / "siccodes49.txt"),
+        load_industry_map(root / "maps" / "industry_map.csv"),
+    )
+    held = load_model_file(root / "models" / "us_equity_v1-3.json")
+    v2 = load_model_file(root / "models" / "us_equity_v1-2.json")
+    assert held.status == "published"  # by the owner, 2026-12-21
+    assert check_model_hash(held, sic, ind) == held.config_hash
+    assert held.config_hash == "bb81d205a12a59c725b977513c18c44ae9b95c27da645081ded7cf64783d5326"
+    assert held.predecessor == {
+        "name": "us_equity_v1", "version": "2", "config_hash": v2.config_hash,
+    }  # fmt: skip
+    assert dict(held.config.style("dividend_yield").descriptors) == {
+        "dividend_to_price_capped": 1.0
+    }
+    assert dict(v2.config.style("dividend_yield").descriptors) == {"dividend_to_price": 1.0}
+    new, old = config_to_dict(held.config), config_to_dict(v2.config)
+    assert (new.pop("version"), old.pop("version")) == ("3", "2")
+    for doc in (new, old):
+        doc["styles"] = [s for s in doc["styles"] if s["code"] != "dividend_yield"]
+    assert new == old

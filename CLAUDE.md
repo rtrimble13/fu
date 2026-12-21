@@ -41,10 +41,10 @@ feature. When in doubt, refuse and explain.
 | The filer forms EDGAR writes (`10KSB`…) and the domestic-only forms; `us_equity_v1` version 2 as a model file (`models/`); list settings in `fu model new --set` | M9 pilot ESTU gate (ADR 0003, amendment 2026-12-20) | **built** (0.23.0); version 2 published 2026-12-20; the gate on version 2 ran 2026-12-20 (only the successor-CIK limitation left); a successor CIK stays a stated limitation |
 | The pilot review's decisions; the winsor hit rate judged per style (diagnostics configuration version 2) | M9 step 2 (ADR 0008, amendment 2026-12-20) | **built** (0.24.0) |
 | NASDAQ's pre-2004 volume restated in version 2's Liquidity (`stom_adj`, `stoq_adj`, `stoa_adj`); `fu model new --style` | M9 step 2 (ADR 0005, amendment 2026-12-20) | **built** (0.25.0); version 2 (`832fb34c…`) **published** by the owner 2026-12-20 and synced into fafnir; its 1999 pilot loaded 2026-12-21 |
-| The dividend yield capped at 25% of cap in version 3 (`dividend_to_price_capped`) | M9 step 2 (ADR 0005, amendment 2026-12-21) | **built** (0.26.0); version 3 (`bb81d205…`) a draft, for the owner to publish; its 1999 pilot is the next step |
+| The dividend yield capped at 25% of cap in version 3 (`dividend_to_price_capped`) | M9 step 2 (ADR 0005, amendment 2026-12-21) | **built** (0.26.0); version 3 (`bb81d205…`) **published** by the owner 2026-12-21 and synced into fafnir; its 1999 pilot loaded 2026-12-21 (the 1999-11-26 outlier gone) |
 
-Deployed on the host: 0.25.0 (`/opt/fu`, a tagged checkout of `v0.25.0`, as fafnir's
-stand-to read it on 2026-12-21).
+Deployed on the host: 0.26.0 (`/opt/fu`, a tagged checkout of `v0.26.0`, since
+2026-12-21).
 
 Keep this table current. `ROADMAP.md` has the detail.
 

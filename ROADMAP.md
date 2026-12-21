@@ -342,8 +342,13 @@ fafnir held one session late (corrected 2026-12-21). The owner decided a cap (AD
 amendment 2026-12-21): version 3's Dividend Yield reads `dividend_to_price_capped`,
 missing above 25% of cap (0.26.0; `bb81d205…`, a draft).
 
-Next: the owner publishes version 3 and its 1999 pilot runs on the corrected data; then
-its review, step 3 (the audit) and step 4.
+Version 3 was published by the owner and synced into fafnir on 2026-12-21 (14:24 UTC),
+and its 1999 pilot was loaded the same day (fafnir ingestion run 2153): on 1999-11-26
+Dividend Yield returns +0.04% (t = 0.55; largest Cook's distance 0.53), and the cap
+raises Dividend Yield's imputed share over 1999 from 1.28% to 1.43%. The only load
+warning left is the IUSACELL coverage hole every version has.
+
+Next: review version 3's pilot, then step 3 (the audit) and step 4.
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 
