@@ -5,15 +5,20 @@ fafnir market-data warehouse. The project's milestones are numbered once, in the
 roadmap, and this file uses those numbers:
 [`doc/plans/operation-fafnir-master-roadmap.md` in rtrimble13/fafnir](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-master-roadmap.md).
 
-Status on 2026-12-16: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
+Status on 2026-12-21: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
 and released, with exit checks waiting for the warehouse; M4b built and released (0.4.0);
 M8 built and released (0.5.0); manifest contract version 2 and portfolio exposures
 (0.6.0); the estimation audit's fixes (0.7.0); M10's fu part, the factor lifecycle
 commands, skills and runbooks (0.8.0); EI-7's diagnostics (0.9.0 to 0.12.0); the
 industry census and map build (0.13.0); cheaper warehouse reads (0.14.0, 0.15.0);
-EI-14's regime model (0.16.0 to 0.18.0). On the host: 0.14.0 at `/opt/fu` since
-2026-12-14. The census passed fafnir's M0b coverage gate on 2026-12-16. M9 not
-started.** The decisions are in
+EI-14's regime model (0.16.0 to 0.18.0); the neighbour order approved (0.18.1, #39) and
+the map built (0.19.0); the backfill inside its memory cap (0.20.0 to 0.22.0, #45); the
+M9 pilot's fixes and versions 2 and 3 of `us_equity_v1` (0.22.1 to 0.26.0). The census passed
+fafnir's M0b coverage gate on 2026-12-16. M9 is under way: the full year 2025 ran on the
+host on 2026-12-19 (0.22.0); version 1's and version 2's 1999 pilots loaded and were
+reviewed; version 3 (`bb81d205…`, the dividend yield capped) was published and synced on
+2026-12-21 (#61) and its 1999 pilot loaded the same day. Next: the review of version 3's
+pilot, then step 3 (the audit) and step 4 (the full history).** The decisions are in
 [`docs/adr/`](docs/adr/README.md).
 
 Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
@@ -40,7 +45,7 @@ end of this file. It changes none of the milestones below.
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
 | Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | all findings closed in 0.7.0 |
-| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | not started |
+| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-21): 2025 inside the cap (#45); versions 1 and 2's 1999 pilots reviewed; version 3 published and its 1999 pilot loaded 2026-12-21 (#61); next its review, then step 3, the audit, and step 4, the full history |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | built, 0.8.0; the end-to-end run on a real factor is open |
 | M12 | Documentation and handover (fu's part) | all | not started |
 
@@ -485,8 +490,9 @@ optional trading-horizon variant.
 **Status: approved at Gate B, 2026-12-06; EI-7's indicator read (EI-7.4) built in 0.9.0,
 its generic time-series layer (EI-7.1 to 7.3) in 0.10.0, and its macro layer and the
 `fu macro` commands (EI-7.5, 7.6) in 0.11.0, and the robust Bai-Perron (#25) in 0.12.0;
-EI-7.7 and EI-14 are open, and so is #25's comparison with Bai and Perron's published
-robust statistics.** The owner's words: "Drop the probit;
+and EI-14's code in 0.16.0 to 0.18.0; #25's comparison with Bai and Perron's published
+table is done (closed). Open: EI-7.7, after M9, and EI-14's run on the warehouse, the
+owner's review and the first publication (#22).** The owner's words: "Drop the probit;
 approve the rest of Gate B." The decisions are recorded
 [below](#gate-b-decisions-2026-12-06). The GitHub milestones and issues exist (see
 [Issues](#issues)). Milestone and requirement ids are the operation's
