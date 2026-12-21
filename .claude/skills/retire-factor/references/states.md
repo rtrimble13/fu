@@ -22,4 +22,4 @@ What fu refuses, so that no state is skipped:
   (then only `deprecated`);
 - a replacement that still has the factor, or was not made from production;
 - retiring a factor already retired;
-- `--purge`, always (fafnir's purge is by model version, and the operator's).
+- `--purge`, always (fafnir's purge is by model version: `fafnir factor purge`, level C, authorized by the owner alone).

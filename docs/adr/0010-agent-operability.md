@@ -199,3 +199,11 @@ R-IDs: R9, R11.
    published version is still never edited (ADR 0009); `fu factor retire --purge`
    still refuses. The skills, `CLAUDE.md`'s "Ask before" line, the host hand-off and
    the new-model-version runbook now say who runs each step.
+4. **Deploys and the other platforms (fafnir's ADR 0010, amendment 2026-12-21 (2),
+   fafnir 3.76.0).** The same day the owner extended the levels to fafnir, norn and
+   dismal. `fu-host` became one wrapper, `fafnir-host`, still installed as `fu-host`
+   for fu (its calls above are unchanged), and gained `deploy`: a **released tag**
+   only, into a clean checkout, never while a nightly unit runs. Deploying a fu
+   release therefore moves from **D** to **B**: the owner authorizes it, the agent
+   runs `fafnir-host deploy fu vX.Y.Z`. Routine recovery (what the nightly runs
+   itself) needs no one; a permission hook on the host sorts every command by level.

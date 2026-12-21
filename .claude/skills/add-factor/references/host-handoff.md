@@ -13,7 +13,7 @@ The sequence for a draft version `us_equity_v1` version `2` (names illustrative)
 
 | Step | Command | Level |
 |---|---|---|
-| 1 | deploy the fu release that holds the descriptor in `fu.descriptors` | D: operator |
+| 1 | deploy the fu release that holds the descriptor in `fu.descriptors`: `fafnir-host deploy fu vX.Y.Z` (a released tag only) | B: the owner authorizes the deploy |
 | 2 | `fu-host stage-model us_equity_v1-2.json`, `fu-host export us_equity_v1-2.json`; `fafnir factor registry sync <artifact_dir>/models/us_equity_v1-2.registry.json --dry-run`, then without | A to stage and export; B to sync |
 | 3 | `fu-host backfill --model-file us_equity_v1-2.json --from D --to D` for a pilot of at most 2 calendar years; `fu-host backfill-history ... --from 1999-01-04 --to D` for the full history | A for the pilot (a draft's runs go to the research area, never loaded); B for the full history (M9 rules) |
 | 4 | `fafnir factor load <artifact> --dry-run`, then without, per chunk | A for a published version's pilot; B for a full history; never a draft's runs |
