@@ -330,3 +330,12 @@ its observed yield while it is above the cap. Both are measured after the full h
   reopened on one case, which was in any event a data error that trimming would have
   hidden.
 - **No rule.** It leaves liquidations as the highest yields in the market.
+
+## Amendment 2026-12-22: a descriptor's definition version reaches the hash
+
+The text above offers "a new descriptor definition version" as one way to change a
+definition. Until 0.29.0 that was a dead safeguard: the model document wrote the
+constant `"1"` for every factor, so bumping a descriptor's `definition_version` left the
+model's hash unchanged (M9 step 3's audit, finding R2-7). A style's definition version
+is now its descriptors' (ADR 0009, amendment 2026-12-22, item 3); with every descriptor
+at `"1"`, as today, every published hash is unchanged.

@@ -31,6 +31,7 @@ from fu.data import Source
 from fu.diagnostics.factor import DEFAULT_DIAGNOSTICS, DiagnosticsConfig
 from fu.errors import InputError, ReproductionMismatch
 from fu.industries import IndustryMap, SicMap
+from fu.library import model_hash
 from fu.model import ModelConfig
 from fu.run import compute_run
 
@@ -108,6 +109,23 @@ def reproduce(
         if recorded is not None
         else DEFAULT_DIAGNOSTICS
     )
+    # The configuration is compared before anything runs. A run that starts from stored
+    # state would otherwise stop at the state's hash check (exit 3), not report the
+    # mismatch the runbook promises (exit 6; the audit before M9, R2-8).
+    given = model_hash(config, sic_map, industry_map)
+    if given != model["config_hash"]:
+        raise ReproductionMismatch(
+            f"the reproduced run differs from {original['run_id']}: another configuration",
+            problems=[
+                f"the configuration hashes to {given}, the original to {model['config_hash']}"
+            ],
+            manifest=str(manifest_path),
+            run_id=original["run_id"],
+            reproduced_run_id=None,
+            same_run_id=False,
+            files_compared=0,
+            tolerance_relative=RTOL,
+        )
     with tempfile.TemporaryDirectory(prefix="fu-reproduce-") as scratch:
         result = compute_run(
             source,

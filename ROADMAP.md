@@ -45,7 +45,7 @@ end of this file. It changes none of the milestones below.
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
 | Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | all findings closed in 0.7.0 |
-| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-22): version 4 published and its 1999 pilot reviewed; step 3's audit done (fu#67), its guards in 0.28.0; step 4, the full history, waits for the repair of FMP's pre-cutover prices in fafnir |
+| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-22): version 4 published and its 1999 pilot reviewed; step 3's audit done (fu#67), its guards in 0.28.0, the other minor findings in 0.29.0; step 4, the full history, waits for the repair of FMP's pre-cutover prices in fafnir |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | built, 0.8.0; the end-to-end run on a real factor is open |
 | M12 | Documentation and handover (fu's part) | all | not started |
 
@@ -376,7 +376,11 @@ no critical or major finding, eleven minor, none changing the full history's num
 it will be run. R1-1 and R1-2 are recorded (ADR 0004, amendment 2026-12-21: version 1's
 census stands for versions 2 to 4). The owner chose the guards for the long run before
 step 4: R2-1, R2-5, R2-6 and R1-3 in 0.28.0 (ADR 0006 and ADR 0004, amendments
-2026-12-22); R2-2, R2-3, R2-4, R2-7 and R2-8 follow in a later release. The 1999
+2026-12-22); R2-2, R2-3, R2-4, R2-7 and R2-8 in 0.29.0 (ADR 0009, ADR 0008 and ADR
+0005, amendments 2026-12-22: a model file's hash covers duplicates, a missing hash and
+the descriptors' definition versions; a reproduction under another configuration exits
+6; diagnostics configuration version 4 corrects `cumulative_return_year` and
+`winsor_hit_rate_mean`; no number or hash changes). The 1999
 dividends over 10% of the price with no ex-date drop were classified and the misdated
 and spurious ones repaired in fafnir (2026-12-21).
 

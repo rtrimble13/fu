@@ -7,6 +7,41 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-22
+
+- **The rest of the audit's minor findings** (M9 step 3, the audit of 0.27.0, fu#67:
+  R2-2, R2-3, R2-4, R2-7 and R2-8, which the owner deferred from 0.28.0). No computed
+  model number and no published hash changes: version 4 still hashes to `5f1f2e35…`,
+  and the golden outputs are unchanged.
+  - **A model file cannot hide a change from its hash (R2-2).** A style that lists a
+    descriptor twice is refused wherever it is built (`fu.model.Style`): the hashed
+    document holds the descriptors as a mapping, so the repeat collapsed there while
+    the exposure counted it twice, giving other numbers under the same hash and run id.
+    A model file with no `config_hash` is refused, since it could not be checked; only a
+    built-in version, as built, has none.
+  - **A descriptor's definition version is in the hash (R2-7).** The model document
+    wrote the constant `"1"` for every factor, so bumping a descriptor's
+    `definition_version` left `config_hash` unchanged. A style's definition version is
+    now its descriptors': `"1"` while all are at `"1"` (every descriptor today, so every
+    document and hash is unchanged), otherwise each one's `code=version`.
+  - **A reproduction under another configuration exits 6 (R2-8),** as the runbook says,
+    for every chunk: the hash is compared before anything is computed. A later chunk
+    used to stop at the stored state's hash check with exit 3.
+  - **`cumulative_return_year` is written only for a calendar year the run holds whole
+    (R2-3).** It was compounded over the run's own sessions in each year, so a monthly
+    chunk wrote a month's return and a nightly run the day's, each labelled as the
+    year's. Any run that writes it now writes the same value; a nightly run, a monthly
+    chunk and a partial first or last year write none. Its name and shape are
+    unchanged, and fafnir needs no change.
+  - **`winsor_hit_rate_mean` is the run's mean of the judged `winsor_hit_rate` (R2-4),**
+    the style's highest descriptor, not the average of its descriptors (2 to 3 times
+    lower for Investment, Leverage, Liquidity and Residual Volatility). Nothing judges
+    it; a threshold review on the full history can now read it.
+  - **Diagnostics configuration version 4** carries the two changes and version 3's
+    thresholds. A configuration recorded before it computes both rows as before, so an
+    earlier artifact still reproduces. ADR 0008 and ADR 0009, amendments 2026-12-22;
+    ADR 0005, amendment 2026-12-22; the reproduce runbook.
+
 ## [0.28.0] - 2026-12-22
 
 - **The guards for the full history** (M9 step 3, the audit of 0.27.0, fu#67:

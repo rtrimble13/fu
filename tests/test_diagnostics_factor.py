@@ -109,7 +109,9 @@ def test_dated_rows_of_a_monthly_backfill_equal_one_run(run: RunResult, tmp_path
     keep = ["date", "scope", "name", "factor_code"]
 
     def dated(frame: pd.DataFrame) -> pd.DataFrame:
-        frame = frame[frame["date"].notna() & (frame["name"] != "cumulative_return_year")]
+        # cumulative_return_year included: from configuration version 4 it is written
+        # only for a year a run holds whole, and neither run holds one (R2-3)
+        frame = frame[frame["date"].notna()]
         return frame.sort_values(keep, na_position="first").reset_index(drop=True)
 
     a, b = dated(chunks), dated(whole)
@@ -245,11 +247,12 @@ def test_the_winsor_hit_rate_is_judged_per_style(run: RunResult) -> None:
     """ADR 0008, amendments 2026-12-20 and 2026-12-21: each style's hit rate (its
     descriptors' highest) is a row, judged by the style's own rule where there is one
     and by the general rule otherwise; the model-wide highest is still reported, and no
-    longer judged. Configuration version 3 has six styles with their own rule."""
+    longer judged. Configuration version 3 has six styles with their own rule; version 4
+    keeps them (it changed two run-level computations, ADR 0008, amendment 2026-12-22)."""
     d = _diag(run.artifact)
     per = d[d["name"] == "winsor_hit_rate"]
     assert set(per["factor_code"]) == {s.code for s in CONFIG.styles}
-    assert DEFAULT_DIAGNOSTICS.version == "3"
+    assert DEFAULT_DIAGNOSTICS.version == "4"
     own = {
         "nonlinear_size": 0.40, "dividend_yield": 0.30, "earnings_yield": 0.20,
         "profitability": 0.18, "investment": 0.18, "leverage": 0.16,

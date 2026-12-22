@@ -300,3 +300,50 @@ for half the year is a new fact, not the MGI case again.
 (the scaled mean absolute deviation, say). It would change every descriptor's rule,
 and the only descriptor that met the case in 1999 is the one with a structural zero.
 
+
+## Amendment 2026-12-22: two run-level rows corrected (diagnostics configuration version 4)
+
+Findings R2-3 and R2-4 of M9 step 3, the independent audit of 0.27.0 (fu#67), deferred
+by the owner from 0.28.0 to 0.29.0. Both are reporting statistics: no model number, no
+model hash and no threshold changes.
+
+1. **`cumulative_return_year` is written only for a year the run holds whole** (R2-3).
+   It was compounded over the run's own sessions in each calendar year and dated the
+   year's last session in the run. Every other dated row is a per-session statistic
+   that chunking leaves unchanged (decision 2 of the 2026-12-03 amendment: a statistic
+   of the whole run has a null date). This one was not: monthly chunks wrote one row a
+   month, each labelled as the year's (-0.0073, -0.3089 and +0.0358 where one run gives
+   -0.2895 on the golden fixture), and a nightly run wrote the day's return every
+   night. The row keeps its name and shape (scope `return`, per factor, dated the
+   year's last session, as fafnir's `factor.diagnostic` takes it), and is now the
+   factor's return compounded over the calendar year, written only when the run holds
+   every session of that year in the model's life: from the year's first session (or
+   the model's first) to its last, known from the exchange calendar's sessions before
+   and after the run (`fu.run._whole_years`). Any run that writes it writes the same
+   value, so the dated rows of a chunked history equal one run's. A nightly run, a
+   monthly chunk and a run's partial first or last year write none. The full history in
+   yearly chunks writes one row per factor for every year from 1999, except a final
+   year still open. A null-dated whole-run row was rejected: fafnir's key (run, model,
+   date, scope, name, factor) admits one undated row per name and factor, so a run of
+   several years could not hold one per year without a name per year. Neither choice
+   needs a change in fafnir: its loader takes any well-formed name, dated or not.
+2. **`winsor_hit_rate_mean` is the run's mean of the judged row** (R2-4). The run-level
+   row averaged a style's descriptors on each date, while the per-date
+   `winsor_hit_rate` the thresholds judge takes the highest (decision 2 of the
+   2026-12-20 amendment). For a style of several descriptors the run-level figure sat
+   below the mean of the judged row, by a factor of 2 for Investment and Leverage, 3 for
+   Liquidity and Residual Volatility and 1.1 for Earnings Yield on the golden fixture:
+   the error the 2026-12-21 amendment corrected when it reset three thresholds. A
+   review of the thresholds on the full history can now read the run-level row. It is
+   the mean over the run's dates of `winsor_hit_rate`, written whether or not the
+   configuration judges the per-date row; for a style of one descriptor it is
+   unchanged. Nothing judges it: there is no rule for it, and fafnir reads no
+   diagnostic by name (its breaches are the `breached` flags fu writes).
+3. **Diagnostics configuration version 4** has version 3's rules and settings, and
+   computes both rows as above. A configuration recorded under an earlier version
+   (`DiagnosticsConfig.since`) computes them as before, so an artifact written before
+   0.29.0 (version 4's 1999 pilot, the nightly runs) reproduces under its recorded
+   configuration with the rows it had (`fu run reproduce`), as the 2026-12-20
+   amendment's item 4 did for the per-style rows. Those artifacts' rows stay as loaded:
+   their `cumulative_return_year` values and their run-level hit rates are the old
+   computations, and are not to be read as the corrected ones.

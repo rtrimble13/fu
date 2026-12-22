@@ -567,7 +567,7 @@ def test_runs_with_a_model_file_rebuild_too(
 
 
 def test_styles_survive_a_round_trip_through_a_model_file(tmp_path: Path) -> None:
-    from fu.library import ModelFile, load_model_file
+    from fu.library import ModelFile, load_model_file, model_hash
 
     config = replace(
         US_EQUITY_V1,
@@ -575,7 +575,8 @@ def test_styles_survive_a_round_trip_through_a_model_file(tmp_path: Path) -> Non
         styles=US_EQUITY_V1.styles[:3] + (Style("value", (("book_to_price", 1.0),)),),
     )
     path = tmp_path / "m.json"
-    ModelFile(config).write(path)
+    # a model file records its hash: one without is refused (the audit before M9, R2-2)
+    ModelFile(config, config_hash=model_hash(config, *maps())).write(path)
     assert load_model_file(path).config == config
 
 

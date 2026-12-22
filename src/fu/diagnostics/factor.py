@@ -36,7 +36,9 @@ Exposure, per run, per style: ``estu_skew_mean``, ``estu_kurtosis_mean`` (excess
 ``exposure_autocorrelation_mean`` (each session's cross-sectional correlation with the
 previous session's, on names in both), ``exposure_turnover_mean`` (the mean absolute
 change of a name's exposure from the previous session), ``vif_mean``,
-``max_abs_correlation_mean`` (with any other style) and ``winsor_hit_rate_mean``.
+``max_abs_correlation_mean`` (with any other style) and ``winsor_hit_rate_mean`` (the
+run's mean of ``winsor_hit_rate``, the style's highest descriptor, from configuration
+version 4; before it, the mean over the style's descriptors).
 
 Return, per date, model-wide: ``share_abs_t_gt_2``, ``bp_p_value`` (Koenker's
 Breusch-Pagan on the regression's residuals), ``max_cooks_distance``,
@@ -47,9 +49,14 @@ shares derived from the regression weights rather than taken from the estimator)
 portfolio's exposure to the constrained factors, against 1 to its own and 0 to the
 others; a consistency check of the estimator's algebra, which an independent solve in
 the tests guards). Return, per run, per factor: ``t_abs_gt_2_share``, ``volatility_annualized``,
-``return_autocorrelation``, ``ljung_box_p_value``, ``cumulative_return``; and per
-factor and calendar year, ``cumulative_return_year`` dated the year's last session in
-the run. Return, per run, model-wide: ``sessions_estimated``, ``r2_mean``,
+``return_autocorrelation``, ``ljung_box_p_value``, ``cumulative_return``. Return, per
+factor and calendar year: ``cumulative_return_year``, the factor's return compounded
+over the year, dated the year's last session. From configuration version 4 it is
+written only for a year the run holds whole, from its first session (or the model's
+first) to its last, so that a dated row never depends on where runs start and stop; a
+daily run, a monthly chunk and a run's partial first or last year write none. Before
+version 4 it was written for every year the run touched, over the run's own sessions.
+Return, per run, model-wide: ``sessions_estimated``, ``r2_mean``,
 ``adj_r2_mean``, ``condition_number_max``, ``bp_reject_share`` (days with a
 Breusch-Pagan p-value below 0.01) and ``index_consistency_max_error`` (stored index
 levels against the stored factor returns).
@@ -155,7 +162,12 @@ BIAS_NAMES = (
 class DiagnosticsConfig:
     """The diagnostics' settings and thresholds, versioned (module docstring)."""
 
-    version: str = "3"
+    #: Version 4 changes two run-level computations, not a threshold (ADR 0008,
+    #: amendment 2026-12-22): ``winsor_hit_rate_mean`` is the run's mean of the judged
+    #: per-date ``winsor_hit_rate``, and ``cumulative_return_year`` is written only for
+    #: a calendar year the run holds whole. A configuration recorded before it keeps
+    #: the earlier computations, so its artifact reproduces (:meth:`since`).
+    version: str = "4"
     rules: tuple[Rule, ...] = DEFAULT_RULES
     #: A bias statistic is judged only on this many observations or more.
     bias_min_observations: int = 60
@@ -182,6 +194,16 @@ class DiagnosticsConfig:
                 elif factor_code is not None and r.factor_code == factor_code:
                     return r
         return general
+
+    def since(self, version: int) -> bool:
+        """Whether this configuration is ``version`` or later: what it computes, not
+        only what it flags, changed in versions 2 and 4."""
+        try:
+            return int(self.version) >= version
+        except ValueError as exc:
+            raise ValueError(
+                f"diagnostics configuration version {self.version!r} is not a number"
+            ) from exc
 
     def has_rule(self, scope: str, name: str) -> bool:
         return any(r.scope == scope and r.name == name for r in self.rules)
@@ -387,6 +409,9 @@ class RunDiagnostics:
     style_codes: tuple[str, ...]
     industry_codes: tuple[str, ...]  # position order of the model industries
     style_descriptors: dict[str, tuple[str, ...]]
+    #: The calendar years the run holds every session of (``fu.run._whole_years``);
+    #: from version 4, the only years ``cumulative_return_year`` is written for.
+    whole_years: tuple[int, ...] = ()
     _rows: list[DiagnosticRow] = field(default_factory=list)
     _prev_estu_count: int | None = None
     _prev_exposures: dict[int, FloatArray] | None = None
@@ -484,12 +509,16 @@ class RunDiagnostics:
                 max_sd = max(max_sd, abs(sd - 1.0))
                 self._style_mean["estu_skew_mean"][style].add(skew)
                 self._style_mean["estu_kurtosis_mean"][style].add(kurt)
-            descriptors = self.style_descriptors.get(style, ())
-            hits = [winsor_hits[d] for d in descriptors if d in winsor_hits]
-            if hits and len(ids):
-                self._style_mean["winsor_hit_rate_mean"][style].add(
-                    sum(hits) / (len(hits) * len(ids))
-                )
+            if not self.config.since(4):
+                # Before version 4 the run-level row averaged the style's descriptors,
+                # while the judged per-date row takes the highest (the audit before
+                # M9, R2-4). Kept so that an artifact recorded under it reproduces.
+                descriptors = self.style_descriptors.get(style, ())
+                hits = [winsor_hits[d] for d in descriptors if d in winsor_hits]
+                if hits and len(ids):
+                    self._style_mean["winsor_hit_rate_mean"][style].add(
+                        sum(hits) / (len(hits) * len(ids))
+                    )
         if have_moments:
             self._add(day, "exposure", "max_abs_estu_cap_mean", max_mean)
             self._add(day, "exposure", "max_abs_estu_std_dev", max_sd)
@@ -500,6 +529,10 @@ class RunDiagnostics:
             ]
             if clipped and len(ids):
                 per_style[style] = max(clipped) / len(ids)
+                if self.config.since(4):
+                    # The run's mean of the row the thresholds judge (ADR 0008,
+                    # amendments 2026-12-21 and 2026-12-22).
+                    self._style_mean["winsor_hit_rate_mean"][style].add(per_style[style])
         if per_style:
             self._add(day, "exposure", "max_winsor_hit_rate", max(per_style.values()))
             # Per style only where the configuration judges it, so an artifact written
@@ -737,7 +770,13 @@ class RunDiagnostics:
             years: dict[int, list[tuple[date, float]]] = {}
             for day, value, _ in series:
                 years.setdefault(day.year, []).append((day, value))
-            for items in years.values():
+            whole_only = self.config.since(4)
+            for year, items in years.items():
+                if whole_only and year not in self.whole_years:
+                    # A year the run holds only part of: its sessions' compounded
+                    # return is not the year's, and would change with where runs
+                    # start and stop (the audit before M9, R2-3).
+                    continue
                 last = max(d for d, _ in items)
                 cum = float(np.prod([1.0 + v for _, v in items]) - 1.0)
                 self._add(last, "return", "cumulative_return_year", cum, code)

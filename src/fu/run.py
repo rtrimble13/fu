@@ -47,6 +47,7 @@ import pandas as pd
 import pyarrow as pa
 
 from fu import __version__, memory
+from fu import descriptors as desc
 from fu import state as state_store
 from fu.artifacts.manifest import model_path_token
 from fu.artifacts.registry import canonical_json, config_hash, registry_schema
@@ -59,7 +60,7 @@ from fu.estimation import CrossSection, FactorSpec, estimate_day, model_factors
 from fu.exposures import build_exposures
 from fu.indices import METHOD, IndexState
 from fu.industries import IndustryMap, SicMap
-from fu.model import ModelConfig
+from fu.model import ModelConfig, Style
 from fu.risk import FactorRiskState, SpecificRiskState, decay, pack_upper, specific_risk
 from fu.stages import stage
 from fu.universe import EstuState
@@ -68,6 +69,9 @@ from fu.universe import EstuState
 RUN_NAMESPACE = uuid.UUID("5d3f6f6c-3b5e-4b8e-9a0e-2f6a1c7d4e10")
 #: Calendar days searched for the session before a run's first.
 _CALENDAR_LOOKBACK = 20
+#: The definition version of the market and industry factors, whose definitions are
+#: fu's estimation and industry rules; a style's is its descriptors'
+#: (:func:`style_definition_version`).
 DEFINITION_VERSION = "1"
 
 
@@ -149,6 +153,25 @@ def bind_maps(config: ModelConfig, sic_map: SicMap, industry_map: IndustryMap) -
     return replace(config, sic_map_sha256=sic_map.sha256, industry_map_sha256=ind_sha)
 
 
+def style_definition_version(style: Style) -> str:
+    """A style factor's definition version, from its descriptors' (the audit before M9, R2-7).
+
+    ``"1"`` while every descriptor is at version ``"1"``, which keeps every model
+    document, and so every ``config_hash``, written before this rule. Otherwise each
+    descriptor's ``code=version``, in the style's order: a bumped descriptor changes its
+    style's document and so the model's hash, as ADR 0005 says it must.
+    """
+    versions = []
+    for code, _ in style.descriptors:
+        try:
+            versions.append((code, desc.definition_version(code)))
+        except KeyError as exc:
+            raise InputError(f"style {style.code}: {exc.args[0]}") from exc
+    if all(v == "1" for _, v in versions):
+        return "1"
+    return ",".join(f"{c}={v}" for c, v in versions)
+
+
 def model_entry(
     config: ModelConfig, factors: tuple[FactorSpec, ...], status: str = "draft"
 ) -> dict[str, Any]:
@@ -169,6 +192,7 @@ def model_entry(
         }
         if f.role == "style":
             style = config.style(f.code)
+            entry["definition_version"] = style_definition_version(style)
             entry["orthogonalize_against"] = list(style.orthogonalize_against)
             entry["descriptor_weights"] = {c: w for c, w in style.descriptors}
         entries.append(entry)
@@ -218,8 +242,10 @@ def registry_document(
     families = {"market": "market", "industry": "industry", "style": "style"}
     rows: list[dict[str, Any]] = []
     for f in factors:
+        definition_version = DEFINITION_VERSION
         if f.role == "style":
             style = config.style(f.code)
+            definition_version = style_definition_version(style)
             reads = ["panel_prices", "rates", "panel_universe", "panel_filings"]
             if any(c in _FUNDAMENTAL for c, _ in style.descriptors):
                 reads.append("panel_statements")
@@ -242,7 +268,7 @@ def registry_document(
                 "description": description,
                 "factor_family": families[f.role],
                 "definition_ref": ref,
-                "definition_version": DEFINITION_VERSION,
+                "definition_version": definition_version,
                 "inputs": {"reads": reads},
                 "lookback_sessions": None,
                 "first_observed_date": None,
@@ -303,8 +329,10 @@ def _to_date(day: np.datetime64) -> date:
     return date.fromisoformat(str(day))
 
 
-def _engine_end(source: Source, run_sessions: np.ndarray, lineage: list[dict[str, Any]]) -> date:
-    """How far the exposure engine may take the calendar as known.
+def _engine_end(
+    source: Source, run_sessions: np.ndarray, lineage: list[dict[str, Any]]
+) -> tuple[date, date | None]:
+    """How far the exposure engine may take the calendar as known, and the next session.
 
     The ESTU is reviewed on the last session of each month, and the engine knows a
     session is a month's last only once its range reaches the month's last calendar
@@ -315,6 +343,9 @@ def _engine_end(source: Source, run_sessions: np.ndarray, lineage: list[dict[str
     price, and no statement or classification usable at the run's sessions, is added:
     the calendar is published in advance, and the point-in-time test holds every output
     at the run's sessions to the data known then.
+
+    The next session (None when the calendar is not known that far) also tells whether
+    the run's last session closes its year (:class:`fu.diagnostics.factor.RunDiagnostics`).
     """
     last = _to_date(run_sessions[-1])
     upcoming, block = _sessions(
@@ -322,12 +353,33 @@ def _engine_end(source: Source, run_sessions: np.ndarray, lineage: list[dict[str
     )
     lineage.append(block)
     if len(upcoming) == 0:
-        return last  # the calendar is not known further: the month stays open
+        return last, None  # the calendar is not known further: the month stays open
     nxt = _to_date(upcoming[0])
     if (nxt.year, nxt.month) == (last.year, last.month):
-        return last
+        return last, nxt
     following = date(last.year + (last.month == 12), last.month % 12 + 1, 1)
-    return following - timedelta(days=1)
+    return following - timedelta(days=1), nxt
+
+
+def _whole_years(
+    first: date, last: date, before: date | None, after: date | None
+) -> tuple[int, ...]:
+    """The calendar years every session of which, in the model's life, the run holds.
+
+    A year opens in the run when the session before the run's first (``before``; None
+    when the run starts the model) is in an earlier year, and closes in it when the
+    session after its last (``after``; None when the calendar is not known that far) is
+    in a later one. Years between the run's first and last are whole. A per-year
+    statistic computed only over these years is the same whatever the chunking (the
+    audit before M9, R2-3).
+    """
+    opens = before is None or before.year < first.year
+    closes = after is not None and after.year > last.year
+    return tuple(
+        y
+        for y in range(first.year, last.year + 1)
+        if (y > first.year or opens) and (y < last.year or closes)
+    )
 
 
 def _fingerprint(block: dict[str, Any]) -> dict[str, Any]:
@@ -540,7 +592,7 @@ def _compute_run(
         # read, and duk refuses one that ends before it starts.
         earlier = np.array([], dtype="datetime64[D]")
     starts_model = len(earlier) == 0
-    engine_end = _engine_end(source, run_sessions, lineage)
+    engine_end, next_session = _engine_end(source, run_sessions, lineage)
 
     lam_f = decay(config.factor_cov_half_life)
     lam_s = decay(config.specific_half_life)
@@ -589,6 +641,12 @@ def _compute_run(
         style_codes,
         tuple(industry_codes),
         {s.code: tuple(c for c, _ in s.descriptors) for s in config.styles},
+        whole_years=_whole_years(
+            first_session,
+            _to_date(run_sessions[-1]),
+            None if starts_model else _to_date(earlier[-1]),
+            next_session,
+        ),
     )
     # The forecasts at the previous close, which today's returns are judged against.
     prev_cov = None

@@ -194,3 +194,44 @@ export version 1 as published, and M9's pilot could not load (found 2026-12-19, 
 - On the run commands, `--model-file us_equity_v1@1` computes what the default
   computes. The plain export is unchanged, so fafnir's nightly identity check (name,
   version and hash) reads the same either way.
+
+## Amendment 2026-12-22: what a model version's hash must cover (the audit before M9)
+
+Findings R2-2, R2-7 and R2-8 of M9 step 3, the independent audit of 0.27.0 (fu#67),
+deferred by the owner from 0.28.0 to 0.29.0. Decision 2 says fu refuses a published
+version whose configuration no longer hashes to the recorded value; the audit found
+three ways around it. None changes a computed number or a published hash: version 4
+still hashes to `5f1f2e35…`, and versions 2 and 3 to theirs.
+
+1. **A style lists each descriptor once** (R2-2). The model document holds a style's
+   descriptors as a mapping (fafnir's `descriptor_weights`), so a descriptor listed
+   twice collapsed to one entry there while the exposure added it twice: a hand-edited
+   file with Earnings Yield as `cash_flow_to_price` 0.25, `earnings_to_price` 0.75,
+   `cash_flow_to_price` 0.25 hashed as version 4 and moved its factor returns by up to
+   0.6% a day under version 4's run ids. `fu model new` already refused it; now
+   `fu.model.Style` itself does, so no route (a model file, `config_from_dict`, the API)
+   builds such a configuration.
+2. **A model file records its hash** (R2-2). A file with `config_hash` null was not
+   checked at all, so any edit ran under the version's name. `load_model_file` refuses
+   it, and `check_model_hash` passes an unhashed model only when it is a built-in
+   version exactly as built (`resolve_model` gives those no file and no recorded hash).
+3. **A descriptor's definition version is in the hash** (R2-7). ADR 0005 and
+   `fu.descriptors` say a changed definition changes the descriptor's
+   `definition_version`, but the model document wrote the constant `"1"` for every
+   factor, so a bumped descriptor left `config_hash` unchanged. A style factor's
+   `definition_version` in the document (and in its registry row) is now its
+   descriptors': `"1"` while every one is at `"1"`, otherwise each descriptor's
+   `code=version` in the style's order (`fu.run.style_definition_version`). Every
+   descriptor is at `"1"` today, so every document, and every published hash, is
+   byte for byte what it was. A descriptor whose definition fu does not know (its
+   research module not loaded) is refused, never given a version. The market and
+   industry factors stay at `"1"`: their definitions are fu's estimation and industry
+   rules, and the industry map is hashed in the configuration. New descriptor codes
+   (`stom_adj`, `dividend_to_price_capped`) remain the way a changed definition has been
+   made so far; a bumped version is now an equally safe one.
+4. **A reproduction under another configuration is a mismatch** (R2-8). `fu run
+   reproduce` compared the configuration's hash only after recomputing, and a run that
+   starts from stored state stopped before that, at the state's hash check (exit 3).
+   The hash is now compared first, before anything is computed, and another
+   configuration is reported as a mismatch (exit 6) for every chunk, as the reproduce
+   runbook says.
