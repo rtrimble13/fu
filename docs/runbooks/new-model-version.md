@@ -89,6 +89,27 @@ when the published registry file is synced; promotion to production is
 `fafnir factor promote`, level B: the owner authorizes it and the host agent runs it
 ([host hand-off](../../.claude/skills/add-factor/references/host-handoff.md)).
 
+## Backfill a published version, and resume it
+
+A version's history is one `fu backfill` (on the host, `fu-host backfill-history`, level
+B) in year chunks, each starting from the state the chunk before it stored:
+
+```bash
+fu --format json backfill --model-file models/us_equity_v1-4.json --from 1999-01-04 \
+   --to D --chunk year --dsn "$DSN" --sic-map ... --industry-map ... \
+   --state-dir STATE --out RUNS
+```
+
+- **To resume, run the same command again.** A chunk whose state and artifact are
+  stored is reported `already_done`; the first one missing is computed. A chunk killed
+  without its handlers (an OOM kill under `MemoryMax`, SIGKILL) leaves a
+  `.run-<uuid>.partial` directory in `RUNS`; the next run removes it, and never one a
+  running backfill holds (ADR 0006, amendment 2026-12-22, item 2).
+- **One configuration per `STATE` and `RUNS`.** A state or artifact written for another
+  configuration under the same name and version is refused (exit 3), never reported
+  as this one's history (item 1). Use new directories for another configuration.
+- **A clean, tagged checkout.** `--allow-dirty` is refused for a backfill (item 3).
+
 ## Index levels
 
 Index levels are chained by the runs themselves. `fu index rebuild` rechains them from

@@ -139,7 +139,6 @@ def test_the_cli_flag_logs_to_stderr_and_leaves_stdout_one_json_object(
             str(tmp_path / "state"),
             "--out",
             str(tmp_path / "out"),
-            "--allow-dirty",
         ]
     )
     captured = capsys.readouterr()

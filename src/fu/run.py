@@ -74,21 +74,9 @@ DEFINITION_VERSION = "1"
 # ---------------------------------------------------------------------------
 # Code version, model identity, the registry file
 # ---------------------------------------------------------------------------
-def code_version(allow_dirty: bool = False) -> tuple[str, str]:
-    """fu's version and the full commit it runs from.
-
-    A run must name the exact code that produced it (CLAUDE.md, invariant 4). The commit
-    is read from the checkout fu is installed from, or from ``FU_GIT_SHA`` where there is
-    no checkout. A checkout with uncommitted changes is refused unless ``allow_dirty``:
-    its commit would not describe the code that ran.
-    """
-    import os
-
-    env = os.environ.get("FU_GIT_SHA", "").strip()
-    if env:
-        if len(env) != 40 or any(c not in "0123456789abcdef" for c in env):
-            raise FuError("FU_GIT_SHA must be a full 40-character lower-case commit")
-        return __version__, env
+def _checkout_state() -> tuple[str, bool] | None:
+    """The commit of the checkout fu runs from and whether it has uncommitted changes;
+    None when fu is not running from a git checkout."""
     here = Path(__file__).resolve().parent
     try:
         sha = subprocess.run(
@@ -103,10 +91,39 @@ def code_version(allow_dirty: bool = False) -> tuple[str, str]:
             capture_output=True,
             text=True,
         ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError) as exc:
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return sha, bool(dirty)
+
+
+def code_version(allow_dirty: bool = False) -> tuple[str, str]:
+    """fu's version and the full commit it runs from.
+
+    A run must name the exact code that produced it (CLAUDE.md, invariant 4). The commit
+    is read from the checkout fu is installed from, or from ``FU_GIT_SHA`` where there is
+    no checkout. A checkout with uncommitted changes is refused unless ``allow_dirty``
+    (research only, :func:`compute_run`): its commit would not describe the code that
+    ran. ``FU_GIT_SHA`` beside a checkout must name the checkout's commit, and the
+    checkout is held to the same rule (the audit before M9, R2-6).
+    """
+    import os
+
+    env = os.environ.get("FU_GIT_SHA", "").strip()
+    if env and (len(env) != 40 or any(c not in "0123456789abcdef" for c in env)):
+        raise FuError("FU_GIT_SHA must be a full 40-character lower-case commit")
+    checkout = _checkout_state()
+    if checkout is None:
+        if env:
+            return __version__, env
         raise FuError(
             "cannot tell which commit fu is running: install from a git checkout or set FU_GIT_SHA"
-        ) from exc
+        )
+    sha, dirty = checkout
+    if env and env != sha:
+        raise FuError(
+            f"FU_GIT_SHA names {env}, but fu runs from a checkout at {sha}: the manifest "
+            "would name code that did not run; unset it, or check out that commit"
+        )
     if dirty and not allow_dirty:
         raise FuError(
             "fu's checkout has uncommitted changes, so its commit does not describe the "
@@ -482,6 +499,16 @@ def _compute_run(
     """:func:`compute_run`, inside its ``run`` stage (:mod:`fu.stages`)."""
     if run_type not in ("daily", "backfill", "research"):
         raise InputError(f"run type {run_type!r}: expected daily, backfill or research")
+    if allow_dirty and run_type != "research" and write_state:
+        # ADR 0006, amendment 2026-12-03, item 3: a published daily or backfill run
+        # names its commit, and the manifest has no way to say the tree was dirty
+        # (the audit before M9, R2-6). A reproduction (write_state=False) publishes
+        # nothing and may still run from a dirty tree.
+        raise InputError(
+            f"--allow-dirty is for research runs only, not a {run_type} run: its "
+            "manifest names a commit, which a checkout with uncommitted changes does "
+            "not describe; commit the changes, or run it as research"
+        )
     started = datetime.now(UTC)
     fu_version, git_sha = code_version(allow_dirty)
     config = bind_maps(config, sic_map, industry_map)
@@ -1237,12 +1264,21 @@ def backfill(
     Each chunk starts from the state the chunk before it stored, so the chunks equal one
     long run. A chunk whose end state is stored and whose artifact is published is
     skipped, which makes an interrupted backfill resumable and a repeated one a no-op.
+    A stored state or artifact of another configuration under the same name and
+    version is refused, never reported as this configuration's history (the audit
+    before M9, R2-1).
     """
+    if allow_dirty:
+        raise InputError(
+            "--allow-dirty is for research runs only, not a backfill: its manifests name "
+            "a commit, which a checkout with uncommitted changes does not describe"
+        )
     sessions, _ = _sessions(source, date_from, date_to)
     if len(sessions) == 0:
         raise InputError(f"no sessions between {date_from} and {date_to}")
     bound = bind_maps(config, sic_map, industry_map)
     key = model_path_token(bound.name, bound.version)
+    want = model_entry(bound, model_factors(bound, industry_map.industries))["config_hash"]
     groups: dict[tuple[int, ...], list[np.datetime64]] = {}
     for s in sessions:
         groups.setdefault(_chunk_key(s, chunk), []).append(s)
@@ -1251,7 +1287,22 @@ def backfill(
         first, last = _to_date(days[0]), _to_date(days[-1])
         if state_store.exists(state_dir, key, last):
             held, _ = state_store.load(state_dir, key, last)
-            if (Path(out_dir) / held.produced_by / "manifest.json").exists():
+            if held.config_hash != want:
+                raise InputError(
+                    f"the state as of {last} in {state_dir} was written for configuration "
+                    f"{held.config_hash}, not this one ({want}), under the same name and "
+                    f"version {key}: use another --state-dir and --out, or the "
+                    "configuration that wrote them"
+                )
+            manifest_path = Path(out_dir) / held.produced_by / "manifest.json"
+            if manifest_path.exists():
+                published = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if (published.get("model") or {}).get("config_hash") != want:
+                    raise InputError(
+                        f"the run {held.produced_by} in {out_dir} was computed for "
+                        "another configuration than this one "
+                        f"({want}) under {key}: use another --out"
+                    )
                 report.append(
                     {
                         "date_from": first.isoformat(),

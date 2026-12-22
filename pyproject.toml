@@ -61,6 +61,9 @@ files = ["src/fu"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "real_checkout: the test sees fu's real checkout state, not tests/conftest.py's clean one",
+]
 
 [[tool.mypy.overrides]]
 # pyarrow, pandas and scipy ship no type information; duk and fafnir are installed

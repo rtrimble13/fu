@@ -205,3 +205,12 @@ R-IDs: R1, R6.
    any run, and it is listed in the methodology's known limitations (section 12). The
    leakage test cannot catch it, because the map is an input, not something the engine
    reads by date.
+
+## Amendment 2026-12-22: a review date with no ESTU cap fails the coverage gate
+
+The audit before M9 (fu#67, finding R1-3) found that the M0b gate of the 2026-12-13
+amendment, item 3, passed a review date whose ESTU held no cap: the share was NaN, and
+`NaN < share` is false. Such a date now fails the gate, and is reported as the lowest
+with a share of `null` (0.28.0). The gate that passed on the host on 2026-12-16 had no
+such date (its lowest share was 0.99876), so its result stands.
+

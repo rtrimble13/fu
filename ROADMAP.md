@@ -45,7 +45,7 @@ end of this file. It changes none of the milestones below.
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
 | Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | all findings closed in 0.7.0 |
-| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-21): 2025 inside the cap (#45); versions 1 and 2's 1999 pilots reviewed; version 3 published and its 1999 pilot loaded 2026-12-21 (#61); next its review, then step 3, the audit, and step 4, the full history |
+| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-22): version 4 published and its 1999 pilot reviewed; step 3's audit done (fu#67), its guards in 0.28.0; step 4, the full history, waits for the repair of FMP's pre-cutover prices in fafnir |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | built, 0.8.0; the end-to-end run on a real factor is open |
 | M12 | Documentation and handover (fu's part) | all | not started |
 
@@ -371,8 +371,18 @@ French correlations unchanged or better (HML 0.231). Leverage's new threshold (0
 is the thin one, 1.7 points above 1999's highest daily rate. The owner decided to take
 version 4 forward.
 
-Next: step 3 (the audit) on version 4, the 1999 dividends over 10% of the price with no
-ex-date drop classified, then step 4 (the full history, level B).
+**Step 3, the audit of 0.27.0 (2026-12-21, fu#67).** Two fresh reviewers and a verifier:
+no critical or major finding, eleven minor, none changing the full history's numbers as
+it will be run. R1-1 and R1-2 are recorded (ADR 0004, amendment 2026-12-21: version 1's
+census stands for versions 2 to 4). The owner chose the guards for the long run before
+step 4: R2-1, R2-5, R2-6 and R1-3 in 0.28.0 (ADR 0006 and ADR 0004, amendments
+2026-12-22); R2-2, R2-3, R2-4, R2-7 and R2-8 follow in a later release. The 1999
+dividends over 10% of the price with no ex-date drop were classified and the misdated
+and spurious ones repaired in fafnir (2026-12-21).
+
+Next: 0.28.0 deployed, and the owner's decision that the step 3 findings are closed;
+step 4 (the full history, level B) waits for the repair of FMP's pre-cutover price
+history in fafnir (the owner, 2026-12-22).
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 
