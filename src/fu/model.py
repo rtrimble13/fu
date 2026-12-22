@@ -112,6 +112,17 @@ class Style:
     descriptors: tuple[tuple[str, float], ...]
     orthogonalize_against: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        # The model document holds a style's descriptors as a mapping, so a repeat would
+        # collapse there while the exposure counts it twice: two configurations with
+        # different numbers under one config_hash (the audit before M9, R2-2).
+        codes = [c for c, _ in self.descriptors]
+        repeated = sorted({c for c in codes if codes.count(c) > 1})
+        if repeated:
+            raise ValueError(
+                f"style {self.code} lists descriptor(s) {', '.join(repeated)} more than once"
+            )
+
 
 @dataclass(frozen=True)
 class ModelConfig:

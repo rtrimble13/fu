@@ -9,9 +9,11 @@ fu --format json run reproduce RUN_DIR/manifest.json --dsn "$DSN" \
 ```
 
 - The model is the built-in one unless the run was of a version `fu model new` made:
-  then give its model file (a model file edited since is refused before anything is
-  computed). A configuration that does not hash to the manifest's `config_hash` is
-  reported as a mismatch, never compared as if it were the same model.
+  then give its model file (a model file edited since, or one with no `config_hash`, is
+  refused before anything is computed). A configuration that does not hash to the
+  manifest's `config_hash` is reported as a mismatch (exit 6) before anything is
+  computed, for a later chunk as for the first, never compared as if it were the same
+  model.
 - Exit 0: identical. Exit 6: a mismatch, listed in the JSON; the usual cause is source
   data revised since the run (the lineage blocks say which reads moved).
 - A run that did not start on the model's first session needs the state the run before

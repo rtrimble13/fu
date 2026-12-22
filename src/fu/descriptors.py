@@ -520,3 +520,19 @@ def share_issuance(ctx: Context) -> np.ndarray:
 #: Descriptors the exposure pipeline derives from another style's exposure (ADR 0005,
 #: amendment 2026-12-03): Nonlinear Size is the cube of the standardized Size exposure.
 DERIVED = {"size_cubed": "size"}
+#: The definition version of each derived descriptor, as :class:`Descriptor` holds one
+#: for a registered descriptor. Changing how one is derived changes it.
+DERIVED_DEFINITION_VERSION = {"size_cubed": "1"}
+
+
+def definition_version(code: str) -> str:
+    """The definition version of a registered or derived descriptor.
+
+    A descriptor not registered (its research module not loaded) has no known version,
+    and is refused rather than given one: the version is part of the model's hash.
+    """
+    if code in REGISTRY:
+        return REGISTRY[code].definition_version
+    if code in DERIVED_DEFINITION_VERSION:
+        return DERIVED_DEFINITION_VERSION[code]
+    raise KeyError(f"descriptor {code} is not registered: load the module that defines it")

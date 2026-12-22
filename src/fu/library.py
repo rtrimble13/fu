@@ -436,6 +436,15 @@ def load_model_file(path: str | Path) -> ModelFile:
         raise InputError(f"{p}: not a model file (model_file_version {MODEL_FILE_VERSION})")
     if data.get("status") not in ("draft", "published"):
         raise InputError(f"{p}: status must be draft or published")
+    held_hash = data.get("config_hash")
+    if not isinstance(held_hash, str) or not held_hash:
+        # A file with no recorded hash could not be checked, so any edit to it would
+        # run under the version's name (the audit before M9, R2-2). fu model new
+        # always records one; a built-in model is not a file.
+        raise InputError(
+            f"{p}: no config_hash: a model file records the hash it was written with, "
+            "so that an edited file is refused (fu model new writes it)"
+        )
     config = config_from_dict(data["config"])
     module_paths = {
         m: str((p.parent / rel).resolve()) for m, rel in (data.get("module_paths") or {}).items()
@@ -456,7 +465,7 @@ def load_model_file(path: str | Path) -> ModelFile:
         factor_status=dict(data.get("factor_status") or {}),
         factor_rows=dict(data.get("factor_rows") or {}),
         module_paths=module_paths,
-        config_hash=data.get("config_hash"),
+        config_hash=held_hash,
     )
 
 
@@ -467,7 +476,15 @@ def check_model_hash(held: ModelFile, sic_map: Any, industry_map: Any) -> str:
     is not the model version it names (ADR 0009, decision 2).
     """
     found = model_hash(held.config, sic_map, industry_map)
-    if held.config_hash is not None and found != held.config_hash:
+    if held.config_hash is None:
+        # Only a built-in model has no recorded hash (resolve_model), and only as built.
+        if BUILTIN.get(held.key) != held.config:
+            raise InputError(
+                f"{held.config.name} version {held.config.version} records no config_hash "
+                "and is not a built-in model: it cannot be checked, so it is refused"
+            )
+        return found
+    if found != held.config_hash:
         raise InputError(
             f"{held.config.name} version {held.config.version} hashes to {found[:12]}, "
             f"not the {held.config_hash[:12]} it was written with: the file was edited. "
