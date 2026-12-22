@@ -14,7 +14,11 @@ A run's artifact is one directory named by its ``run_id``::
 
 Everything is written under a ``.partial`` directory beside the final one and renamed
 into place only once the manifest has validated, so a reader never sees half an
-artifact. Security-level tables arrive chunk by chunk as part files; :meth:`finish`
+artifact. A writer holds an exclusive lock on ``.<run_id>.partial.lock`` while its
+partial exists; a new writer removes every ``.run-*.partial`` in the same directory
+whose lock no live process holds: a run killed without its handlers (SIGKILL, an OOM
+kill) leaves its partial, and the lock dies with the process (the audit before M9,
+R2-5). Security-level tables arrive chunk by chunk as part files; :meth:`finish`
 joins each dataset-year, sorts it by ``security_id`` then ``date`` (fafnir ADR 0024 §2),
 writes it zstd-compressed and deletes the parts, so memory follows one year of one
 dataset, not the run.
@@ -25,13 +29,15 @@ bytes. Only ``manifest.json`` carries wall-clock times and the host.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import os
 import shutil
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -62,6 +68,72 @@ def write_parquet(table: pa.Table, path: Path) -> None:
     )
 
 
+PARTIAL_GLOB = ".run-*.partial"  # only the partials this writer makes
+
+
+def _lock_path(partial: Path) -> Path:
+    return partial.with_name(f"{partial.name}.lock")
+
+
+def _hold(path: Path) -> IO[str]:
+    """An exclusive lock on ``path``, or BlockingIOError if a live process holds it.
+
+    The lock is on the file now at ``path``: if a cleaner unlinked it between the open
+    and the lock, open it again, so two holders never lock two different files.
+    """
+    while True:
+        handle = path.open("a", encoding="utf-8")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            raise
+        try:
+            same = os.stat(path).st_ino == os.fstat(handle.fileno()).st_ino
+        except FileNotFoundError:
+            same = False
+        if same:
+            return handle
+        handle.close()
+
+
+def remove_stale_partials(root: Path) -> list[Path]:
+    """Remove each ``.run-*.partial`` directory under ``root`` (not below it) whose lock
+    no live process holds, with its lock file; return what was removed.
+
+    Nothing else is touched: not a published artifact, not another program's
+    ``.partial``, not a partial a running writer holds.
+    """
+    removed: list[Path] = []
+    for partial in sorted(Path(root).glob(PARTIAL_GLOB)):
+        if not partial.is_dir() or partial.is_symlink():
+            continue
+        lock = _lock_path(partial)
+        try:
+            handle = _hold(lock)
+        except BlockingIOError:
+            continue  # a live run's
+        try:
+            shutil.rmtree(partial)
+            lock.unlink(missing_ok=True)
+            removed.append(partial)
+        finally:
+            handle.close()
+    # a lock whose partial is gone: a kill between the rename and the unlock
+    for lock in sorted(Path(root).glob(f"{PARTIAL_GLOB}.lock")):
+        if lock.with_name(lock.name[: -len(".lock")]).exists() or not lock.is_file():
+            continue
+        try:
+            handle = _hold(lock)
+        except BlockingIOError:
+            continue
+        try:
+            lock.unlink(missing_ok=True)
+        finally:
+            handle.close()
+    return removed
+
+
 @dataclass
 class ArtifactWriter:
     """Collects one run's files and publishes them as an artifact."""
@@ -71,10 +143,15 @@ class ArtifactWriter:
     model_token: str | None  # ``<name>.<version>``; None for a descriptor-only run
     _parts: dict[tuple[str, int], list[Path]] = field(default_factory=lambda: defaultdict(list))
     _counter: int = 0
+    _lock: IO[str] | None = None
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
+        self.root.mkdir(parents=True, exist_ok=True)
         self.partial = self.root / f".{self.run_id}.partial"
+        # Lock first, then create: a cleaner never sees this partial unlocked.
+        self._lock = _hold(_lock_path(self.partial))
+        remove_stale_partials(self.root)
         if self.partial.exists():
             shutil.rmtree(self.partial)  # a crashed attempt at this run; nothing published
         self.partial.mkdir(parents=True)
@@ -141,16 +218,25 @@ class ArtifactWriter:
             # The same run_id is the same inputs, code and configuration: the artifact is
             # already published. Keep it (it is immutable) and drop this copy.
             shutil.rmtree(self.partial)
+            self._release()
             existing: dict[str, Any] = json.loads(
                 (self.final / "manifest.json").read_text(encoding="utf-8")
             )
             return self.final, existing, False
         self.partial.rename(self.final)
+        self._release()
         return self.final, manifest, True
 
     def abandon(self) -> None:
         if self.partial.exists():
             shutil.rmtree(self.partial)
+        self._release()
+
+    def _release(self) -> None:
+        if self._lock is not None:
+            _lock_path(self.partial).unlink(missing_ok=True)
+            self._lock.close()  # closing the file releases the lock
+            self._lock = None
 
     def _describe(self, rel: str, dataset: str, date_from: str, date_to: str) -> dict[str, Any]:
         path = self.partial / rel

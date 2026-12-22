@@ -365,7 +365,6 @@ def test_a_monthly_backfill_equals_one_run(run: RunResult, tmp_path: Path) -> No
         tmp_path / "out",
         tmp_path / "state",
         chunk="month",
-        allow_dirty=True,
     )
     assert [c["status"] for c in report] == ["computed"] * 4
     again = backfill(
@@ -378,7 +377,6 @@ def test_a_monthly_backfill_equals_one_run(run: RunResult, tmp_path: Path) -> No
         tmp_path / "out",
         tmp_path / "state",
         chunk="month",
-        allow_dirty=True,
     )
     assert [c["status"] for c in again] == ["already_done"] * 4
     for name in ("factor_return", "regression_stat", "factor_covariance", "index_level"):
@@ -610,7 +608,6 @@ def test_compute_and_reproduce_commands(tmp_path: Path, capsys: pytest.CaptureFi
         str(cfg),
         "--state-dir",
         str(tmp_path / "state"),
-        "--allow-dirty",
     ]
     code, out = _cli(
         [
@@ -666,7 +663,6 @@ def test_compute_and_reproduce_commands(tmp_path: Path, capsys: pytest.CaptureFi
             str(bad),
             "--state-dir",
             str(tmp_path / "s2"),
-            "--allow-dirty",
         ],
         capsys,
     )

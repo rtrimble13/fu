@@ -206,25 +206,36 @@ def thin_table(counts: pd.DataFrame) -> pd.DataFrame:
 
 
 def gate(coverage: pd.DataFrame, gate_from: date, share: float = GATE_SHARE) -> dict[str, Any]:
-    """The M0b gate on the review dates from ``gate_from``: every one at ``share`` or more."""
+    """The M0b gate on the review dates from ``gate_from``: every one at ``share`` or more.
+
+    A review date whose ESTU holds no cap has no share (``None``), and it fails the
+    gate: an empty ESTU is not full coverage (the audit before M9, R1-3). Such a date
+    is the lowest, with a share of ``None``.
+    """
     judged = coverage[coverage["date"] >= gate_from.isoformat()]
     if judged.empty:
         return {"from": gate_from.isoformat(), "share": share, "dates": 0, "passed": None}
     s = judged["classified_cap_share"].astype(float)
-    worst = int(s.to_numpy().argmin())
-    below = judged[s < share]
+    missing = s.isna()
+    failing = missing | (s < share)
+    worst = int(missing.to_numpy().argmax()) if missing.any() else int(s.to_numpy().argmin())
+
+    def value(v: float) -> float | None:
+        return None if pd.isna(v) else float(v)
+
+    below = judged[failing.to_numpy()]
     return {
         "from": gate_from.isoformat(),
         "share": share,
         "dates": int(len(judged)),
-        "passed": bool(below.empty),
+        "passed": not bool(failing.any()),
         "lowest": {
             "date": judged["date"].iloc[worst],
-            "classified_cap_share": float(s.iloc[worst]),
+            "classified_cap_share": value(s.iloc[worst]),
         },
         "dates_below": [
-            {"date": d, "classified_cap_share": float(v)}
-            for d, v in zip(below["date"], below["classified_cap_share"], strict=True)
+            {"date": d, "classified_cap_share": value(v)}
+            for d, v in zip(below["date"], s[failing].to_numpy(), strict=True)
         ],
         "mean_carried_back_cap_share": float(judged["carried_back_cap_share"].astype(float).mean()),
     }

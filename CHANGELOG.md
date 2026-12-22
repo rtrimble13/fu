@@ -7,6 +7,34 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-22
+
+- **The guards for the full history** (M9 step 3, the audit of 0.27.0, fu#67:
+  findings R2-1, R2-5, R2-6 and R1-3). None changes a computed number or a model hash;
+  version 4 still hashes to `5f1f2e35…`.
+  - **A backfill refuses another configuration's history (R2-1).** A resumed
+    `fu backfill` skipped a chunk whenever a state and an artifact were stored for its
+    last session under the model's name and version, without comparing their
+    `config_hash`, so a second configuration under the same name reported the first's
+    runs as `already_done`. It now refuses (exit 3), naming both hashes.
+  - **A killed run's partial is removed by the next run (R2-5).** A run killed without
+    its handlers (SIGKILL, an OOM kill under `MemoryMax`) left `.run-<uuid>.partial`,
+    about 300 MB for a year chunk, which no later run removed because the name is
+    random. Each writer now holds a lock on `.run-<uuid>.partial.lock`, and a new run
+    removes every `.run-*.partial` in its `--out` that no live run holds. Nothing else
+    in the directory is touched.
+  - **`--allow-dirty` is for research runs only (R2-6),** as ADR 0006 says: a daily or
+    backfill run refuses it (exit 3), because its manifest names a commit that a dirty
+    checkout does not describe. A reproduction may still run dirty; it publishes
+    nothing. `FU_GIT_SHA` beside a checkout must name the checkout's commit, and the
+    checkout is held to the same rule; it names the commit on its own only where there
+    is no checkout.
+  - **The M0b coverage gate fails a review date with no ESTU cap (R1-3).** Its share
+    was NaN, and `NaN < share` is false, so the date passed. It now fails the gate and
+    is reported as the lowest, with a share of `null`.
+  - The tests see a clean checkout at a fixed commit (`tests/conftest.py`), so the
+    run tests never depend on the state of the tree they run from.
+
 - **The industry map's census stands for versions 2 to 4** (the owner, 2026-12-21,
   after M9 step 3's finding R1-2), and the map's whole-history merge rule is stated as a
   look-ahead (finding R1-1): ADR 0004 amendment 2026-12-21, methodology §12,

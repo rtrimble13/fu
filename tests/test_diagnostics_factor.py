@@ -103,7 +103,6 @@ def test_dated_rows_of_a_monthly_backfill_equal_one_run(run: RunResult, tmp_path
         tmp_path / "out",
         tmp_path / "state",
         chunk="month",
-        allow_dirty=True,
     )
     chunks = pd.concat(_diag(tmp_path / "out" / c["run_id"]) for c in report)
     whole = _diag(run.artifact)

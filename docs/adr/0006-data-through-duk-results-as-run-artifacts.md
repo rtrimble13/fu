@@ -335,3 +335,40 @@ EI-R3, EI-R4, EI-R10.
    rules once, and fu checks the answer.
 5. **Not in a run manifest.** No factor run reads indicators. The macro commands
    (ADR 0011, decision 15) record each read's lineage block in their provenance file.
+
+## Amendment 2026-12-22: the guards the audit before M9 asked for
+
+Written after M9 step 3, the independent audit of 0.27.0 (fu#67), for the full
+history's long, resumable run on the host. Findings R2-1, R2-5 and R2-6; 0.28.0. No
+computed number and no model hash changes.
+
+1. **A backfill refuses another configuration's history** (R2-1). The skip test of
+   `fu backfill` compared nothing but the presence of a state and an artifact for a
+   chunk's last session under `<name>.<version>`, so another configuration under the
+   same name and version (the built-in `us_equity_v1@1` with other maps, or `--config`
+   setting `name` and `version`) was reported `already_done` with the first
+   configuration's runs. A stored state, or the artifact it names, whose `config_hash`
+   is not this configuration's is now refused (exit 3). Item 1 of the 2026-12-03
+   amendment ("a run without the state it needs refuses to start") holds for a skipped
+   chunk as for a computed one. Whether the run that wrote a state covers the chunk
+   (its `date_from` and run type) is still not compared: a history re-chunked between
+   attempts reports the run that wrote each chunk's last state.
+2. **A killed run's partial does not outlive it** (R2-5). The writer's partial is named
+   by a random id, so the clean-up of "a crashed attempt at this run" never fired for a
+   run killed without its handlers (SIGKILL, an OOM kill under `MemoryMax`), and each
+   kill of a year chunk left about 300 MB. The writer now holds an exclusive `flock` on
+   `.<run_id>.partial.lock` from before it creates its partial until it publishes or
+   abandons it, and on start removes every `.run-*.partial` directory in its `--out`
+   whose lock no live process holds, with the lock. The lock dies with the process, so
+   a killed run's partial is removed by the next run, a running one's never. Nothing
+   else in the directory is touched. A kill after an artifact's rename and before its
+   state's commit can still leave a published artifact no report names (finding R2-5
+   (b)); fafnir's loader takes one named artifact, never every directory in `--out`.
+3. **`--allow-dirty` is for research runs only** (R2-6), as item 3 of the 2026-12-03
+   amendment says. A `daily` or `backfill` run refuses it (exit 3): its manifest names
+   a commit, and contract version 2 has no field to say the tree was dirty. A
+   reproduction (`fu run reproduce`) may run dirty: it publishes nothing. `FU_GIT_SHA`
+   names the commit only where fu does not run from a checkout; beside a checkout it
+   must name the checkout's commit, and the checkout is held to the same rule, so the
+   variable no longer skips the check. A dirtiness marker in the manifest is fafnir's
+   contract to add (CLAUDE.md, invariant 10), not fu's.

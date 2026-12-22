@@ -837,7 +837,8 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument(
             "--allow-dirty",
             action="store_true",
-            help="run from a checkout with uncommitted changes (research only)",
+            help="run from a checkout with uncommitted changes: research runs only; a "
+            "daily or backfill run refuses it (exit 3)",
         )
         if out:
             sub.add_argument(
@@ -880,7 +881,8 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument(
         "--allow-dirty",
         action="store_true",
-        help="run from a checkout with uncommitted changes (research only)",
+        help="reproduce from a checkout with uncommitted changes (a reproduction "
+        "publishes nothing)",
     )
     rep.set_defaults(handler=_reproduce, name="run reproduce")
 
