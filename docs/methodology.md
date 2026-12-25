@@ -1,11 +1,12 @@
 # fu methodology
 
-> **Draft, updated 2026-12-09.** Sections 3 to 6 describe the exposure engine as built in
-> fu 0.2.0 (milestone M4), and section 10's time-series diagnostics the generic layer as
-> built in fu 0.10.0; the rest states what the accepted ADRs commit to and is built
-> in later milestones. It is completed, with measured start dates, the final industry
-> list and worked examples, in milestone M12. Where this draft and an ADR disagree, the
-> ADR governs.
+This is the model as fu 0.30.0 computes it. The tables give `us_equity_v1` version 4;
+section 11 says what each earlier version did differently. Where this guide and an
+[ADR](adr/README.md) disagree, the ADR governs, and the guide has a bug.
+
+> **Not here yet** ([#75](https://github.com/rtrimble13/fu/issues/75)): each factor's
+> first fully observed date, and a worked example on real history. Both are measured on
+> the recomputed history (ROADMAP, M9 step 4).
 
 ## 1. What the model is
 
@@ -110,13 +111,69 @@ Details and reasons: [ADR 0003](adr/0003-universe-and-point-in-time-rules.md).
 ## 5. Factors
 
 - **Market**: every security has exposure 1.
-- **Industries**: about 30, from the SEC's SIC code as assigned at the time, mapped
-  through the Fama-French 49 industries; membership is 0 or 1
+- **Industries** (26): membership is 0 or 1. A security's industry comes from the SEC's
+  SIC code as assigned at the time, mapped through the Fama-French 49 industries, with
+  thin industries merged by rule
   ([ADR 0004](adr/0004-industries-from-point-in-time-sic.md)).
-- **Styles** (14): Size, Nonlinear Size, Beta, Residual Volatility, Momentum, Short-Term
-  Reversal, Value, Earnings Yield, Growth, Leverage, Liquidity, Dividend Yield,
-  Profitability, Investment. The descriptors behind each, with their weights, are in
-  [ADR 0005](adr/0005-v1-factor-set-and-history-start.md).
+- **Styles** (14): a weighted combination of one or more descriptors
+  ([ADR 0005](adr/0005-v1-factor-set-and-history-start.md)).
+
+**The industries.** Apparel & Household Goods; Autos & Parts; Banks; Building Materials;
+Business Services; Capital Goods; Chemicals & Packaging; Computer Hardware; Construction;
+Financial Services & Real Estate; Food, Beverages & Tobacco; Health Care Services;
+Insurance; Lab & Measuring Equipment; Medical Equipment; Metals & Mining; Oil & Gas;
+Pharmaceuticals; Restaurants & Leisure; Retail; Semiconductors; Software;
+Telecommunications; Transportation; Utilities; Wholesale. The factor codes, the
+Fama-French industries each holds and their number of names are in
+[`maps/README.md`](../maps/README.md).
+
+**The styles and their descriptors.** "TTM" is trailing twelve months, "cap" is market
+cap at the close of the date, and every statement value is the one known on the date
+(section 4).
+
+| Style | Descriptor | Weight | Definition |
+|---|---|---|---|
+| `size` | `log_cap` | 1.00 | `ln(cap)` |
+| `nonlinear_size` | `size_cubed` | 1.00 | the cube of the standardized Size exposure |
+| `beta` | `beta` | 1.00 | slope of the security's daily excess return on the market's, 252 sessions, 63-session half-life, at least 120 returns |
+| `residual_volatility` | `dastd` | 0.75 | standard deviation of daily excess returns, 252 sessions, 42-session half-life, at least 120 returns |
+| | `cmra` | 0.15 | cumulative log excess return over the last 1, 2, … 12 months of 21 sessions: the largest less the smallest; at least 80% of the 252 returns |
+| | `hsigma` | 0.10 | standard deviation of the residuals of the Beta regression |
+| `momentum` | `momentum` | 1.00 | cumulative log excess return over the 231 sessions that end 21 sessions before the date, at least 126 returns |
+| `short_term_reversal` | `short_term_reversal` | 1.00 | minus the cumulative log total return over the last 21 sessions, at least 15 returns |
+| `value` | `book_to_price` | 1.00 | common equity of the parent / cap; missing where equity is not positive |
+| `earnings_yield` | `earnings_to_price` | 0.75 | TTM net income to common / cap |
+| | `cash_flow_to_price` | 0.25 | TTM operating cash flow / cap |
+| `growth` | `sales_growth` | 0.50 | slope on time of sales per share over the last five fiscal years (at least three), divided by their mean absolute value |
+| | `earnings_growth` | 0.50 | the same for earnings per share |
+| `leverage` | `market_leverage` | 0.50 | (cap + total debt) / cap |
+| | `debt_to_assets` | 0.50 | total debt / total assets |
+| `liquidity` | `stom_adj` | 0.35 | log of turnover (volume / shares outstanding) summed over 21 sessions |
+| | `stoq_adj` | 0.35 | log of (turnover summed over 63 sessions / 3) |
+| | `stoa_adj` | 0.30 | log of (turnover summed over 252 sessions / 12) |
+| `dividend_yield` | `dividend_to_price_capped` | 1.00 | TTM cash dividends paid / cap; missing above 25% |
+| `profitability` | `gross_profit_to_assets` | 0.50 | TTM gross profit / total assets |
+| | `return_on_equity` | 0.50 | TTM net income to common / the average of common equity now and a year ago; missing where that average is not positive |
+| `investment` | `asset_growth` | 0.50 | total assets / total assets a year ago, less 1 |
+| | `share_issuance` | 0.50 | shares outstanding / shares outstanding a year ago, less 1, in the same share terms |
+
+Rules that hold for all of them:
+
+- A TTM flow is the sum of the last four fiscal quarters where they are contiguous and
+  all known; otherwise it is the latest fiscal year, if that is later. A missing quarter
+  is never filled.
+- A flow or a stock more than 450 days old at the date is not used, nor a fiscal-year
+  value behind Growth more than 550 days old. "A year ago" is the fiscal date 330 to 400
+  days before.
+- A ratio of a statement value to cap is missing when the statements or the security's
+  price are not in USD: there is no exchange rate to apply.
+- A turnover window needs bars on at least half its sessions. NASDAQ's volume before 2004
+  is restated (section 6).
+- Cap is carried from the last bar for at most 21 sessions.
+
+A high exposure means more of the thing named: a high Value exposure is a cheap stock, a
+high Investment exposure is heavy investment and issuance. No sign is turned to make an
+expected premium positive.
 
 ## 6. From descriptors to exposures
 
@@ -170,7 +227,7 @@ weights) is listed in [ADR 0005's amendment](adr/0005-v1-factor-set-and-history-
 The market return inside Beta and Residual Volatility is the cap-weighted coverage
 universe's, so raw descriptors stay model-independent.
 
-**NASDAQ volume before 2004** (`us_equity_v1` version 2). NASDAQ's reported volume
+**NASDAQ volume before 2004** (`us_equity_v1` version 2 on). NASDAQ's reported volume
 counted both the trade with a market maker and the trades among market makers, so
 version 2's Liquidity reads `stom_adj`, `stoq_adj` and `stoa_adj`: turnover with a
 NASDAQ bar's volume divided by 2.0 before 2001-02-01, by 1.8 to the end of 2001 and by
@@ -179,7 +236,7 @@ venue is the security's exchange today
 ([ADR 0005, amendment](adr/0005-v1-factor-set-and-history-start.md#amendment-2026-12-20-nasdaqs-pre-2004-volume-in-liquidity-us_equity_v1-version-2)).
 Version 1 reads raw volume.
 
-**A cap on the dividend yield** (`us_equity_v1` version 3). The cash-flow statement's
+**A cap on the dividend yield** (`us_equity_v1` version 3 on). The cash-flow statement's
 dividends paid holds a liquidating distribution with the regular ones, so version 3's
 Dividend Yield reads `dividend_to_price_capped`: TTM dividends paid over cap, missing
 (and then imputed by the style's rule) where it is above 25%, kept at 25%
@@ -577,6 +634,20 @@ version, the configuration hash and what was read from the warehouse
 ([ADR 0006](adr/0006-data-through-duk-results-as-run-artifacts.md),
 [ADR 0009](adr/0009-model-versioning-factor-lifecycle-retention.md)).
 
+The published versions of `us_equity_v1` have the same factors, estimation, risk model
+and start date. Each changes one or two rules of the one before:
+
+| Version | Configuration hash | What it changed |
+|---|---|---|
+| 1 | `bbc3719b…` | the first: ADRs 0002 to 0007 |
+| 2 | `832fb34c…` | the domestic-filer rule reads EDGAR's own form spellings and the domestic-only forms (section 3); Liquidity restates NASDAQ's volume before 2004 (section 6) |
+| 3 | `bb81d205…` | Dividend Yield is missing above 25% of cap (section 6) |
+| 4 | `5f1f2e35…` | Dividend Yield is winsorized among the payers (section 6, step 1) |
+
+Published means the definition is fixed. Which version is production is fafnir's to
+say, after the review and the promotion there; the full histories are kept in the
+warehouse by version, and never overwrite each other.
+
 ## 12. Known data limitations
 
 These come from the source data and are stated wherever results are reported.
@@ -596,5 +667,5 @@ These come from the source data and are stated wherever results are reported.
 | Which industries are merged is decided over the whole history | The industry map's thin rule counts ESTU names from 1999 to 2026, so a 1999 security's model industry reflects later counts: a fixed look-ahead in the grouping, not in any security's code (ADR 0004, amendment 2026-12-21). Versions 2 to 4 use the map built on version 1's ESTU, by decision |
 | The model industries are coarse: 26 | Thin Fama-French industries are merged by rule (`maps/README.md` lists the groups; ADR 0004, amendments 2026-12-17 and 2026-12-18). Metals & Mining holds steel, gold, coal and other mining, for example, whose returns differ |
 | Spin-off price adjustment depends on manually maintained rows in the warehouse | Possible one-day return errors on spin-off dates; screened and flagged |
-| Growth needs several fiscal years | Largely imputed in the first years; see its first fully observed date |
+| Growth needs several fiscal years | Largely imputed in the first years, and its factor returns there mean little. Its first fully observed date (at least 90% of ESTU cap observed, not imputed; ADR 0005) is not measured yet ([#75](https://github.com/rtrimble13/fu/issues/75)) |
 | No risk forecast in the model's first year, or longer | The covariance needs 252 complete sessions, so a style absent early in history delays it further |
