@@ -46,6 +46,7 @@ feature. When in doubt, refuse and explain.
 | The guards for the full history: a backfill refuses another configuration's history, a killed run's partial is removed by the next run, `--allow-dirty` for research only (`FU_GIT_SHA` checked against the checkout), the coverage gate fails a review date with no ESTU cap | M9 step 3 (the audit of 0.27.0, fu#67: R2-1, R2-5, R2-6, R1-3; ADR 0006 and ADR 0004, amendments 2026-12-22) | **built** (0.28.0); no number or hash changes |
 | The audit's other minor findings: a style lists a descriptor once and a model file records its hash; a descriptor's definition version reaches the hash; a reproduction under another configuration exits 6; `cumulative_return_year` only for whole years and `winsor_hit_rate_mean` the mean of the judged row (diagnostics configuration version 4) | M9 step 3 (fu#67: R2-2, R2-3, R2-4, R2-7, R2-8; ADR 0009, ADR 0008 and ADR 0005, amendments 2026-12-22) | **built** (0.29.0); no model number or published hash changes |
 | Recomputing years already computed (`fu backfill --recompute`): a new generation of states beside the old | M9 step 4 (fu#71; ADR 0006, amendment 2026-12-25) | **built** (0.30.0); no number or hash changes; the recompute of version 4 on the host is open |
+| The README, the usage guides (`docs/guides/`, run by `tests/test_guides.py`) and the methodology for version 4 (tables held to the model file by `tests/test_methodology.py`) | M12 (#73 to #75) | **built**; the methodology's first fully observed dates and real worked example (#75) wait for the recompute |
 
 Deployed on the host: 0.29.0 (`/opt/fu`), which computed version 4's full history on
 2026-12-24.
@@ -226,6 +227,8 @@ scripts/           bootstrap, install, the version gate, the bump, the golden fi
 maps/              the model's map files: French's Siccodes49 (published, kept byte for
                    byte), the neighbour order (approved 2026-12-16); maps/README.md
 docs/adr/          decisions; docs/ holds methodology, test strategy, budgets
+docs/guides/       running the model, diagnostics, analysis; tests/test_guides.py runs every
+                   bash and python block
 docs/runbooks/     adding and retiring a factor, a new model version, reproducing a run
 .claude/skills/    add-factor and retire-factor; host steps go to fafnir's fafnir-factors
 ```
