@@ -19,13 +19,30 @@ Layout, one directory per model version and session::
                             in sessions, held for an imputed delisting return
 
 A directory is written under a temporary name and renamed into place, and never edited
-afterwards. Its sha256 is the hash of its three files' hashes, in name order.
+afterwards. Its sha256 is the hash of its files' hashes, in name order.
+
+Generations
+-----------
+A recompute of sessions already computed (``fu backfill --recompute``; ADR 0006,
+amendment 2026-12-25) leaves other states for the same dates. They go into a new
+*generation* beside the earlier ones, which stay whole::
+
+    <state_dir>/<name>.<version>/<YYYY-MM-DD>/          generation 1, the first
+    <state_dir>/<name>.<version>/gen-<n>/generation.json
+    <state_dir>/<name>.<version>/gen-<n>/<YYYY-MM-DD>/  generation n, from its first session
+
+One generation holds each date: the newest whose first session is on or before it. So
+the sessions before a recompute keep the chain they had, and every session from its
+start on is read from it alone. A date it has not reached is missing, and a run that
+needs it refuses; it never falls back to the generation being replaced.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import shutil
 from dataclasses import dataclass
 from datetime import date
@@ -45,6 +62,8 @@ from fu.universe import EstuState
 
 FILES = ("cross_section.parquet", "departed.parquet", "specific.parquet", "state.json")
 STATE_VERSION = 2
+GENERATION_FILE = "generation.json"
+_GENERATION_DIR = re.compile(r"gen-([1-9][0-9]*)")
 
 
 @dataclass
@@ -94,8 +113,100 @@ class RunState:
     departed: Departed | None = None
 
 
-def _dir(state_dir: Path, model_key: str, as_of: date) -> Path:
-    return Path(state_dir) / model_key / as_of.isoformat()
+@dataclass(frozen=True)
+class Generation:
+    """One chain of states of a model version (see the module's text)."""
+
+    number: int
+    first_session: date | None  # None: the first generation, which holds every date
+    config_hash: str | None = None
+
+    def holds(self, as_of: date) -> bool:
+        return self.first_session is None or self.first_session <= as_of
+
+
+FIRST_GENERATION = Generation(1, None)
+
+
+def generations(state_dir: Path, model_key: str) -> list[Generation]:
+    """The model version's generations, oldest first.
+
+    A ``gen-<n>`` directory without its ``generation.json`` is a recompute that was
+    stopped before its first chunk was stored: it holds nothing and is not one yet.
+    """
+    found = [FIRST_GENERATION]
+    root = Path(state_dir) / model_key
+    for directory in root.iterdir() if root.is_dir() else ():
+        match = _GENERATION_DIR.fullmatch(directory.name)
+        if match is None or not (directory / GENERATION_FILE).exists():
+            continue
+        doc = json.loads((directory / GENERATION_FILE).read_text(encoding="utf-8"))
+        number = int(match.group(1))
+        if doc.get("generation") != number or doc.get("model_key") != model_key:
+            raise InputError(f"{directory / GENERATION_FILE} describes another generation")
+        found.append(
+            Generation(number, date.fromisoformat(doc["first_session"]), doc["config_hash"])
+        )
+    return sorted(found, key=lambda g: g.number)
+
+
+def generation_of(state_dir: Path, model_key: str, as_of: date) -> Generation:
+    """The generation that holds ``as_of``: the newest that starts on or before it."""
+    return [g for g in generations(state_dir, model_key) if g.holds(as_of)][-1]
+
+
+def _generation_dir(state_dir: Path, model_key: str, generation: Generation) -> Path:
+    root = Path(state_dir) / model_key
+    return root if generation.number == 1 else root / f"gen-{generation.number}"
+
+
+def _dir(
+    state_dir: Path, model_key: str, as_of: date, generation: Generation | None = None
+) -> Path:
+    held_by = generation or generation_of(state_dir, model_key, as_of)
+    return _generation_dir(state_dir, model_key, held_by) / as_of.isoformat()
+
+
+def relation(state_dir: Path, directory: Path) -> str:
+    """How a manifest names the stored state in ``directory``."""
+    return f"fu-state:{directory.relative_to(state_dir).as_posix()}"
+
+
+def _last_stored(state_dir: Path, model_key: str, generation: Generation) -> date | None:
+    root = _generation_dir(state_dir, model_key, generation)
+    days = [
+        date.fromisoformat(p.parent.name)
+        for p in root.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/state.json")
+    ]
+    return max(days, default=None)
+
+
+def next_generation(
+    state_dir: Path, model_key: str, first_session: date, config_hash: str
+) -> Generation:
+    """The generation a recompute from ``first_session`` starts; nothing is written.
+
+    Refused where there is nothing to recompute, and where the states it would replace
+    are another configuration's (the audit before M9, R2-1).
+    """
+    known = generations(state_dir, model_key)
+    held = [(g, _last_stored(state_dir, model_key, g)) for g in known]
+    replaced = [(g, last) for g, last in held if last is not None and last >= first_session]
+    if not replaced:
+        raise InputError(
+            f"nothing to recompute: {state_dir} holds no state of {model_key} on or after "
+            f"{first_session}; run the backfill without --recompute"
+        )
+    generation, last = replaced[-1]
+    path = _generation_dir(state_dir, model_key, generation) / last.isoformat() / "state.json"
+    stored = json.loads(path.read_text(encoding="utf-8"))["config_hash"]
+    if stored != config_hash:
+        raise InputError(
+            f"the state as of {last} in {state_dir} was written for configuration {stored}, "
+            f"not this one ({config_hash}), under the same name and version {model_key}: a "
+            "recompute replaces the runs of one configuration, never another's"
+        )
+    return Generation(known[-1].number + 1, first_session, config_hash)
 
 
 def state_sha256(directory: Path) -> str:
@@ -123,6 +234,7 @@ class StagedState:
     final: Path
     digest: str
     already_stored: bool
+    begins: dict[str, Any] | None = None  # the generation.json of a generation it starts
 
 
 def save(state_dir: Path, state: RunState) -> tuple[Path, str]:
@@ -140,17 +252,36 @@ def commit(staged: StagedState) -> tuple[Path, str]:
     """Move a staged state into place; an identical stored state is kept as it is."""
     if staged.already_stored:
         return staged.final, staged.digest
+    if staged.begins is not None:
+        _begin(staged.final.parent, staged.begins)
     staged.partial.rename(staged.final)
     return staged.final, staged.digest
 
 
-def stage(state_dir: Path, state: RunState) -> StagedState:
+def _begin(directory: Path, doc: dict[str, Any]) -> None:
+    """Record a new generation, whole or not at all, and never over an existing one."""
+    partial = directory / f".{GENERATION_FILE}.partial"
+    partial.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    try:
+        os.link(partial, directory / GENERATION_FILE)
+    except FileExistsError as exc:
+        raise InputError(
+            f"{directory} was started by another recompute while this one ran"
+        ) from exc
+    finally:
+        partial.unlink()
+
+
+def stage(state_dir: Path, state: RunState, begins: Generation | None = None) -> StagedState:
     """Write ``state`` beside its final place and check it against any stored state.
 
-    Raises :class:`InputError` if a different state is already stored for the date;
-    nothing is left behind in that case.
+    ``begins`` is the new generation this state is the first of; it exists from
+    :func:`commit` on. Otherwise the state goes to the generation that holds its date.
+
+    Raises :class:`InputError` if a different state is already stored for the date in
+    that generation; nothing is left behind in that case.
     """
-    final = _dir(state_dir, state.model_key, state.as_of)
+    final = _dir(state_dir, state.model_key, state.as_of, begins)
     partial = final.with_name(f".{final.name}.partial")
     if partial.exists():
         shutil.rmtree(partial)
@@ -215,17 +346,53 @@ def stage(state_dir: Path, state: RunState) -> StagedState:
                 f"{state.as_of}; states are never overwritten (remove it deliberately)"
             )
         return StagedState(partial, final, digest, already_stored=True)
-    return StagedState(partial, final, digest, already_stored=False)
+    if begins is None:
+        return StagedState(partial, final, digest, already_stored=False)
+    assert begins.first_session is not None
+    doc = {
+        "generation": begins.number,
+        "model_key": state.model_key,
+        "first_session": begins.first_session.isoformat(),
+        "config_hash": begins.config_hash,
+    }
+    return StagedState(partial, final, digest, already_stored=False, begins=doc)
 
 
-def load(state_dir: Path, model_key: str, as_of: date) -> tuple[RunState, str]:
-    """The stored state as of ``as_of``, and its sha256."""
-    directory = _dir(state_dir, model_key, as_of)
+def locate(state_dir: Path, model_key: str, as_of: date, sha256: str | None = None) -> Path:
+    """The directory of the state as of ``as_of``.
+
+    With ``sha256``, the state with that hash in whichever generation has it: a
+    reproduction starts from the state its original read, which a recompute may have
+    replaced since. Without a match, or without ``sha256``, the generation that holds
+    the date.
+    """
+    if sha256 is not None:
+        for generation in generations(state_dir, model_key):
+            directory = _dir(state_dir, model_key, as_of, generation)
+            if (directory / "state.json").exists() and state_sha256(directory) == sha256:
+                return directory
+    return _dir(state_dir, model_key, as_of)
+
+
+def load(
+    state_dir: Path, model_key: str, as_of: date, sha256: str | None = None
+) -> tuple[RunState, str]:
+    """The stored state as of ``as_of`` (:func:`locate`), and its sha256."""
+    directory = locate(state_dir, model_key, as_of, sha256)
     if not (directory / "state.json").exists():
+        generation = generation_of(state_dir, model_key, as_of)
+        why = ""
+        if generation.number > 1:
+            reached = _last_stored(state_dir, model_key, generation) or "no session"
+            why = (
+                f". Generation {generation.number} recomputes this version from "
+                f"{generation.first_session} and has reached "
+                f"{reached}: continue it with fu backfill (without --recompute) up to {as_of}"
+            )
         raise InputError(
             f"no stored state for {model_key} as of {as_of}: a run that does not start on "
             "the model's first session needs the state the run before it left "
-            f"(looked in {directory})"
+            f"(looked in {directory}){why}"
         )
     doc = json.loads((directory / "state.json").read_text(encoding="utf-8"))
     if doc.get("state_version") != STATE_VERSION:

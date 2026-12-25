@@ -7,6 +7,25 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-25
+
+- **A backfill can recompute years already computed** (fu#71; ADR 0006, amendment
+  2026-12-25). For input data repaired after it was read. No computed number, run id or
+  model hash changes.
+  - **`fu backfill --recompute`** computes every chunk of its range again, into a new
+    generation of states (`<state_dir>/<model>/gen-<n>/`) from the range's first session
+    on. No stored state or artifact is changed. The new runs have their own ids and
+    fafnir's loader supersedes the old ones date by date.
+  - **Later runs, the nightly included, continue the recompute and never the chain it
+    replaces:** a run that starts beyond what the recompute has reached is refused
+    (exit 3). An interrupted recompute is resumed by the same command without
+    `--recompute`. A plain repeated backfill is still a no-op.
+  - **`fu run reproduce`** finds a run's starting state by its sha256, so a replaced run
+    still reproduces.
+  - **A run id already published with other results is refused** (exit 3). The earlier
+    artifact used to be kept and reported as the new run's.
+  - The backfill report's rows gain `generation` and `computed_at`.
+
 ## [0.29.0] - 2026-12-22
 
 - **The rest of the audit's minor findings** (M9 step 3, the audit of 0.27.0, fu#67:

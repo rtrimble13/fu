@@ -17,7 +17,8 @@ fu --format json run reproduce RUN_DIR/manifest.json --dsn "$DSN" \
 - Exit 0: identical. Exit 6: a mismatch, listed in the JSON; the usual cause is source
   data revised since the run (the lineage blocks say which reads moved).
 - A run that did not start on the model's first session needs the state the run before
-  it left, in `--state-dir`.
+  it left, in `--state-dir`. A run whose years were recomputed since still finds it: the
+  state is looked up by the sha256 the manifest records (ADR 0006, amendment 2026-12-25).
 
 To check that a run's index levels follow its factor returns, without re-running:
 

@@ -372,3 +372,53 @@ computed number and no model hash changes.
    must name the checkout's commit, and the checkout is held to the same rule, so the
    variable no longer skips the check. A dirtiness marker in the manifest is fafnir's
    contract to add (CLAUDE.md, invariant 10), not fu's.
+
+## Amendment 2026-12-25: recomputing sessions already computed
+
+Written after the full history of 2026-12-24 (fu#71). Prices in years already computed
+were repaired while the run went on, and nothing in fu could compute those years again:
+`fu backfill` skips a chunk whose state and artifact are stored, and the state store
+holds one state per session. Built in 0.30.0. No computed number, run id or model hash
+changes. R-IDs: R2, R6.
+
+1. **`fu backfill --recompute` computes every chunk of its range again**, whatever is
+   stored. It is for input data repaired after it was read. A run after a repair has its
+   own run id, because the id covers every read's lineage (the 2026-12-03 amendment,
+   item 2), so its artifact is a new one and fafnir's loader supersedes the earlier run
+   date by date.
+2. **The recomputed states are a new generation, beside the old one.** They go to
+   `<state_dir>/<name>.<version>/gen-<n>/`, whose `generation.json` records its first
+   session. States stay write-once within a generation, and no stored state or artifact
+   is changed or removed. The states written before 0.30.0 are generation 1, where they
+   are.
+3. **One generation holds each session: the newest that starts on or before it.** A
+   recompute from 2003 therefore starts from the first chain's 2002, and every state from
+   2003 on is read from the recompute alone.
+4. **A run never falls back to the chain being replaced.** Until the recompute reaches
+   the session a later run starts from, that run is refused (exit 3), and the message says
+   how far the recompute has got. This includes the nightly. The other choice, letting
+   the night go on along the old chain, would extend a history known to be wrong without
+   anyone seeing it.
+5. **A generation exists once its first chunk is stored.** A recompute stopped before
+   that leaves the old chain in use. One stopped later is resumed by the same command
+   *without* `--recompute`: chunks the recompute has not reached are computed, though the
+   replaced chain has them. Each `--recompute` starts another generation, so repairs made
+   during a recompute are taken in by a second one, from the first session they touch.
+6. **Refused:** a recompute where no state is stored on or after its first session, and
+   one over another configuration's states (the 2026-12-22 amendment, item 1).
+7. **A manifest names the state it started from by its place**, so a run of generation 2
+   records `fu-state:<name>.<version>/gen-2/<date>`. The run id covers the state's
+   sha256 and not this name. `fu run reproduce` finds the state by that sha256 in any
+   generation, so a replaced run still reproduces.
+8. **A run id published with other results is refused** (exit 3). If a repair does not
+   move a read's lineage, the recompute has the earlier run's id, and the writer used to
+   keep the earlier artifact and report it as this run's. The outputs' checksums are now
+   compared.
+9. **The report's rows gain `generation` and `computed_at`**, so an operator can see
+   which skipped chunks were computed before a repair. fu does not decide that itself:
+   `duk` gives a read's lineage only with the read, so asking whether a chunk's inputs
+   have changed costs the reads of computing it. A lineage-only read would be added to
+   `duk` first (decision 5).
+
+An fu older than 0.30.0 does not know generations and would continue generation 1.
+Do not deploy one over a state directory that holds a recompute.

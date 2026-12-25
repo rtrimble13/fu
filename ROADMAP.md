@@ -45,7 +45,7 @@ end of this file. It changes none of the milestones below.
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
 | Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | all findings closed in 0.7.0 |
-| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-22): version 4 published and its 1999 pilot reviewed; step 3's audit done (fu#67), its guards in 0.28.0, the other minor findings in 0.29.0; step 4, the full history, waits for the repair of FMP's pre-cutover prices in fafnir |
+| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-22): version 4 published and its 1999 pilot reviewed; step 3's audit done (fu#67), its guards in 0.28.0, the other minor findings in 0.29.0; step 4, the full history, computed on the host 2026-12-24 with 0.29.0; to be loaded, reviewed, and recomputed after the price repairs (`fu backfill --recompute`, 0.30.0, fu#71) |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | built, 0.8.0; the end-to-end run on a real factor is open |
 | M12 | Documentation and handover (fu's part) | all | not started |
 
@@ -384,9 +384,13 @@ the descriptors' definition versions; a reproduction under another configuration
 dividends over 10% of the price with no ex-date drop were classified and the misdated
 and spurious ones repaired in fafnir (2026-12-21).
 
-Next: 0.28.0 deployed, and the owner's decision that the step 3 findings are closed;
-step 4 (the full history, level B) waits for the repair of FMP's pre-cutover price
-history in fafnir (the owner, 2026-12-22).
+**Step 4, the full history (2026-12-24, fu#71).** Version 4 was computed on the host from
+2000 to 2026 in about five hours with 0.29.0; 1999 is the pilot of 2026-12-21. Five price
+repairs landed in years already computed while it ran. 0.30.0 adds `fu backfill
+--recompute` (ADR 0006, amendment 2026-12-25), which fu did not have.
+
+Next, on the host: load and review the history as computed, then recompute it from 1999
+and load it again.
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 
