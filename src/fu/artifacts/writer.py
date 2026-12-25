@@ -44,6 +44,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from fu.artifacts.manifest import CONTRACT_VERSION, validate_manifest
+from fu.errors import InputError
 
 SMALL = ("factor_return", "regression_stat", "factor_covariance", "index_level", "diagnostic")
 ROW_GROUP = 250_000
@@ -189,7 +190,9 @@ class ArtifactWriter:
 
         Returns the artifact's path, its manifest, and whether it is new: an artifact
         with this ``run_id`` already published is kept as it is (it is immutable, and
-        the same id means the same inputs, code and configuration).
+        the same id means the same inputs, code and configuration). One that holds other
+        results is refused: an input changed without its lineage showing it, and
+        reporting the earlier artifact as this run's would hide the change.
         """
         outputs: list[dict[str, Any]] = []
         for (dataset, year), parts in sorted(self._parts.items()):
@@ -217,11 +220,17 @@ class ArtifactWriter:
         if self.final.exists():
             # The same run_id is the same inputs, code and configuration: the artifact is
             # already published. Keep it (it is immutable) and drop this copy.
-            shutil.rmtree(self.partial)
-            self._release()
             existing: dict[str, Any] = json.loads(
                 (self.final / "manifest.json").read_text(encoding="utf-8")
             )
+            if existing["outputs"] != outputs:
+                raise InputError(
+                    f"the run {self.run_id} is already published in {self.final} with other "
+                    "results: an input changed and its lineage does not show it, so the two "
+                    "results would carry one run id; the published one is kept"
+                )
+            shutil.rmtree(self.partial)
+            self._release()
             return self.final, existing, False
         self.partial.rename(self.final)
         self._release()

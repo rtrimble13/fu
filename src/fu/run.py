@@ -509,12 +509,17 @@ def compute_run(
     allow_dirty: bool = False,
     write_state: bool = True,
     diagnostics: DiagnosticsConfig = DEFAULT_DIAGNOSTICS,
+    begins: state_store.Generation | None = None,
+    start_state_sha256: str | None = None,
 ) -> RunResult:
     """Compute ``[date_from, date_to]`` for one model version and publish the artifact.
 
     ``diagnostics`` sets the thresholds the run's diagnostic rows are judged by
     (:mod:`fu.diagnostics.factor`); it is recorded in the manifest and is part of the
-    run's identity, not the model's.
+    run's identity, not the model's. ``begins`` stores the end state as the first of a
+    new generation (:mod:`fu.state`; a backfill's recompute). ``start_state_sha256``
+    starts from the stored state with that hash, in whichever generation (a
+    reproduction).
     """
     with stage("run", date_from=str(date_from), date_to=str(date_to), run_type=run_type):
         return _compute_run(
@@ -530,6 +535,8 @@ def compute_run(
             allow_dirty=allow_dirty,
             write_state=write_state,
             diagnostics=diagnostics,
+            begins=begins,
+            start_state_sha256=start_state_sha256,
         )
 
 
@@ -547,6 +554,8 @@ def _compute_run(
     allow_dirty: bool = False,
     write_state: bool = True,
     diagnostics: DiagnosticsConfig = DEFAULT_DIAGNOSTICS,
+    begins: state_store.Generation | None = None,
+    start_state_sha256: str | None = None,
 ) -> RunResult:
     """:func:`compute_run`, inside its ``run`` stage (:mod:`fu.stages`)."""
     if run_type not in ("daily", "backfill", "research"):
@@ -607,7 +616,8 @@ def _compute_run(
         departed = state_store.Departed.empty(len(style_codes))
     else:
         prev_day = _to_date(earlier[-1])
-        held, held_sha = state_store.load(state_dir, model_key, prev_day)
+        held, held_sha = state_store.load(state_dir, model_key, prev_day, start_state_sha256)
+        held_dir = state_store.locate(state_dir, model_key, prev_day, held_sha)
         if held.config_hash != model["config_hash"]:
             raise InputError(
                 f"the state as of {prev_day} was written for configuration "
@@ -620,7 +630,7 @@ def _compute_run(
         departed = held.departed or state_store.Departed.empty(len(style_codes))
         state_input = {
             "read": "fu_state",
-            "relations": [f"fu-state:{model_key}/{prev_day.isoformat()}"],
+            "relations": [state_store.relation(state_dir, held_dir)],
             "sources": [
                 {
                     "relation": "fu_state",
@@ -1070,6 +1080,7 @@ def _compute_run(
                         produced_by=run_id,
                         departed=departed,
                     ),
+                    begins,
                 )
         try:
             with stage("artifact.write"):
@@ -1316,6 +1327,7 @@ def backfill(
     chunk: str = "year",
     allow_dirty: bool = False,
     diagnostics: DiagnosticsConfig = DEFAULT_DIAGNOSTICS,
+    recompute: bool = False,
 ) -> list[dict[str, Any]]:
     """Compute a long range as one ``backfill`` run per chunk, resumably.
 
@@ -1325,6 +1337,12 @@ def backfill(
     A stored state or artifact of another configuration under the same name and
     version is refused, never reported as this configuration's history (the audit
     before M9, R2-1).
+
+    ``recompute`` computes every chunk of the range again, whatever is stored, into a
+    new generation of states that starts at the range's first session (:mod:`fu.state`;
+    ADR 0006, amendment 2026-12-25). It is for inputs repaired after they were read. No
+    stored state or artifact is changed. The generation exists once its first chunk is
+    stored; the same call without ``recompute`` then resumes it.
     """
     if allow_dirty:
         raise InputError(
@@ -1340,10 +1358,15 @@ def backfill(
     groups: dict[tuple[int, ...], list[np.datetime64]] = {}
     for s in sessions:
         groups.setdefault(_chunk_key(s, chunk), []).append(s)
+    begins = (
+        state_store.next_generation(state_dir, key, _to_date(sessions[0]), want)
+        if recompute
+        else None
+    )
     report: list[dict[str, Any]] = []
     for days in groups.values():
         first, last = _to_date(days[0]), _to_date(days[-1])
-        if state_store.exists(state_dir, key, last):
+        if begins is None and state_store.exists(state_dir, key, last):
             held, _ = state_store.load(state_dir, key, last)
             if held.config_hash != want:
                 raise InputError(
@@ -1367,6 +1390,8 @@ def backfill(
                         "date_to": last.isoformat(),
                         "run_id": held.produced_by,
                         "status": "already_done",
+                        "generation": state_store.generation_of(state_dir, key, last).number,
+                        "computed_at": published["finished_at"],
                     }
                 )
                 continue
@@ -1382,13 +1407,17 @@ def backfill(
             state_dir,
             allow_dirty=allow_dirty,
             diagnostics=diagnostics,
+            begins=begins,
         )
+        begins = None  # it exists now; the later chunks belong to it by their dates
         report.append(
             {
                 "date_from": first.isoformat(),
                 "date_to": last.isoformat(),
                 "run_id": result.run_id,
                 "status": "computed" if result.new else "already_published",
+                "generation": state_store.generation_of(state_dir, key, last).number,
+                "computed_at": result.manifest["finished_at"],
             }
         )
     return report

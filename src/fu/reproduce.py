@@ -140,6 +140,9 @@ def reproduce(
             allow_dirty=allow_dirty,
             write_state=False,
             diagnostics=diagnostics,
+            start_state_sha256=(
+                None if original_state is None else original_state["sources"][0].get("sha256")
+            ),
         )
         again = result.manifest
         problems: list[str] = []

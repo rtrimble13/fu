@@ -100,7 +100,8 @@ fu --format json backfill --model-file models/us_equity_v1-4.json --from 1999-01
    --state-dir STATE --out RUNS
 ```
 
-- **To resume, run the same command again.** A chunk whose state and artifact are
+- **To resume, run the same command again** (after a recompute, without
+  `--recompute`; below). A chunk whose state and artifact are
   stored is reported `already_done`; the first one missing is computed. A chunk killed
   without its handlers (an OOM kill under `MemoryMax`, SIGKILL) leaves a
   `.run-<uuid>.partial` directory in `RUNS`; the next run removes it, and never one a
@@ -109,6 +110,28 @@ fu --format json backfill --model-file models/us_equity_v1-4.json --from 1999-01
   configuration under the same name and version is refused (exit 3), never reported
   as this one's history (item 1). Use new directories for another configuration.
 - **A clean, tagged checkout.** `--allow-dirty` is refused for a backfill (item 3).
+
+## Recompute years already computed
+
+When input data under a finished history was repaired, compute it again from the first
+year a repair touches to the history's end, with `--recompute` (0.30.0; ADR 0006,
+amendment 2026-12-25):
+
+```bash
+fu --format json backfill --recompute --model-file models/us_equity_v1-4.json \
+   --from 1999-01-04 --to D --chunk year ...   # the same STATE and RUNS as before
+```
+
+- **Nothing stored changes.** The new states are a new generation in `STATE`; the new
+  runs are new artifacts in `RUNS`, beside the old ones, so allow the history's size
+  again on disk. Load them in date order: each supersedes the old run for its dates.
+- **Go to the end of the history.** From its first stored chunk on, the recompute is the
+  chain every later run continues, the nightly's too. A run that starts beyond what it
+  has reached is refused (exit 3), never continued from the old chain.
+- **To resume, drop `--recompute`.** With it, the command starts over in another
+  generation.
+- **A repair made while it runs** can land in a year already recomputed. The report's
+  `computed_at` for each chunk shows which. Recompute again from the first of them.
 
 ## Index levels
 

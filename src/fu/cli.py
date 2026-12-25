@@ -178,6 +178,7 @@ def _backfill(args: argparse.Namespace) -> Result:
         Path(args.state_dir),
         chunk=args.chunk,
         allow_dirty=args.allow_dirty,
+        recompute=args.recompute,
         **_diagnostics_kw(args),
     )
     return {"chunks": chunks}
@@ -857,6 +858,13 @@ def build_parser() -> argparse.ArgumentParser:
     back.add_argument("--from", dest="date_from", required=True, help="first date")
     back.add_argument("--to", dest="date_to", required=True, help="last date")
     back.add_argument("--chunk", choices=("month", "quarter", "year"), default="year")
+    back.add_argument(
+        "--recompute",
+        action="store_true",
+        help="compute every chunk again, though it is done, into a new generation of "
+        "states from --from on (after a repair of the input data); nothing stored is "
+        "changed. To resume it, run the same command without --recompute",
+    )
     data_args(back)
     back.set_defaults(handler=_backfill, name="backfill")
 

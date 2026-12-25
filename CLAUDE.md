@@ -45,9 +45,10 @@ feature. When in doubt, refuse and explain.
 | Winsorizing among nonzero values (`winsor_among_nonzero`); version 4 winsorizes Dividend Yield among the payers; the winsor alert's thresholds for three more styles (diagnostics configuration version 3) | M9 step 2 (ADR 0008, amendment 2026-12-21) | **built** (0.27.0); version 4 (`5f1f2e35…`) **published** 2026-12-21 on the owner's authorization (the agent, through `fu-host`) and synced into fafnir; its 1999 pilot loaded and reviewed 2026-12-21 (no diagnostic breaches); the owner takes it to step 3 |
 | The guards for the full history: a backfill refuses another configuration's history, a killed run's partial is removed by the next run, `--allow-dirty` for research only (`FU_GIT_SHA` checked against the checkout), the coverage gate fails a review date with no ESTU cap | M9 step 3 (the audit of 0.27.0, fu#67: R2-1, R2-5, R2-6, R1-3; ADR 0006 and ADR 0004, amendments 2026-12-22) | **built** (0.28.0); no number or hash changes |
 | The audit's other minor findings: a style lists a descriptor once and a model file records its hash; a descriptor's definition version reaches the hash; a reproduction under another configuration exits 6; `cumulative_return_year` only for whole years and `winsor_hit_rate_mean` the mean of the judged row (diagnostics configuration version 4) | M9 step 3 (fu#67: R2-2, R2-3, R2-4, R2-7, R2-8; ADR 0009, ADR 0008 and ADR 0005, amendments 2026-12-22) | **built** (0.29.0); no model number or published hash changes |
+| Recomputing years already computed (`fu backfill --recompute`): a new generation of states beside the old | M9 step 4 (fu#71; ADR 0006, amendment 2026-12-25) | **built** (0.30.0); no number or hash changes; the recompute of version 4 on the host is open |
 
-Deployed on the host: 0.27.0 (`/opt/fu`, a tagged checkout of `v0.27.0`, since
-2026-12-21).
+Deployed on the host: 0.29.0 (`/opt/fu`), which computed version 4's full history on
+2026-12-24.
 
 Keep this table current. `ROADMAP.md` has the detail.
 
@@ -114,6 +115,7 @@ fu --format json diagnose path/to/artifact     # exit 5 on a breached threshold
 fu --format json compute --from D --to D --dsn DSN --sic-map F --industry-map F \
    --state-dir DIR --out DIR                     # one run; --fixture DIR for Parquet
 fu --format json backfill --from D --to D --chunk year ...   # resumable chunks
+fu --format json backfill --recompute ...    # again, after a repair of the inputs; resume without it
 fu --log-stages --format json backfill ...   # each stage's time and memory to stderr
 fu --format json run reproduce DIR/manifest.json ...          # exit 6 on a mismatch
 fu --format json registry export --sic-map F --industry-map F --out registry.json
@@ -193,7 +195,8 @@ src/fu/
   risk.py          EWMA covariance and specific risk
   indices.py       factor-mimicking index levels
   run.py           a run: engine, estimation, risk, indices, artifact; backfill
-  state.py         the state a run leaves for the next (ESTU, cross-section, sums)
+  state.py         the state a run leaves for the next (ESTU, cross-section, sums), in
+                   generations: a recompute's beside the ones it replaces
   reproduce.py     re-run a manifest and compare
   library.py       the factor lifecycle: factor definitions, research descriptor
                    modules, model files; factor add/retire, model new/publish, index check
