@@ -7,6 +7,11 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- **Documentation** (M12, fu#73 to #75). Usage guides in `docs/guides/`, whose every
+  example a test runs; the README and the documentation index as fu is today; the
+  methodology brought up to `us_equity_v1` version 4, its tables held to the published
+  model file by a test. Nothing that ships changes.
+
 ## [0.30.0] - 2026-12-25
 
 - **A backfill can recompute years already computed** (fu#71; ADR 0006, amendment

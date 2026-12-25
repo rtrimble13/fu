@@ -1,8 +1,8 @@
 # fu
 
 fu is a factor-modeling utility for the [fafnir](https://github.com/rtrimble13/fafnir)
-market-data warehouse. It will compute, for US equities and reproducibly from
-point-in-time data:
+market-data warehouse. It computes, for US equities and reproducibly from point-in-time
+data:
 
 - **factor exposures**: each security's standardized score on market, industry and style
   factors;
@@ -11,19 +11,26 @@ point-in-time data:
 - **specific returns** and a simple **risk model** (factor covariance and specific risk);
 - **factor-mimicking index levels**.
 
+It also holds the model's diagnostics, the analysis library (attribution, risk
+decomposition, portfolio exposures, candidate factors), the macro diagnostics that relate
+economic indicators to factor returns, and a business-cycle regime model.
+
 fu reads the warehouse only through fafnir's `duk` utility and writes its results as
 self-describing files, which fafnir loads, stores and serves.
 
 ## Status
 
-**Scaffold (milestone M1). Nothing is computed yet.** The package installs, the command
-line exists, and the contract for fu's output files is in place and tested. The commands
-that compute anything report the milestone that will deliver them; none pretends to work.
+The model is `us_equity_v1`: a market factor, 26 industries and 14 styles, daily from
+January 1999. Its current published version is 4. [`CLAUDE.md`](CLAUDE.md#status) lists
+what is built and which release brought it, and [`ROADMAP.md`](ROADMAP.md) what is left.
 
 | Document | What it is |
 |---|---|
+| [`docs/guides/`](docs/guides/README.md) | How to run the model, read its diagnostics and analyse a portfolio, with examples |
+| [`docs/methodology.md`](docs/methodology.md) | What each number means and how it is computed |
+| [`docs/runbooks/`](docs/runbooks/) | Adding and retiring a factor, a new model version, reproducing a run |
+| [`docs/`](docs/README.md) | Everything else: decisions (ADRs), test strategy, budgets |
 | [`ROADMAP.md`](ROADMAP.md) | Milestones, exit criteria and dependencies on other repositories |
-| [`docs/`](docs/README.md) | Decisions (ADRs), methodology outline, test strategy, budgets |
 | [`CHANGELOG.md`](CHANGELOG.md) | What each release changed |
 | [`CLAUDE.md`](CLAUDE.md) | The working agreement for agents |
 
@@ -59,55 +66,48 @@ make check
 
 ## Use
 
-```bash
-fu --version
-```
-
-Check a run manifest against the artifact contract that fafnir's loader reads:
+Compute a run from the golden fixture, 50 made-up securities, which needs no warehouse:
 
 ```bash
-fu manifest validate tests/fixtures/factor-manifest.example.json
+W=$(mktemp -d)
+G=tests/fixtures/golden
+echo '{"start_date": "2020-03-25"}' > $W/my-model.json
+fu --format json compute --fixture $G \
+    --sic-map $G/siccodes_synthetic.txt --industry-map $G/industry_map_synthetic.csv \
+    --config $W/my-model.json --from 2020-03-25 --to 2020-06-16 --run-type research \
+    --out $W/runs --state-dir $W/state --allow-dirty
 ```
+
+`my-model.json` sets the model's start to the fixture's first date, so the run needs no
+stored state. Then check the run's manifest against the contract fafnir's loader reads,
+and report its diagnostics:
+
+```bash
+fu manifest validate $W/runs/*/manifest.json
+fu diagnose $W/runs/* --report $W/diagnostics.md  # exits 5
+```
+
+`fu diagnose` exits 5 when a threshold is breached; on a 50-name fixture some are, as
+they should be. The [guides](docs/guides/README.md) go on from here.
 
 Every command takes `--format json` before the command name and then prints one JSON
-object:
+object. `fu --help` lists them:
 
-```bash
-fu --format json manifest validate tests/fixtures/factor-manifest.example.json
-```
+| Command | What it does |
+|---|---|
+| `fu compute`, `fu backfill` | compute a range of dates; a long history in resumable chunks |
+| `fu run reproduce`, `fu index rebuild` | recompute a run and compare; check index levels against returns |
+| `fu diagnose` | report a run's diagnostics and breaches |
+| `fu manifest validate`, `fu registry export` | the files exchanged with fafnir |
+| `fu factor add`, `evaluate`, `retire` | the factor library |
+| `fu model new`, `publish` | model versions |
+| `fu industries census`, `build` | the industry map |
+| `fu macro series`, `betas`, `predict`, `premia` | economic indicators against factor returns |
+| `fu regime new`, `publish`, `compute`, `backfill`, `evaluate` | the business-cycle regime model |
 
-Compute a run (here from the golden fixture; on the host, `--dsn` reads the warehouse
-through duk), then report its diagnostics:
-
-```bash
-fu --format json compute --fixture tests/fixtures/golden \
-    --sic-map tests/fixtures/golden/siccodes_synthetic.txt \
-    --industry-map tests/fixtures/golden/industry_map_synthetic.csv \
-    --config my-model.json --from 2020-03-25 --to 2020-06-16 --run-type research \
-    --out /tmp/fu-out --state-dir /tmp/fu-state --allow-dirty
-fu --format json diagnose /tmp/fu-out/<run_id> --report diagnostics.md
-```
-
-`my-model.json` sets the model's start to the fixture's first date
-(`{"start_date": "2020-03-25"}`) so the run needs no stored state. `fu diagnose` exits 5
-when a threshold is breached; on the 50-name fixture some are, as they should be.
-
-Evaluate a candidate factor (a Parquet or CSV file of `date`, `security_id`, `value`)
-against a run:
-
-```bash
-fu --format json factor evaluate --candidate candidate.csv --artifact /tmp/fu-out/<run_id>
-```
-
-Exit status: `0` ok; `1` unexpected error, or a command that is not built yet; `2`
-usage; `3` input unavailable or invalid; `4` output invariant failed; `5` diagnostic
-threshold breached; `6` reproduction mismatch.
-
-Built: `fu compute`, `fu backfill`, `fu run reproduce`, `fu registry export`,
-`fu diagnose`, `fu factor evaluate`. Still to come, with their milestones
-([ADR 0010](docs/adr/0010-agent-operability.md)): `fu factor add|retire`,
-`fu model new`, `fu index rebuild`. The library functions the skills call are in
-`fu.analysis` (attribution, risk decomposition, candidate evaluation).
+Exit status: `0` ok; `1` unexpected error; `2` usage; `3` input unavailable or invalid;
+`4` output invariant failed; `5` diagnostic threshold breached; `6` reproduction
+mismatch.
 
 ## Releases
 
