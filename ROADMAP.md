@@ -5,7 +5,7 @@ fafnir market-data warehouse. The project's milestones are numbered once, in the
 roadmap, and this file uses those numbers:
 [`doc/plans/operation-fafnir-master-roadmap.md` in rtrimble13/fafnir](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-master-roadmap.md).
 
-Status on 2026-12-21: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
+Status on 2026-12-27: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
 and released, with exit checks waiting for the warehouse; M4b built and released (0.4.0);
 M8 built and released (0.5.0); manifest contract version 2 and portfolio exposures
 (0.6.0); the estimation audit's fixes (0.7.0); M10's fu part, the factor lifecycle
@@ -13,12 +13,15 @@ commands, skills and runbooks (0.8.0); EI-7's diagnostics (0.9.0 to 0.12.0); the
 industry census and map build (0.13.0); cheaper warehouse reads (0.14.0, 0.15.0);
 EI-14's regime model (0.16.0 to 0.18.0); the neighbour order approved (0.18.1, #39) and
 the map built (0.19.0); the backfill inside its memory cap (0.20.0 to 0.22.0, #45); the
-M9 pilot's fixes and versions 2 and 3 of `us_equity_v1` (0.22.1 to 0.26.0). The census passed
+M9 pilot's fixes and versions 2 to 4 of `us_equity_v1` (0.22.1 to 0.27.0); the audit's
+findings closed (0.28.0, 0.29.0); `fu backfill --recompute` (0.30.0); alert limits set on
+the full history (0.31.0). The census passed
 fafnir's M0b coverage gate on 2026-12-16. M9 is under way: the full year 2025 ran on the
-host on 2026-12-19 (0.22.0); version 1's and version 2's 1999 pilots loaded and were
-reviewed; version 3 (`bb81d205…`, the dividend yield capped) was published and synced on
-2026-12-21 (#61) and its 1999 pilot loaded the same day. Next: the review of version 3's
-pilot, then step 3 (the audit) and step 4 (the full history).** The decisions are in
+host on 2026-12-19 (0.22.0); version 4 (`5f1f2e35…`) was published on 2026-12-21 after the
+pilot reviews, and the audit found nothing critical or major (#67); its full history,
+1999 to 2026, was recomputed after the price repairs and loaded on 2026-12-25. Its review
+on 2026-12-27 found Symantec's market cap 54 times too large until 2011 (fafnir#515).
+Next: that repair, one more recompute, then promotion.** The decisions are in
 [`docs/adr/`](docs/adr/README.md).
 
 Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
