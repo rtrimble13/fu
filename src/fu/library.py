@@ -717,6 +717,70 @@ def factor_history(
 # ---------------------------------------------------------------------------
 # fu factor retire
 # ---------------------------------------------------------------------------
+#: The longest gap in calendar days between two runs taken as consecutive. The exchange's
+#: longest closure in the model's life is seven (2001-09-10 to 2001-09-17).
+_MAX_RUN_GAP_DAYS = 7
+
+
+def measure_first_observed(
+    artifacts: list[Path], config: ModelConfig, config_hash: str
+) -> dict[str, Any]:
+    """Each style's first fully observed date (ADR 0005), from the model's own runs.
+
+    ``artifacts`` are run artifacts of this model that start on its first session and
+    follow one another with no gap or overlap. Anything else is refused: a date measured
+    from a later start, or across a hole, would be later than the true one. A style that
+    never reaches the share is null. The runs are read in date order, one at a time, and
+    no further than the date the last style is found.
+    """
+    from fu.artifacts.reader import RunArtifact
+    from fu.exposures import first_fully_observed
+
+    runs = sorted((RunArtifact.open(p) for p in artifacts), key=lambda r: r.manifest["date_from"])
+    if not runs:
+        raise UsageError("no run artifacts to measure from")
+    for run in runs:
+        held = (run.manifest.get("model") or {}).get("config_hash")
+        if held != config_hash:
+            raise InputError(
+                f"run {run.run_id} was computed by configuration {held}, not by "
+                f"{config.name}@{config.version} ({config_hash})"
+            )
+    if runs[0].manifest["date_from"] > config.start_date:
+        raise InputError(
+            f"the runs start on {runs[0].manifest['date_from']}, after the model's start "
+            f"date {config.start_date}: a date measured from them could be too late"
+        )
+    for before, after in zip(runs, runs[1:], strict=False):
+        end = date.fromisoformat(before.manifest["date_to"])
+        start = date.fromisoformat(after.manifest["date_from"])
+        if not 0 < (start - end).days <= _MAX_RUN_GAP_DAYS:
+            raise InputError(
+                f"run {after.run_id} starts on {start}, and the run before it ends on "
+                f"{end}: the runs must follow one another"
+            )
+
+    codes = [s.code for s in config.styles]
+    found: dict[str, str | None] = dict.fromkeys(codes)
+    read: list[RunArtifact] = []
+    for run in runs:
+        rows = run.exposures(["date", "security_id", "in_estu", "market_cap", "imputed", *codes])
+        read.append(run)
+        rows = rows.rename(
+            columns={"market_cap": "cap", "imputed": "imputed_mask"} | {c: f"x_{c}" for c in codes}
+        )
+        for code, first in first_fully_observed(rows, tuple(codes)).items():
+            found[code] = found[code] or first
+        if all(found.values()):
+            break
+    return {
+        "first_observed": found,
+        "date_from": read[0].manifest["date_from"],
+        "date_to": read[-1].manifest["date_to"],
+        "run_ids": [r.run_id for r in read],
+    }
+
+
 def retire_factor(
     code: str,
     *,

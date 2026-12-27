@@ -589,6 +589,48 @@ def test_the_registry_export_is_valid_and_names_the_runs_model(run: RunResult) -
     assert [f["code"] for f in model["factors"]][:3] == ["market", "ind_alpha", "ind_beta"]
 
 
+def test_first_observed_dates_are_measured_from_the_models_own_runs(tmp_path: Path) -> None:
+    """ADR 0005: at least 90% of ESTU cap observed, measured from consecutive runs that
+    start on the model's first session; a date from anything less could be too late."""
+    from fu.exposures import build_exposures
+    from fu.library import measure_first_observed
+
+    sic, ind = load_sic_map(SIC), load_industry_map(IND)
+    ends = [date(2020, 4, 30), date(2020, 5, 29), OUTPUT_END]
+    starts = [OUTPUT_START, date(2020, 5, 1), date(2020, 6, 1)]
+    source = golden_source()
+    runs = [_run(tmp_path, source, a, b) for a, b in zip(starts, ends, strict=True)]
+    paths = [r.artifact for r in runs]
+    want = runs[0].manifest["model"]["config_hash"]
+    chunks = build_exposures(golden_source(), CONFIG, sic, ind, OUTPUT_START, OUTPUT_END)
+    rows = pd.concat([c.rows for c in chunks], ignore_index=True)
+    # The definition, computed here from the engine's rows.
+    rows = rows[rows["in_estu"]]
+    expected: dict[str, str | None] = {}
+    for bit, style in enumerate(V1_STYLES):
+        seen = rows[f"x_{style}"].notna() & ((rows["imputed_mask"].to_numpy() >> bit) & 1 == 0)
+        share = (rows["cap"] * seen).groupby(rows["date"]).sum() / rows.groupby("date")["cap"].sum()
+        hit = share[share >= 0.9]
+        expected[style] = str(pd.Timestamp(hit.index[0]).date()) if len(hit) else None
+
+    measured = measure_first_observed(paths[::-1], CONFIG, want)  # any order given
+    assert measured["first_observed"] == expected
+    assert measured["date_from"] == OUTPUT_START.isoformat()
+    doc = json.loads(registry_json(CONFIG, sic, ind, first_observed=measured["first_observed"]))
+    held = {f["code"]: f["first_observed_date"] for f in doc["factors"]}
+    assert {s: held[s] for s in V1_STYLES} == expected and held["market"] is None
+    assert doc["models"][0]["config_hash"] == want  # never part of the hash
+
+    with pytest.raises(InputError, match="after the model's start"):
+        measure_first_observed(paths[1:], CONFIG, want)
+    with pytest.raises(InputError, match="must follow one another"):
+        measure_first_observed([paths[0], paths[2]], CONFIG, want)
+    with pytest.raises(InputError, match="must follow one another"):
+        measure_first_observed([paths[0], paths[0]], CONFIG, want)
+    with pytest.raises(InputError, match="was computed by configuration"):
+        measure_first_observed(paths, CONFIG, "0" * 64)
+
+
 def _cli(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, dict[str, Any]]:
     code = main(["--format", "json", *args])
     return code, json.loads(capsys.readouterr().out)
@@ -623,6 +665,13 @@ def test_compute_and_reproduce_commands(tmp_path: Path, capsys: pytest.CaptureFi
         capsys,
     )
     assert code == 0 and out["status"] == "ok" and out["new"] is True
+    maps = ["--sic-map", str(SIC), "--industry-map", str(IND), "--config", str(cfg)]
+    export = ["registry", "export", *maps, "--out", str(tmp_path / "registry.json")]
+    code, reg = _cli([*export, "--runs", out["artifact"]], capsys)
+    held = json.loads((tmp_path / "registry.json").read_text(encoding="utf-8"))
+    size = next(f for f in held["factors"] if f["code"] == "size")
+    assert code == 0 and reg["measured"]["run_ids"] == [out["run_id"]]
+    assert size["first_observed_date"] == reg["measured"]["first_observed"]["size"] == "2020-03-25"
     assert {"run_id", "artifact", "summary", "state", "sessions"} <= set(out)
     code, rep = _cli(
         ["run", "reproduce", str(Path(out["artifact"]) / "manifest.json"), *common], capsys

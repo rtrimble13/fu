@@ -223,7 +223,16 @@ def _registry_export(args: argparse.Namespace) -> Result:
             "factor_status": held.registry_statuses(),
             "factor_rows": held.factor_rows,
         }
-    text = registry_json(_config(args), sic_map, industry_map, **extra)
+    config = _config(args)
+    measured: dict[str, Any] | None = None
+    if args.runs:
+        from fu.library import measure_first_observed, model_hash
+
+        measured = measure_first_observed(
+            [Path(p) for p in args.runs], config, model_hash(config, sic_map, industry_map)
+        )
+        extra["first_observed"] = measured["first_observed"]
+    text = registry_json(config, sic_map, industry_map, **extra)
     doc = json.loads(text)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
@@ -233,6 +242,7 @@ def _registry_export(args: argparse.Namespace) -> Result:
         "model": f"{model['name']}.{model['version']}",
         "config_hash": model["config_hash"],
         "factors": len(model["factors"]),
+        **({} if measured is None else {"measured": measured}),
         **({} if args.out else {"registry": doc}),
     }
 
@@ -901,6 +911,12 @@ def build_parser() -> argparse.ArgumentParser:
     reg.add_argument("--industry-map", required=True)
     reg.add_argument("--config", help="JSON object of model settings to override")
     reg.add_argument("--model-file", help=MODEL_FILE_HELP)
+    reg.add_argument(
+        "--runs",
+        nargs="+",
+        help="the model's run artifacts from its start date on: measure each style's first "
+        "fully observed date from them and record it (null without this option)",
+    )
     reg.add_argument("--out", help="file to write; without it the document is printed")
     reg.set_defaults(handler=_registry_export, name="registry export")
 

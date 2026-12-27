@@ -7,6 +7,19 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-27
+
+- **Alert limits set on the full history: diagnostics configuration version 5** (ADR
+  0008, amendment 2026-12-27; fafnir#512). No model number and no model hash changes.
+  - **Every style has its own `winsor_hit_rate` limit**, its highest day in version 4's
+    28 years plus 15%. The first limits came from 1999 alone and raised 14,055 alerts.
+  - **`max_cooks_distance` has a limit, 3.** It is the one row that showed Symantec's
+    market cap, 54 times too large until 2011 (fafnir#515), and nothing judged it.
+  - An artifact recorded under an earlier configuration still reproduces under it.
+- **`fu registry export --runs RUN ...`** measures each style's first fully observed date
+  (ADR 0005) from the model's own runs and records it (fu#75). The runs must start on the
+  model's first session and follow one another. Without the option the dates are null, as
+  before.
 - **Documentation** (M12, fu#73 to #75). Usage guides in `docs/guides/`, whose every
   example a test runs; the README and the documentation index as fu is today; the
   methodology brought up to `us_equity_v1` version 4, its tables held to the published

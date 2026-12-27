@@ -1,12 +1,13 @@
 # fu methodology
 
-This is the model as fu 0.30.0 computes it. The tables give `us_equity_v1` version 4;
+This is the model as fu 0.31.0 computes it. The tables give `us_equity_v1` version 4;
 section 11 says what each earlier version did differently. Where this guide and an
 [ADR](adr/README.md) disagree, the ADR governs, and the guide has a bug.
 
 > **Not here yet** ([#75](https://github.com/rtrimble13/fu/issues/75)): each factor's
-> first fully observed date, and a worked example on real history. Both are measured on
-> the recomputed history (ROADMAP, M9 step 4).
+> first fully observed date, and a worked example on real history. Both wait for the
+> history to be computed again once Symantec's market cap is repaired (section 12;
+> ROADMAP, M9 step 4).
 
 ## 1. What the model is
 
@@ -666,6 +667,7 @@ These come from the source data and are stated wherever results are reported.
 | fafnir links a security to its current CIK only | A company whose registrant is a later holding company or successor has no filing before that registrant's first, and is outside the ESTU until then (113 securities in 1999, among them Comcast until 2002; about 1,130 across the history). No look-ahead fills it: the fix is a CIK history in fafnir, for which no source is known |
 | Which industries are merged is decided over the whole history | The industry map's thin rule counts ESTU names from 1999 to 2026, so a 1999 security's model industry reflects later counts: a fixed look-ahead in the grouping, not in any security's code (ADR 0004, amendment 2026-12-21). Versions 2 to 4 use the map built on version 1's ESTU, by decision |
 | The model industries are coarse: 26 | Thin Fama-French industries are merged by rule (`maps/README.md` lists the groups; ADR 0004, amendments 2026-12-17 and 2026-12-18). Metals & Mining holds steel, gold, coal and other mining, for example, whose returns differ |
+| Symantec's stored price and market cap are 54.5 times too large until April 2011, and wrong by less until April 2013; Time Warner's market cap is about 18 times too large from 2004-03-15 to 2004-05-06 ([fafnir#515](https://github.com/rtrimble13/fafnir/issues/515), found 2026-12-27) | Version 4's stored history is distorted from 1999 to early 2013, most clearly the software industry and Liquidity. It is to be repaired and computed again |
 | Spin-off price adjustment depends on manually maintained rows in the warehouse | Possible one-day return errors on spin-off dates; screened and flagged |
 | Growth needs several fiscal years | Largely imputed in the first years, and its factor returns there mean little. Its first fully observed date (at least 90% of ESTU cap observed, not imputed; ADR 0005) is not measured yet ([#75](https://github.com/rtrimble13/fu/issues/75)) |
 | No risk forecast in the model's first year, or longer | The covariance needs 252 complete sessions, so a style absent early in history delays it further |
