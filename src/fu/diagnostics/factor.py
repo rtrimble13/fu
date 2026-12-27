@@ -129,21 +129,31 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule("exposure", "max_abs_estu_std_dev", "above", 1e-6),
     Rule("exposure", "max_vif", "above", 10.0),
     # The winsor hit rate is judged per style (``winsor_hit_rate``), not over the
-    # model's highest: three styles clip more by their shape, measured on the M9 pilot
-    # (ADR 0008, amendment 2026-12-20). ``max_winsor_hit_rate`` is still computed.
-    # Three more from version 3, measured on the row itself in version 3's 1999 pilot:
-    # the row takes a style's highest descriptor, which sits above the descriptors'
-    # average the first settings were set from (ADR 0008, amendment 2026-12-21).
+    # model's highest; ``max_winsor_hit_rate`` is still computed. Each threshold is the
+    # style's highest day over version 4's full history (7,037 sessions, 1999-01-04 to
+    # 2026-12-23) plus 15%, rounded up to a whole percent (ADR 0008, amendment
+    # 2026-12-27). The general rule is for a style that is not in the list.
     Rule("exposure", "winsor_hit_rate", "above", 0.10),
-    Rule("exposure", "winsor_hit_rate", "above", 0.40, "nonlinear_size"),
-    Rule("exposure", "winsor_hit_rate", "above", 0.30, "dividend_yield"),
-    Rule("exposure", "winsor_hit_rate", "above", 0.20, "earnings_yield"),
-    Rule("exposure", "winsor_hit_rate", "above", 0.18, "profitability"),
-    Rule("exposure", "winsor_hit_rate", "above", 0.18, "investment"),
-    Rule("exposure", "winsor_hit_rate", "above", 0.16, "leverage"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.07, "beta"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.04, "dividend_yield"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.34, "earnings_yield"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.18, "growth"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.29, "investment"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.23, "leverage"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.15, "liquidity"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.17, "momentum"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.51, "nonlinear_size"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.23, "profitability"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.29, "residual_volatility"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.15, "short_term_reversal"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.16, "size"),
+    Rule("exposure", "winsor_hit_rate", "above", 0.17, "value"),
     Rule("exposure", "estu_cap_share_carried_back", "above", 0.05),
     Rule("exposure", "imputed_share", "above", 0.50),
     Rule("return", "share_high_cooks", "above", 0.10),
+    # One security dominating the day's regression: a real event or a bad price or cap.
+    # 22 of the full history's 7,036 sessions are above it (the same amendment).
+    Rule("return", "max_cooks_distance", "above", 3.0),
     Rule("return", "constraint_residual", "abs_above", 1e-10),
     Rule("return", "pure_factor_max_error", "above", 1e-8),
     Rule("return", "condition_number_max", "above", 1e6),
@@ -166,8 +176,9 @@ class DiagnosticsConfig:
     #: amendment 2026-12-22): ``winsor_hit_rate_mean`` is the run's mean of the judged
     #: per-date ``winsor_hit_rate``, and ``cumulative_return_year`` is written only for
     #: a calendar year the run holds whole. A configuration recorded before it keeps
-    #: the earlier computations, so its artifact reproduces (:meth:`since`).
-    version: str = "4"
+    #: the earlier computations, so its artifact reproduces (:meth:`since`). Version 5
+    #: changes thresholds only (ADR 0008, amendment 2026-12-27).
+    version: str = "5"
     rules: tuple[Rule, ...] = DEFAULT_RULES
     #: A bias statistic is judged only on this many observations or more.
     bias_min_observations: int = 60

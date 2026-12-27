@@ -36,10 +36,12 @@ Start with the name of the statistic.
 | `imputed_share` | the share of a style's values that were filled in, not observed | missing statements or short history. Expected for Growth in the first years |
 | `estu_cap_share_carried_back` | cap on an industry code carried back before the first filing | industry returns lean on assumed codes, early in the history |
 | `winsor_hit_rate` | the share of a style's values that were clipped as extreme | the style's distribution is unusual, or its threshold is too tight |
+| `max_cooks_distance` | the most any one stock moved that day's regression | one stock dominated the day: check its price and market cap first. A real event in a very large company does it too |
 | `share_high_cooks` | how many stocks moved the regression by themselves | usually an extreme market day; check the largest returns for bad prices |
 | `bias_statistic` and the two `bias_statistic_..._estu` | realized risk over forecast risk. 1 is right, above 1 means risk was understated | the risk model lagged a change in volatility, if it is one period; a persistent one is a model question |
 
-`winsor_hit_rate` has its own threshold for several styles, and the bias threshold
+`winsor_hit_rate` has its own threshold for each style, set on the full history
+([ADR 0008](../adr/0008-diagnostics-and-analysis-library.md), amendment 2026-12-27), and the bias threshold
 depends on the number of observations. The full catalogue, with every statistic and rule,
 is in the module's documentation: `python -c "import fu.diagnostics.factor as d; print(d.__doc__)"`.
 

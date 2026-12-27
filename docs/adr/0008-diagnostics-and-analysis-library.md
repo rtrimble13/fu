@@ -347,3 +347,48 @@ model hash and no threshold changes.
    amendment's item 4 did for the per-style rows. Those artifacts' rows stay as loaded:
    their `cumulative_return_year` values and their run-level hit rates are the old
    computations, and are not to be read as the corrected ones.
+
+## Amendment 2026-12-27: the limits set on the full history (diagnostics configuration version 5)
+
+Proposed for the owner's decision; accepted when the change that carries it is merged.
+The evidence is the review of handover check H1 (fafnir#512).
+
+**Context.** The amendments of 2026-12-20 and 2026-12-21 set the limits on the 1999
+pilot, "to be reviewed on the full history". Version 4's recomputed history (28 yearly
+runs, 7,037 sessions, 1999-01-04 to 2026-12-23) has 14,375 rows over their limits:
+
+- **14,055 are `winsor_hit_rate`.** The rate rose through the history in most styles, so
+  limits set on its first year are too low. Growth's median day went from 2.9% in 1999 to
+  14.8% in 2025. Four styles are over their limit on every session of 2026, so the
+  nightly report would carry the same breaches each night.
+- **Dividend Yield's limit is too high.** Winsorizing among the payers (version 4) took
+  its rate from 11% to 34% down to at most 3.1%. A limit of 30% could not fire.
+- **320 are bias statistics** (291 of 1,107 by factor and year, 29 of 54 for the test
+  portfolios).
+- **`max_cooks_distance` has no limit.** Symantec's stored market cap is 54.5 times too
+  large until April 2011 (fafnir#515). The highest value in the history, 19.1 on
+  2005-11-02, is a day it fell 19%. The row was written and nothing judged it.
+
+**Decision.**
+
+1. **Each style's `winsor_hit_rate` limit is its highest day over the full history plus
+   15%, rounded up to a whole percent.** A breach then means a day unlike any in 28
+   years. The general rule, 0.10, stays for a style that is not in the list.
+2. **`max_cooks_distance` is judged, above 3.** That is 22 of 7,036 sessions, against a
+   median of 0.15. Some are real events in a very large company, so a breach asks for a
+   look at that day's largest returns and caps. It does not say the run is wrong.
+3. **The bias band is unchanged.** Over the whole history the test portfolios' statistics
+   are 1.00 and 1.02. Single years miss both ways: the median factor is 1.40 in 2008 and
+   1.29 in 2020, and 0.74 in 2003 and 2010. The band reports a real property of the risk
+   model, that it follows a change in volatility with a lag, and widening it would hide
+   that. A volatility-regime adjustment is ADR 0007's to decide.
+4. **No return trimming**, the question the 2026-12-20 review left for the full history.
+   `share_high_cooks` peaks at 8.2% on any day against its limit of 10%, with 2000 to
+   2002 and 2008 no worse than other years.
+5. **Diagnostics configuration version 5** changes thresholds only. The computations are
+   version 4's, and an artifact reproduces under the configuration it recorded.
+
+**Consequences.** The limits are measured on a history that holds the Symantec fault.
+A hit rate counts stocks, so one stock hardly moves it; the limits are checked again
+when the repaired history is loaded. A limit at the highest day does not notice a slow
+rise below it: the yearly review reads the medians by year as well.

@@ -133,6 +133,23 @@ fu --format json backfill --recompute --model-file models/us_equity_v1-4.json \
 - **A repair made while it runs** can land in a year already recomputed. The report's
   `computed_at` for each chunk shows which. Recompute again from the first of them.
 
+## Record the first fully observed dates
+
+Once the full history is computed, measure each style's first fully observed date (ADR
+0005: at least 90% of ESTU cap observed, not imputed) from the version's own runs, and
+record it in the factor library (0.31.0):
+
+```bash
+fu --format json registry export --model-file models/us_equity_v1-4.json \
+   --sic-map ... --industry-map ... --runs RUNS/RUN_1999 RUNS/RUN_2000 ... --out registry.json
+```
+
+Give only the current runs, from the model's first session on. A run of another
+configuration, a gap or an overlap is refused (exit 3), so leave out the runs a recompute
+replaced. The runs are read one at a time, and no further than the last date found. The
+dates are not part of the model's hash. Syncing the file into fafnir is the owner's
+decision, as every sync is.
+
 ## Index levels
 
 Index levels are chained by the runs themselves. `fu index rebuild` rechains them from

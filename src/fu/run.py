@@ -225,6 +225,7 @@ def registry_document(
     model_status: str = "draft",
     factor_status: dict[str, str] | None = None,
     factor_rows: dict[str, dict[str, Any]] | None = None,
+    first_observed: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """The file ``fafnir factor registry sync`` reads: the factors and this model.
 
@@ -232,6 +233,8 @@ def registry_document(
     factor a draft model version adds is a ``candidate``; ADR 0009). ``factor_rows``
     gives the library row of a factor fu does not define in ``fu.descriptors`` (a
     research factor ``fu factor add`` defined): its name, family, definition and inputs.
+    ``first_observed`` gives each style's first fully observed date
+    (:func:`fu.library.measure_first_observed`); without it every date is null.
     """
     from jsonschema import Draft202012Validator
 
@@ -273,6 +276,8 @@ def registry_document(
                 "lookback_sessions": None,
                 "first_observed_date": None,
             }
+        if first_observed is not None and f.code in first_observed:
+            row["first_observed_date"] = first_observed[f.code]
         row["status"] = factor_status.get(f.code, "active")
         rows.append(row)
     doc = {
@@ -1287,6 +1292,7 @@ def registry_json(
     model_status: str = "draft",
     factor_status: dict[str, str] | None = None,
     factor_rows: dict[str, dict[str, Any]] | None = None,
+    first_observed: dict[str, str | None] | None = None,
 ) -> str:
     """The registry file's text for this model, maps bound."""
     bound = bind_maps(config, sic_map, industry_map)
@@ -1296,6 +1302,7 @@ def registry_json(
         model_status=model_status,
         factor_status=factor_status,
         factor_rows=factor_rows,
+        first_observed=first_observed,
     )
     return json.dumps(doc, indent=2, sort_keys=True) + "\n"
 

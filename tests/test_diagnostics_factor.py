@@ -247,22 +247,38 @@ def test_the_winsor_hit_rate_is_judged_per_style(run: RunResult) -> None:
     """ADR 0008, amendments 2026-12-20 and 2026-12-21: each style's hit rate (its
     descriptors' highest) is a row, judged by the style's own rule where there is one
     and by the general rule otherwise; the model-wide highest is still reported, and no
-    longer judged. Configuration version 3 has six styles with their own rule; version 4
-    keeps them (it changed two run-level computations, ADR 0008, amendment 2026-12-22)."""
+    longer judged. From configuration version 5 every v1 style has its own rule, set on
+    the full history (ADR 0008, amendment 2026-12-27)."""
     d = _diag(run.artifact)
     per = d[d["name"] == "winsor_hit_rate"]
     assert set(per["factor_code"]) == {s.code for s in CONFIG.styles}
-    assert DEFAULT_DIAGNOSTICS.version == "4"
+    assert DEFAULT_DIAGNOSTICS.version == "5"
     own = {
-        "nonlinear_size": 0.40, "dividend_yield": 0.30, "earnings_yield": 0.20,
-        "profitability": 0.18, "investment": 0.18, "leverage": 0.16,
+        "beta": 0.07, "dividend_yield": 0.04, "earnings_yield": 0.34, "growth": 0.18,
+        "investment": 0.29, "leverage": 0.23, "liquidity": 0.15, "momentum": 0.17,
+        "nonlinear_size": 0.51, "profitability": 0.23, "residual_volatility": 0.29,
+        "short_term_reversal": 0.15, "size": 0.16, "value": 0.17,
     }  # fmt: skip
+    assert set(own) == {s.code for s in CONFIG.styles}
     for code, thr in per.groupby("factor_code")["threshold"].unique().items():
-        assert list(thr) == [own.get(code, 0.10)], code
+        assert list(thr) == [own[str(code)]], code
     assert (per["breached"] == (per["value"] > per["threshold"])).all()
     top = d[d["name"] == "max_winsor_hit_rate"].set_index("date")
     assert top["threshold"].isna().all() and not top["breached"].any()
     assert np.allclose(per.groupby("date")["value"].max().loc[top.index], top["value"])
+
+
+def test_one_security_dominating_a_day_is_judged(run: RunResult) -> None:
+    """``max_cooks_distance`` has a limit from configuration version 5: Symantec's cap,
+    54 times too large, went unseen because it had none (ADR 0008, amendment 2026-12-27)."""
+    from fu.diagnostics.factor import rejudge
+
+    rows = [r for r in _diag(run.artifact).to_dict("records") if r["name"] == "max_cooks_distance"]
+    assert rows
+    rows[0]["value"], rows[1]["value"] = 3.0, 3.01
+    judged = rejudge(rows, DEFAULT_DIAGNOSTICS)
+    assert [r["threshold"] for r in judged[:2]] == [3.0, 3.0]
+    assert [bool(r["breached"]) for r in judged[:2]] == [False, True]
 
 
 def test_a_factor_rule_round_trips_and_a_recorded_configuration_keeps_its_hash() -> None:
@@ -280,10 +296,9 @@ def test_a_factor_rule_round_trips_and_a_recorded_configuration_keeps_its_hash()
     assert recorded.as_dict() == old
     assert recorded.rule("exposure", "max_winsor_hit_rate").threshold == 0.1  # type: ignore[union-attr]
     assert not recorded.has_rule("exposure", "winsor_hit_rate")
-    assert DEFAULT_DIAGNOSTICS.rule("exposure", "winsor_hit_rate", "beta").threshold == 0.1  # type: ignore[union-attr]
-    assert (
-        DEFAULT_DIAGNOSTICS.rule("exposure", "winsor_hit_rate", "dividend_yield").threshold == 0.3
-    )  # type: ignore[union-attr]
+    rule = DEFAULT_DIAGNOSTICS.rule
+    assert rule("exposure", "winsor_hit_rate", "a_new_style").threshold == 0.1  # type: ignore[union-attr]
+    assert rule("exposure", "winsor_hit_rate", "dividend_yield").threshold == 0.04  # type: ignore[union-attr]
     bad = dict(doc, rules=[{**doc["rules"][0], "factor": "x"}])
     with pytest.raises(ValueError, match="unknown key"):
         DiagnosticsConfig.from_dict(bad)
