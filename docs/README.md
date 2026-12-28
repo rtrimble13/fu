@@ -4,7 +4,7 @@
 |---|---|---|
 | [`adr/`](adr/README.md) | Architecture decision records: why fu is what it is | ADRs 0001–0012 accepted (0011–0012 at Gate B, 2026-12-06) |
 | [`guides/`](guides/README.md) | Running the model, reading diagnostics, attribution and risk from Python; CI runs every example | current (M12) |
-| [`methodology.md`](methodology.md) | The model, conventions, transformations, estimation, risk, known data limitations | current for version 4; its measured dates and real worked example wait for a history on repaired prices (#75, fafnir#515) |
+| [`methodology.md`](methodology.md) | The model, conventions, transformations, estimation, risk, known data limitations | current for version 4; its measured dates and real worked example are open (#75) |
 | [`test-strategy.md`](test-strategy.md) | What is tested and what is deliberately not | current |
 | [`performance-budgets.md`](performance-budgets.md) | Time and memory budgets and the measurements behind them | current |
 | [`runbooks/`](runbooks/) | Adding a factor, retiring a factor, a new model version, reproducing a run | current (M10) |
