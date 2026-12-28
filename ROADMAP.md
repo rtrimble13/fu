@@ -5,7 +5,7 @@ fafnir market-data warehouse. The project's milestones are numbered once, in the
 roadmap, and this file uses those numbers:
 [`doc/plans/operation-fafnir-master-roadmap.md` in rtrimble13/fafnir](https://github.com/rtrimble13/fafnir/blob/main/doc/plans/operation-fafnir-master-roadmap.md).
 
-Status on 2026-12-27: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
+Status on 2026-12-28: **M1 built and released (0.1.0); M4 (0.2.0) and M5 (0.3.0) built
 and released, with exit checks waiting for the warehouse; M4b built and released (0.4.0);
 M8 built and released (0.5.0); manifest contract version 2 and portfolio exposures
 (0.6.0); the estimation audit's fixes (0.7.0); M10's fu part, the factor lifecycle
@@ -19,9 +19,10 @@ the full history (0.31.0). The census passed
 fafnir's M0b coverage gate on 2026-12-16. M9 is under way: the full year 2025 ran on the
 host on 2026-12-19 (0.22.0); version 4 (`5f1f2e35…`) was published on 2026-12-21 after the
 pilot reviews, and the audit found nothing critical or major (#67); its full history,
-1999 to 2026, was recomputed after the price repairs and loaded on 2026-12-25. Its review
-on 2026-12-27 found Symantec's market cap 54 times too large until 2011 (fafnir#515).
-Next: that repair, one more recompute, then promotion.** The decisions are in
+1999 to 2026, was reviewed on 2026-12-27, which found Symantec's market cap 54 times too
+large until 2011 (fafnir#515). That was repaired, and the history recomputed with 0.31.0
+and loaded, the same day. Next: the owner's review of the new diagnostics, then
+promotion.** The decisions are in
 [`docs/adr/`](docs/adr/README.md).
 
 Requirement IDs (R1 to R16) are defined in the master roadmap. In short: R1 the
@@ -48,9 +49,9 @@ end of this file. It changes none of the milestones below.
 | M5 | Estimation engine, risk model, run artifacts | M4 | built (0.3.0); host checks open |
 | M8 | Diagnostics and analysis library | M5; fafnir M6 | built, released 0.5.0; portfolio exposures added in 0.6.0 |
 | Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | all findings closed in 0.7.0 |
-| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-22): version 4 published and its 1999 pilot reviewed; step 3's audit done (fu#67), its guards in 0.28.0, the other minor findings in 0.29.0; step 4, the full history, computed on the host 2026-12-24 with 0.29.0 and loaded in fafnir by 2026-12-25 (1999 to 2026); recomputed after the price repairs with 0.30.0 (`fu backfill --recompute`, fu#71) and loaded 2026-12-25; its diagnostics reviewed 2026-12-27, which found Symantec's market cap 54 times too large until 2011 (fafnir#515): to be repaired and computed again before promotion |
+| M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-28): version 4 published and its 1999 pilot reviewed; step 3's audit done (fu#67), its guards in 0.28.0, the other minor findings in 0.29.0; step 4, the full history, computed on the host 2026-12-24 with 0.29.0 and loaded in fafnir by 2026-12-25 (1999 to 2026); recomputed after the price repairs with 0.30.0 (`fu backfill --recompute`, fu#71) and loaded 2026-12-25; its diagnostics reviewed 2026-12-27, which found Symantec's market cap 54 times too large until 2011 (fafnir#515); repaired, recomputed with 0.31.0 and loaded again 2026-12-27; the owner's review of the new diagnostics, then promotion, are next |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | built, 0.8.0; the end-to-end run on a real factor is open |
-| M12 | Documentation and handover (fu's part) | all | in progress (2026-12-25): the README, the usage guides and the methodology's text written (#73, #74, #75); the methodology's measured numbers (#75) wait for a history on repaired prices (fafnir#515) |
+| M12 | Documentation and handover (fu's part) | all | in progress (2026-12-28): the README, the usage guides and the methodology's text written (#73, #74, #75); the methodology's measured numbers (#75) are open, and the history on repaired prices they waited for is loaded (2026-12-27) |
 
 The fafnir milestones fu waits on: **M0a** Treasury rates, **M0b** point-in-time
 classification from SEC EDGAR, **M2** the factor schema and store, **M3** bulk
@@ -404,9 +405,14 @@ The recomputed history's diagnostics were reviewed 2026-12-27 (fafnir#512, H1):
   them on the full history and judges `max_cooks_distance` (ADR 0008, amendment
   2026-12-27).
 
-Next, on the host: repair the prices, deploy 0.31.0, recompute from 1999 and load again;
-then compare the two histories and decide the promotion. The first fully observed dates
-are recorded from that history (`fu registry export --runs`).
+The prices were repaired, and the history recomputed from 1999 with 0.31.0 (28 yearly
+runs, 1999-01-04 to 2026-12-23) and loaded, on 2026-12-27. Under the new limits 337
+diagnostic rows are breached: 324 bias statistics, and 13 days of `max_cooks_distance`
+above 3, the largest 6.30 on 2022-09-01. The highest value in 2005 fell from 19.1 to 1.7.
+
+Next: the owner reviews those diagnostics, compares the two histories and decides the
+promotion. The first fully observed dates are recorded from the new history (`fu registry
+export --runs`).
 
 ### M10 — Daily automation and the factor-lifecycle skills (fu's part)
 
@@ -458,7 +464,7 @@ R-IDs: R10, R13. Scoped 2026-12-25 with fafnir's part (rtrimble13/fafnir#508 to 
 |---|---|---|
 | The README and the documentation index describe fu as built | #73 | done |
 | Usage guides ([`docs/guides/`](docs/guides/README.md)): running and reproducing, diagnostics, attribution and risk from Python. Adding a factor is the [runbook](docs/runbooks/add-factor.md)'s | #74 | done; `tests/test_guides.py` runs every example |
-| The [methodology guide](docs/methodology.md) completed: its text for version 4 (`tests/test_methodology.py` holds its tables to the model file); then each factor's first fully observed date and a worked example from the real history | #75 | text done; `fu registry export --runs` records the dates (0.31.0); the numbers wait for a history on repaired prices (fafnir#515) |
+| The [methodology guide](docs/methodology.md) completed: its text for version 4 (`tests/test_methodology.py` holds its tables to the model file); then each factor's first fully observed date and a worked example from the real history | #75 | text done; `fu registry export --runs` records the dates (0.31.0); the numbers are open, and the history on repaired prices they waited for is loaded (2026-12-27) |
 | fu's rows of the project's traceability matrix, and the handover checks | rtrimble13/fafnir#511, rtrimble13/fafnir#512 | fafnir's |
 
 Exit criteria: every example in the guides runs in CI or against the fixture; the
