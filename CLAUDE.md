@@ -160,7 +160,7 @@ fu --format json regime backfill --from D --to D --model-file F ... --out DIR  #
 fu --format json run reproduce DIR/manifest.json --dsn DSN    # a regime run needs no maps
 # The review report (smoothed values here only, labelled; NBER's dates are labels only)
 fu --format json regime evaluate --runs DIR [DIR ...] --model-file F --nber USREC \
-   --level L --dsn DSN|--fixture DIR --out DIR [--report F.md]
+   --level L [--confirm-months N] --dsn DSN|--fixture DIR --out DIR [--report F.md]
 ```
 
 Computing commands and `registry export` take `--model-file` for a version `fu model new`

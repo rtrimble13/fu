@@ -70,6 +70,9 @@ FIRST_DRAFT: dict[str, Any] = {
 
 FIRST_VERSION = "1"
 
+#: The document's parts a version may leave out (fafnir's contract version 2).
+OPTIONAL_PARTS = ("outliers",)
+
 
 @cache
 def _document_validator() -> Draft202012Validator:
@@ -189,7 +192,8 @@ def load_regime_model(path: str | Path) -> RegimeModelFile:
 
 
 def _set(document: dict[str, Any], assignment: str) -> None:
-    """Apply ``a.b.c=VALUE`` (VALUE as JSON, or a bare string) to an existing key."""
+    """Apply ``a.b.c=VALUE`` (VALUE as JSON, or a bare string) to an existing key, or to
+    an optional part of the document the contract names (``outliers``) that is absent."""
     path, sep, raw = assignment.partition("=")
     if not sep or not path:
         raise UsageError(f"--set {assignment!r}: write KEY=VALUE, KEY a dotted path")
@@ -199,7 +203,8 @@ def _set(document: dict[str, Any], assignment: str) -> None:
         if not isinstance(node, dict) or key not in node:
             raise UsageError(f"--set {path}: the document has no {key!r} there")
         node = node[key]
-    if not isinstance(node, dict) or keys[-1] not in node:
+    optional = len(keys) == 1 and keys[0] in OPTIONAL_PARTS
+    if not isinstance(node, dict) or (keys[-1] not in node and not optional):
         raise UsageError(f"--set {path}: the document has no such key")
     try:
         value = json.loads(raw)

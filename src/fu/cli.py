@@ -635,6 +635,7 @@ def _regime_evaluate(args: argparse.Namespace) -> Result:
         args.runs,
         nber=args.nber,
         level=args.level,
+        confirm_months=args.confirm_months,
         out=args.out,
         report=args.report,
         dry_run=args.dry_run,
@@ -1159,6 +1160,14 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         type=float,
         help="P(contraction) at or above it is the model's contraction state",
+    )
+    reval.add_argument(
+        "--confirm-months",
+        type=int,
+        default=1,
+        metavar="N",
+        help="the state is contraction only from the Nth consecutive month at or above "
+        "--level (default 1: the month alone)",
     )
     reval.add_argument("--out", required=True, help="an empty directory for the outputs")
     reval.add_argument("--report", help="also write a Markdown report here")

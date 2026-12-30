@@ -42,7 +42,7 @@ VENDORED_SHA256 = {
         "77a1d0bc5b953a16ae1997c94a61881d96c8aaefb9bd77a44e9913301e59f592"
     ),
     "regime-manifest.schema.json": (
-        "1e26b91f18c748fc481bf85945aaaabcf6aa2a4a1b073abf9437776a3f8daf96"
+        "d2bf54f2c367d18378f06ba4c2928b399fa33b51f7d2c626a12bfbf822fcbe54"
     ),
 }
 

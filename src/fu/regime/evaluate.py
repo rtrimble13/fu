@@ -10,20 +10,25 @@ contraction that the **first** run to report the month gave (the earliest as-of 
 at one date a daily run before a backfill run before a research run). That is what was
 known then. Against the labels (``USREC``, read latest: ex post) the report gives
 
-- Harding and Pagan's concordance of the state ``P(contraction) >= level`` with NBER's
+- Harding and Pagan's concordance of the model's state with NBER's. The state is
+  contraction where ``P(contraction) >= level`` in the month and in the
+  ``confirm_months - 1`` months before it, one after the other (1, the default: the
+  month alone)
   (:func:`fu.diagnostics.timeseries.concordance`);
 - the quadratic probability score ``mean((p - r)^2)`` and the log score
   ``-mean(r log p + (1 - r) log(1 - p))`` (``inf`` where a run gave a certain wrong
   answer: nothing is clipped);
 - at each NBER peak and trough in the span, the first run whose reference month is
-  after the turn and whose probability crossed ``level`` (at or above it after a peak,
-  below it after a trough), before the next turn: its as-of date, and the months from
+  after the turn and whose state is contraction (after a peak) or is not (after a
+  trough), before the next turn: its as-of date, and the months from
   the turn and from NBER's announcement of it to that date. The announcement date is
   the one fafnir serves with the label read (``inputs.nber_turns``); a turn served
   without one says so;
-- false signals: each run of consecutive reference months at or above ``level`` that
-  holds no NBER recession month;
-- the parameters' path: every run's estimates and standard errors, by as-of date.
+- false signals: each run of consecutive reference months in the contraction state
+  that holds no NBER recession month;
+- the parameters' path: every run's estimates and standard errors, by as-of date;
+- past recessions under the last run's parameters: whether each still registers as a
+  contraction when those parameters are run over the last input (``last_parameters``).
 
 Every result is given for all months and split into **genuine real time** (the run's
 input rested on no ``lag_rule`` value: ``dated_by_rule`` is 0) and **pseudo real
@@ -59,17 +64,21 @@ from fu.diagnostics import timeseries as ts
 from fu.diagnostics.macro import EX_POST, LABEL_CODES
 from fu.errors import InputError, UsageError
 from fu.regime.model import RegimeModelFile, check_document
-from fu.regime.run import RegimeSource, read_input
+from fu.regime.run import RegimeSource, estimation_values, read_input
 from fu.regime.switching import (
     PARAMETERS,
     STATES,
     SwitchingInputError,
     SwitchingParams,
+    hamilton_filter,
     kim_smoother,
 )
 
 FILTERED = "filtered probability; not a forecast"
 SMOOTHED = "smoothed (uses data after each month; evaluation only)"
+LAST_PARAMETERS = (
+    "the last run's parameters over its whole input (uses data after each month; evaluation only)"
+)
 GENUINE = "genuine real time (no lag_rule value in the run's input)"
 PSEUDO = "pseudo real time (the run's input rested on lag_rule values)"
 BASES = {"genuine": GENUINE, "pseudo": PSEUDO}
@@ -209,27 +218,69 @@ def turning_points(labels: pd.Series) -> list[dict[str, Any]]:
     return out
 
 
+def contraction_state(
+    months: Sequence[date], p: Sequence[float], level: float, confirm_months: int = 1
+) -> list[bool]:
+    """The model's state at each of ``months`` (in order): contraction where ``p`` is at
+    or above ``level`` in the month and in the ``confirm_months - 1`` months before it.
+
+    A month missing from ``months`` confirms nothing: the count starts again after it.
+    The first month below ``level`` ends the state. A month's state uses no later month.
+    """
+    out: list[bool] = []
+    count = 0
+    prev: date | None = None
+    for month, value in zip(months, p, strict=True):
+        if prev is not None and _months_between(prev, month) != 1:
+            count = 0
+        count = count + 1 if value >= level else 0
+        out.append(count >= confirm_months)
+        prev = month
+    return out
+
+
+def run_states(path: Sequence[Run], level: float, confirm_months: int = 1) -> list[bool]:
+    """The state each run of ``path`` (in as-of order) gives its own reference month.
+
+    The months before it are taken as first reported, by runs no later than it: what
+    was known when it ran."""
+    first: dict[date, float] = {}
+    out: list[bool] = []
+    for r in path:
+        months = [m for m in sorted(first) if m < r.reference_month]
+        months = months[len(months) - min(len(months), confirm_months - 1) :]
+        values = [first[m] for m in months]
+        state = contraction_state(
+            [*months, r.reference_month], [*values, r.p_contraction], level, confirm_months
+        )
+        out.append(state[-1])
+        first.setdefault(r.reference_month, r.p_contraction)
+    return out
+
+
 def detections(
     turns: Sequence[dict[str, Any]],
     runs: Sequence[Run],
     level: float,
     announced: dict[tuple[str, date], date],
+    confirm_months: int = 1,
 ) -> list[dict[str, Any]]:
     """At each turn, the first run (by as-of date) whose reference month is after the
-    turn and whose probability crossed ``level`` the turn's way, before the next turn's
-    month is reported."""
+    turn and whose state is the turn's (contraction after a peak, not after a trough),
+    before the next turn's month is reported."""
     path = path_runs(runs)
+    states = run_states(path, level, confirm_months)
     out = []
     for i, t in enumerate(turns):
         nxt = turns[i + 1]["month"] if i + 1 < len(turns) else None
         peak = t["turn"] == "peak"
         between = [
-            r
-            for r in path
+            (r, state)
+            for r, state in zip(path, states, strict=True)
             if r.reference_month > t["month"] and (nxt is None or r.reference_month <= nxt)
         ]
         hit = next(
-            (r for r in between if (r.p_contraction >= level) == peak),
+            (r for r, state in between if state == peak),
             None,
         )
         ann = announced.get((t["turn"], t["month"]))
@@ -262,14 +313,16 @@ def detections(
     return out
 
 
-def false_signals(path: pd.DataFrame, labels: pd.Series, level: float) -> list[dict[str, Any]]:
-    """Each run of consecutive reference months at or above ``level`` that holds no
+def false_signals(
+    path: pd.DataFrame, labels: pd.Series, level: float, confirm_months: int = 1
+) -> list[dict[str, Any]]:
+    """Each run of consecutive reference months in the contraction state that holds no
     NBER recession month."""
+    states = _path_states(path, level, confirm_months)
     episodes: list[list[Any]] = []
     open_episode = False
     prev: date | None = None
-    for row in path.itertuples(index=False):
-        above = row.p_contraction >= level
+    for row, above in zip(path.itertuples(index=False), states, strict=True):
         follows = prev is not None and _months_between(prev, row.reference_month) == 1
         if above and open_episode and follows:
             episodes[-1].append(row)
@@ -294,6 +347,12 @@ def false_signals(path: pd.DataFrame, labels: pd.Series, level: float) -> list[d
     return out
 
 
+def _path_states(path: pd.DataFrame, level: float, confirm_months: int) -> list[bool]:
+    return contraction_state(
+        path["reference_month"].tolist(), path["p_contraction"].tolist(), level, confirm_months
+    )
+
+
 def scores(p: np.ndarray, r: np.ndarray) -> dict[str, Any]:
     """The quadratic probability score and the log score; nothing is clipped."""
     p = np.asarray(p, dtype=float)
@@ -309,8 +368,9 @@ def scores(p: np.ndarray, r: np.ndarray) -> dict[str, Any]:
     }
 
 
-def concordance_of(p: np.ndarray, r: np.ndarray, level: float) -> dict[str, Any]:
-    state = (np.asarray(p, dtype=float) >= level).astype(float)
+def concordance_of(state: np.ndarray, r: np.ndarray) -> dict[str, Any]:
+    """Concordance of the model's state (true: contraction) with NBER's 0/1 label."""
+    state = np.asarray(state).astype(float)
     r = np.asarray(r, dtype=float)
     if len(state) < 3 or np.ptp(state) == 0 or np.ptp(r) == 0:
         return {
@@ -332,10 +392,15 @@ def concordance_of(p: np.ndarray, r: np.ndarray, level: float) -> dict[str, Any]
     }
 
 
-def by_basis(path: pd.DataFrame, labels: pd.Series, level: float) -> dict[str, Any]:
-    """Concordance and scores over all labelled months, and over each basis apart."""
+def by_basis(
+    path: pd.DataFrame, labels: pd.Series, level: float, confirm_months: int = 1
+) -> dict[str, Any]:
+    """Concordance and scores over all labelled months, and over each basis apart. The
+    state is the whole path's: a month's confirmation may come from the other basis."""
+    states = np.array(_path_states(path, level, confirm_months), dtype=bool)
     lab = path["reference_month"].map(labels)
     known = path[lab.notna()]
+    states = states[lab.notna().to_numpy()]
     lab = lab[lab.notna()].astype(float)
     out: dict[str, Any] = {}
     for key, mask in (
@@ -348,7 +413,7 @@ def by_basis(path: pd.DataFrame, labels: pd.Series, level: float) -> dict[str, A
         out[key] = {
             "label": {"all": "all months", **BASES}[key],
             "scores": scores(p, r),
-            "concordance": concordance_of(p, r, level),
+            "concordance": concordance_of(states[mask], r),
         }
     return out
 
@@ -368,6 +433,41 @@ def parameter_path(runs: Sequence[Run]) -> pd.DataFrame:
             row[f"{name}_se"] = r.standard_errors[name]
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+def last_parameters(
+    frame: pd.DataFrame, labels: pd.Series, level: float, confirm_months: int = 1
+) -> list[dict[str, Any]]:
+    """Whether the last run's parameters still classify each past recession as one.
+
+    ``frame`` is the smoothed frame; its filtered column runs the last run's parameters
+    over the last input. For each NBER recession with both turns in ``labels``: the
+    months, those in the contraction state, and the highest probability. The real-time
+    path cannot show this: it ran each recession with that day's parameters, and a later
+    extreme month can change them so that an ordinary recession no longer registers."""
+    months = frame["month"].tolist()
+    p = frame["p_contraction_last_parameters"].tolist()
+    states = contraction_state(months, p, level, confirm_months)
+    turns = turning_points(labels)
+    out = []
+    for peak, trough in zip(turns, turns[1:], strict=False):
+        if peak["turn"] != "peak":
+            continue
+        rows = [i for i, m in enumerate(months) if peak["month"] < m <= trough["month"]]
+        if not rows:
+            continue
+        in_state = sum(states[i] for i in rows)
+        out.append(
+            {
+                "peak": peak["month"],
+                "trough": trough["month"],
+                "months": len(rows),
+                "months_in_state": in_state,
+                "recognised": in_state > 0,
+                "highest_p": max(p[i] for i in rows),
+            }
+        )
+    return out
 
 
 # --------------------------------------------------------------------------------------
@@ -411,7 +511,8 @@ def smoothed_path(
     source: RegimeSource, model: RegimeModelFile, last: Run
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """The Kim smoother over the input as known at ``last``'s as-of date, with its
-    parameters. The read must be the one the run digested."""
+    parameters, and the filter beside it (:func:`last_parameters`). The read must be the
+    one the run digested."""
     document = check_document(model.document)
     data = read_input(
         source,
@@ -429,13 +530,16 @@ def smoothed_path(
             )
     try:
         params = SwitchingParams(*(last.parameters[name] for name in PARAMETERS))
-        result = kim_smoother(data.values, params)
+        values = estimation_values(document, data.values)
+        result = kim_smoother(values, params)
+        filtered = hamilton_filter(values, params).filtered
     except SwitchingInputError as exc:  # pragma: no cover - a stored estimate is valid
         raise InputError(f"run {last.run_id}'s parameters cannot be smoothed with: {exc}") from exc
     frame = pd.DataFrame(
         {
             "month": list(data.months),
             "p_contraction_smoothed": result.smoothed[:, STATES.index("contraction")],
+            "p_contraction_last_parameters": filtered[:, STATES.index("contraction")],
             "label": result.label,
         }
     )
@@ -456,11 +560,14 @@ def evaluate(
     out: str,
     report: str | None,
     dry_run: bool = False,
+    confirm_months: int = 1,
 ) -> dict[str, Any]:
     from fu.macro import _code, _md_table, prepare_out, write_outputs
 
     if not 0.0 < level < 1.0:
         raise UsageError(f"--level must lie strictly between 0 and 1, not {level}")
+    if confirm_months < 1:
+        raise UsageError(f"--confirm-months must be at least 1, not {confirm_months}")
     target = prepare_out(out)
     runs = read_runs(runs_paths, model)
     path = realtime_path(runs)
@@ -469,13 +576,14 @@ def evaluate(
     labels, announced, label_read = labels_and_announcements(source, nber, first, last_month)
     path["nber"] = path["reference_month"].map(labels)
     turns = turning_points(labels)
-    detected = detections(turns, runs, level, announced)
-    false = false_signals(path, labels, level)
-    measures = by_basis(path, labels, level)
+    detected = detections(turns, runs, level, announced, confirm_months)
+    false = false_signals(path, labels, level, confirm_months)
+    measures = by_basis(path, labels, level, confirm_months)
     params = parameter_path(runs)
     last = path_runs(runs)[-1]
     smoothed, smoothed_read = smoothed_path(source, model, last)
     smoothed["nber"] = smoothed["month"].map(labels)
+    recognised = last_parameters(smoothed, labels, level, confirm_months)
 
     basis_counts = path["basis"].value_counts().to_dict()
     summary = {
@@ -483,6 +591,7 @@ def evaluate(
         "config_hash": model.config_hash,
         "status": model.status,
         "level": level,
+        "confirm_months": confirm_months,
         "runs": len(runs),
         "as_of_dates": len(path_runs(runs)),
         "first_reference_month": first,
@@ -500,6 +609,12 @@ def evaluate(
             "pseudo": sum(1 for f in false if "pseudo" in f["bases"]),
             "episodes": false,
         },
+        "last_parameters": {
+            "label": LAST_PARAMETERS,
+            "recessions": len(recognised),
+            "recognised": sum(1 for r in recognised if r["recognised"]),
+            "episodes": recognised,
+        },
         "smoothed": {"as_of": last.as_of, "run_id": last.run_id, "months": len(smoothed)},
     }
     provenance = {
@@ -512,6 +627,7 @@ def evaluate(
             "config_hash": model.config_hash,
             "nber": nber,
             "level": level,
+            "confirm_months": confirm_months,
             "runs": [str(p) for p in runs_paths],
         },
         "reads": {
@@ -568,6 +684,8 @@ def _report(
     md_table: Any,
 ) -> str:
     s = summary
+    n = s["confirm_months"]
+    confirmed = "" if n == 1 else f" in {n} consecutive reference months"
     lines = [
         f"# Regime model review: {s['model']}",
         "",
@@ -576,7 +694,7 @@ def _report(
         f"{s['first_reference_month']} to {s['last_reference_month']}",
         f"- Real-time path: the first run's {FILTERED}, per reference month",
         f"- NBER's dates ({s['nber']['code']}) are labels only, {EX_POST}",
-        f"- Level: P(contraction) >= {s['level']} is the model's contraction state",
+        f"- Level: P(contraction) >= {s['level']}{confirmed} is the model's contraction state",
         f"- Months: {s['months']['genuine']} {GENUINE}; {s['months']['pseudo']} {PSEUDO}",
         "",
         "Nothing in this report is a forecast: no probability of a month after a run's "
@@ -622,6 +740,17 @@ def _report(
             f"- {e['first_month']} to {e['last_month']} ({e['months']} months; first seen "
             f"as of {e['first_as_of']}; {', '.join(e['bases'])})"
         )
+    lp = s["last_parameters"]
+    lines += [
+        "",
+        "## Past recessions under the last parameters",
+        "",
+        f"{lp['recognised']} of {lp['recessions']} recognised: {lp['label']}. The real-time "
+        "path cannot show this, since it ran each recession with that day's parameters.",
+        "",
+    ]
+    if lp["episodes"]:
+        lines += md_table(pd.DataFrame(lp["episodes"]), list(lp["episodes"][0]))
     lines += [
         "",
         "## The parameters across the expanding window",

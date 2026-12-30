@@ -139,6 +139,10 @@ def test_a_new_version_from_another_records_its_predecessor(tmp_path: Path) -> N
         "version": "1",
         "config_hash": regime_config_hash(FIRST_DRAFT),
     }
+    # An optional part the source does not have may be added.
+    limit = '{"rule": "limit_to_median_mad", "max_robust_sd": 4}'
+    third = _draft(tmp_path, "m5.json", version="5", source=first, sets=[f"outliers={limit}"])
+    assert load_regime_model(third).document["outliers"]["max_robust_sd"] == 4
     # A version that changes nothing is refused, and so is the source's own label.
     with pytest.raises(InputError, match="changes nothing"):
         _draft(tmp_path, "m3.json", version="3", source=first)
@@ -151,6 +155,8 @@ def test_a_new_version_from_another_records_its_predecessor(tmp_path: Path) -> N
     [
         ("estimation.sigma_flor=1", UsageError, "no such key"),
         ("nothing", UsageError, "KEY=VALUE"),
+        ("outlier=1", UsageError, "no such key"),
+        ('outliers={"rule": "drop", "max_robust_sd": 4}', InputError, "not a regime model"),
         ("specification.ar_order=1", InputError, "not a regime model document"),
         ("starts.split_quantiles=[0.1,0.1]", InputError, "not a regime model document"),
         ("refusal.min_agreeing_starts=11", InputError, "estimator options are invalid"),

@@ -62,10 +62,17 @@ from fu.regime.switching import (
     SwitchingInputError,
     SwitchingRefused,
     fit_markov_switching,
+    limit_outliers,
 )
 from fu.run import RUN_NAMESPACE, code_version
 
-CONTRACT_VERSION = 1
+
+def contract_version(document: dict[str, Any]) -> int:
+    """fafnir's contract version for a run of ``document``: 2 exactly when it limits
+    outliers, so a model that does not writes the manifest and run id it always did."""
+    return 2 if "outliers" in document else 1
+
+
 RUN_TYPES = ("daily", "backfill", "research")
 
 _PROBABILITY_SCHEMA = pa.schema(
@@ -224,6 +231,18 @@ def read_input(
     )
 
 
+def estimation_values(document: dict[str, Any], values: np.ndarray) -> np.ndarray:
+    """The values the model is estimated and filtered on: the window as read, limited
+    where the document says so (``outliers``)."""
+    outliers = document.get("outliers")
+    if outliers is None:
+        return values
+    try:
+        return limit_outliers(values, float(outliers["max_robust_sd"]))
+    except SwitchingInputError as exc:
+        raise InputError(f"the input's outliers cannot be limited: {exc}") from exc
+
+
 # --------------------------------------------------------------------------------------
 # A run
 
@@ -351,7 +370,7 @@ def compute_regime(
     data = read_input(source, document, as_of, include_lag_rule=include_lag_rule)
     reference = data.months[-1]
     try:
-        fit = fit_markov_switching(data.values, options)
+        fit = fit_markov_switching(estimation_values(document, data.values), options)
     except SwitchingInputError as exc:
         raise InputError(f"the input as of {as_of} cannot be estimated: {exc}") from exc
     except SwitchingRefused as exc:
@@ -365,7 +384,7 @@ def compute_regime(
 
     fingerprint = {
         "kind": "regime",
-        "contract_version": CONTRACT_VERSION,
+        "contract_version": contract_version(document),
         "config_hash": model.config_hash,
         "model": model.key,
         "as_of": as_of.isoformat(),
@@ -395,7 +414,7 @@ def compute_regime(
             "months": data.record["months"],
         }
         manifest = {
-            "contract_version": CONTRACT_VERSION,
+            "contract_version": contract_version(document),
             "kind": "regime",
             "run_id": run_id,
             "run_type": run_type,

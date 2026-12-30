@@ -28,6 +28,7 @@ from fu.regime.switching import (
     fit_markov_switching,
     hamilton_filter,
     kim_smoother,
+    limit_outliers,
     loglik_and_score,
     starting_values,
     theta_from_params,
@@ -373,3 +374,21 @@ def test_the_estimate_does_not_depend_on_the_series_units(
     assert small.standard_errors.values[0] == pytest.approx(
         fit.standard_errors.values[0] * scale, rel=1e-4
     )
+
+
+def test_limit_outliers_limits_by_the_median_and_drops_nothing() -> None:
+    y = np.array([-100.0, 1.0, 2.0, 3.0, 4.0, 5.0, 100.0])
+    # Median 3; absolute deviations 103, 2, 1, 0, 1, 2, 97: median 2; spread 2.9652.
+    limited = limit_outliers(y, 4.0)
+    assert limited.tolist() == pytest.approx([3 - 11.8608, 1, 2, 3, 4, 5, 3 + 11.8608])
+    assert limit_outliers(limited, 1000.0).tolist() == limited.tolist()
+    # A larger outlier is limited to the same place: it cannot move the estimate further.
+    assert limit_outliers(np.where(y == 100.0, 1e9, y), 4.0).tolist() == limited.tolist()
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, math.inf, math.nan])
+def test_limit_outliers_refuses_a_bad_limit_and_a_series_with_no_spread(bad: float) -> None:
+    with pytest.raises(SwitchingInputError, match="max_robust_sd"):
+        limit_outliers(np.arange(5.0), bad)
+    with pytest.raises(SwitchingInputError, match="deviation is zero"):
+        limit_outliers(np.array([1.0, 1.0, 1.0, 5.0]), 4.0)

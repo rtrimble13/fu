@@ -546,6 +546,15 @@ statsmodels' Markov-switching regression is the test-only reference for the like
 the filter and the smoother at stated parameters (settled in EI-14.1); no module under
 `src/` imports it.
 
+**The outlier limit** (`outliers` in the model document; optional, fafnir's regime
+contract version 2). With it, each value of the window is first limited to the window's
+median plus or minus `max_robust_sd` robust standard deviations (1.4826 times the median
+absolute deviation from the median), both over the same window, so nothing later than `T`
+is used. A value is limited, never dropped, and the manifest's input record and digest
+stay those of the values as read. The model is estimated, filtered and smoothed on the
+limited values. It keeps one extreme month, April 2020 above all, from widening the
+contraction state until an ordinary recession no longer registers.
+
 **The search.** scipy's BFGS minimizes the negative log-likelihood from every start,
 on the series standardized by its sample mean and standard deviation. The model is
 affine-equivariant, so the estimate is scaled back exactly (the log-likelihood shifts by
@@ -598,7 +607,12 @@ known at the last run's as-of date.
   contraction from the first run that reported the month (the earliest as-of date; at
   one date, a daily run before a backfill run before a research run). A later run never
   rewrites a month: that would be hindsight.
-- **The state** is `P(contraction) >= level`, with `--level` stated (none is defaulted).
+- **The state** is contraction where `P(contraction) >= level`, with `--level` stated
+  (none is defaulted), in the month and in the `--confirm-months` N − 1 months before
+  it, one after the other (N is 1 unless stated: the month alone). A missing month
+  starts the count again, and the first month below the level ends the state. The
+  earlier months are taken as first reported, so a month's state uses nothing later.
+  The rule reads the model's output; it is not part of the model or its hash.
 - **Concordance** is Harding and Pagan's, with the state against NBER's
   (`fu.diagnostics.timeseries.concordance`, Newey-West lags by the rule of thumb). It is
   not computed where either series never changes.
@@ -608,12 +622,16 @@ known at the last run's as-of date.
 - **Turning points.** A peak is the month before a recession's first month, and a
   trough is its last month. A turn is detected by the first run, by as-of date, whose
   reference month is after the turn (and no later than the next turn) and whose
-  probability crossed the level (at or above it after a peak, below it after a trough).
+  state is contraction (after a peak) or is not (after a trough).
   Lags are whole calendar months from the turn's month to the detecting run's as-of
   date, and from NBER's announcement where fafnir serves it with the label read
   (negative: before NBER said so).
-- **False signals** are runs of consecutive reference months at or above the level
+- **False signals** are runs of consecutive reference months in the contraction state
   that hold no NBER recession month.
+- **Past recessions under the last parameters**: the last run's parameters are run over
+  its whole input, and each NBER recession in the span is recognised or not by the rule
+  above. The real-time path cannot show this, because it classified each recession with
+  that day's parameters. It uses data after each month, so it is evaluation only.
 - **The parameters' path** is every run's estimates and standard errors, by as-of date.
 - **Genuine and pseudo real time.** A run whose input rested on a `lag_rule` value
   (`dated_by_rule > 0`; only a research run may) is pseudo real time. Every measure is
