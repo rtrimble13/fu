@@ -534,7 +534,7 @@ def backfill_regime(
         refused = sorted(k for k, v in done.items() if v["outcome"] == "refused")
         raise OutputInvariantError(
             f"{counts['refused']} as-of date(s) refused; every other date ran",
-            refused=refused[:50],
+            refused_dates=refused[:50],
             **report,
         )
     return report

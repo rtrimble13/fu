@@ -7,6 +7,14 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-30
+
+- **`fu regime backfill` ends with its report when a date was refused.** The count and
+  the list of dates were both passed as `refused`, so raising the error failed with a
+  `TypeError`: the command exited 1 with a traceback, after every date had run and been
+  recorded. It now exits 4 with the report, and the dates (the first 50) are in
+  `refused_dates`. No model number changes.
+
 ## [0.31.0] - 2026-12-27
 
 - **Alert limits set on the full history: diagnostics configuration version 5** (ADR
