@@ -14,6 +14,9 @@ them; `make bump` turns that section into the release's dated one.
   `TypeError`: the command exited 1 with a traceback, after every date had run and been
   recorded. It now exits 4 with the report, and the dates (the first 50) are in
   `refused_dates`. No model number changes.
+- **The type check passes on numpy 2.6.0**, whose hints for `np.where` made mypy refuse 12
+  returns in `descriptors.py` and `exposures.py`. Each result is now named with its type;
+  nothing computed changes.
 
 ## [0.31.0] - 2026-12-27
 

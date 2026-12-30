@@ -89,7 +89,8 @@ class Context:
         rf_missing = (miss[rows] - miss[safe]) > 0
         with np.errstate(invalid="ignore"):
             out = np.log1p(r) - rf_log
-        return np.where(valid & ~rf_missing, out, np.nan)
+        masked: np.ndarray = np.where(valid & ~rf_missing, out, np.nan)
+        return masked
 
     @cached_property
     def excess(self) -> np.ndarray:
@@ -123,7 +124,8 @@ class Context:
         own = f.ages[name][rows]
         limit = self.max_annual_age_days if age == "annual" else self.max_statement_age_days
         ok = np.isfinite(own) & (own <= limit)
-        return np.where(ok, values, np.nan)
+        masked: np.ndarray = np.where(ok, values, np.nan)
+        return masked
 
     @cached_property
     def usd(self) -> np.ndarray:
@@ -139,7 +141,8 @@ class Context:
         cap = self.cap[self.out_rows]
         with np.errstate(all="ignore"):
             out = numerator / cap
-        return np.where(self.usd & (cap > 0), out, np.nan)
+        masked: np.ndarray = np.where(self.usd & (cap > 0), out, np.nan)
+        return masked
 
 
 @dataclass(frozen=True)
@@ -253,7 +256,8 @@ def _ew_regression_uncached(
 def log_cap(ctx: Context) -> np.ndarray:
     cap = ctx.cap[ctx.out_rows]
     with np.errstate(all="ignore"):
-        return np.where(cap > 0, np.log(cap), np.nan)
+        masked: np.ndarray = np.where(cap > 0, np.log(cap), np.nan)
+        return masked
 
 
 _BETA_MIN = 120
@@ -304,7 +308,8 @@ def cmra(ctx: Context) -> np.ndarray:
     _, count = _window_sum(el, ctx.out_rows, YEAR)
     out = stack.max(axis=0) - stack.min(axis=0)
     full = (ctx.out_rows >= YEAR - 1)[:, None] & np.ones((1, n), bool)
-    return np.where(full & (count >= 0.8 * YEAR), out, np.nan)
+    masked: np.ndarray = np.where(full & (count >= 0.8 * YEAR), out, np.nan)
+    return masked
 
 
 @descriptor("momentum", ("prices.total_return", "rates.rf_return"), YEAR)
@@ -328,7 +333,8 @@ def _turnover(ctx: Context) -> np.ndarray:
     with np.errstate(all="ignore"):
         daily = f.volume / f.shares
     # A session with no bar is a session with no trading.
-    return np.where(f.has_bar, np.where(np.isfinite(daily), daily, np.nan), 0.0)
+    masked: np.ndarray = np.where(f.has_bar, np.where(np.isfinite(daily), daily, np.nan), 0.0)
+    return masked
 
 
 def _log_turnover(ctx: Context, length: int, months: float) -> np.ndarray:
@@ -336,7 +342,8 @@ def _log_turnover(ctx: Context, length: int, months: float) -> np.ndarray:
     bars, _ = _window_sum(ctx.frame.has_bar.astype(float), ctx.out_rows, length)
     with np.errstate(all="ignore"):
         out = np.log(total / months)
-    return np.where((bars >= length / 2) & (total > 0), out, np.nan)
+    masked: np.ndarray = np.where((bars >= length / 2) & (total > 0), out, np.nan)
+    return masked
 
 
 @descriptor("stom", ("prices.volume", "prices.shares_outstanding"), MONTH)
@@ -399,7 +406,8 @@ def _log_turnover_adjusted(ctx: Context, length: int, months: float) -> np.ndarr
     bars, _ = _window_sum(ctx.frame.has_bar.astype(float), ctx.out_rows, length)
     with np.errstate(all="ignore"):
         out = np.log(total / months)
-    return np.where((bars >= length / 2) & (total > 0), out, np.nan)
+    masked: np.ndarray = np.where((bars >= length / 2) & (total > 0), out, np.nan)
+    return masked
 
 
 _ADJUSTED_TURNOVER_INPUTS = (
@@ -486,7 +494,8 @@ def market_leverage(ctx: Context) -> np.ndarray:
 def debt_to_assets(ctx: Context) -> np.ndarray:
     assets = ctx.fundamental("total_assets")
     with np.errstate(all="ignore"):
-        return np.where(assets > 0, ctx.fundamental("total_debt") / assets, np.nan)
+        masked: np.ndarray = np.where(assets > 0, ctx.fundamental("total_debt") / assets, np.nan)
+        return masked
 
 
 @descriptor("gross_profit_to_assets", ("statements.gross_profit", "statements.total_assets"), 0)
@@ -494,7 +503,8 @@ def gross_profit_to_assets(ctx: Context) -> np.ndarray:
     assets = ctx.fundamental("total_assets")
     gp = ctx.fundamental("ttm_gross_profit", "flow")
     with np.errstate(all="ignore"):
-        return np.where(assets > 0, gp / assets, np.nan)
+        masked: np.ndarray = np.where(assets > 0, gp / assets, np.nan)
+        return masked
 
 
 @descriptor(
@@ -504,7 +514,8 @@ def return_on_equity(ctx: Context) -> np.ndarray:
     avg = ctx.fundamental("equity_avg")
     ni = ctx.fundamental("ttm_net_income", "flow")
     with np.errstate(all="ignore"):
-        return np.where(avg > 0, ni / avg, np.nan)
+        masked: np.ndarray = np.where(avg > 0, ni / avg, np.nan)
+        return masked
 
 
 @descriptor("asset_growth", ("statements.total_assets",), 0)
