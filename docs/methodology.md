@@ -598,7 +598,12 @@ known at the last run's as-of date.
   contraction from the first run that reported the month (the earliest as-of date; at
   one date, a daily run before a backfill run before a research run). A later run never
   rewrites a month: that would be hindsight.
-- **The state** is `P(contraction) >= level`, with `--level` stated (none is defaulted).
+- **The state** is contraction where `P(contraction) >= level`, with `--level` stated
+  (none is defaulted), in the month and in the `--confirm-months` N − 1 months before
+  it, one after the other (N is 1 unless stated: the month alone). A missing month
+  starts the count again, and the first month below the level ends the state. The
+  earlier months are taken as first reported, so a month's state uses nothing later.
+  The rule reads the model's output; it is not part of the model or its hash.
 - **Concordance** is Harding and Pagan's, with the state against NBER's
   (`fu.diagnostics.timeseries.concordance`, Newey-West lags by the rule of thumb). It is
   not computed where either series never changes.
@@ -608,11 +613,11 @@ known at the last run's as-of date.
 - **Turning points.** A peak is the month before a recession's first month, and a
   trough is its last month. A turn is detected by the first run, by as-of date, whose
   reference month is after the turn (and no later than the next turn) and whose
-  probability crossed the level (at or above it after a peak, below it after a trough).
+  state is contraction (after a peak) or is not (after a trough).
   Lags are whole calendar months from the turn's month to the detecting run's as-of
   date, and from NBER's announcement where fafnir serves it with the label read
   (negative: before NBER said so).
-- **False signals** are runs of consecutive reference months at or above the level
+- **False signals** are runs of consecutive reference months in the contraction state
   that hold no NBER recession month.
 - **The parameters' path** is every run's estimates and standard errors, by as-of date.
 - **Genuine and pseudo real time.** A run whose input rested on a `lag_rule` value

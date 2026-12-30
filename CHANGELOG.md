@@ -7,6 +7,12 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+- **`fu regime evaluate --confirm-months N`** counts the model's state as contraction only
+  from the Nth consecutive reference month at or above `--level`, for the concordance, the
+  turning points and the false signals. The default is 1, the rule until now, and gives the
+  same results. It is a rule for reading a model's output: no model number and no hash
+  changes. The report, its summary and its provenance state it.
+
 ## [0.31.1] - 2026-12-30
 
 - **`fu regime backfill` ends with its report when a date was refused.** The count and

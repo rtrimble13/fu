@@ -351,3 +351,16 @@ B"). What that settled for it:
 - **Refusal leaves no artifact** (decision 10): fafnir's contract allows a manifest
   with status `refused` and no files so its loader can be tested on one, but fu never
   writes one.
+
+## Amendment, 2026-12-30: a confirmed level in the evaluation
+
+- **`fu regime evaluate --confirm-months N`** (decision 15): the state is contraction from
+  the Nth consecutive reference month at or above the stated level. N is 1 unless stated,
+  which is the rule as built. It uses only months already reported, so it can be applied
+  in real time.
+- **Why.** Version 1's first review, at level 0.5, detected all eight recessions and gave
+  14 false signals. The owner agreed to read the model at 0.8 for two months in a row,
+  and to hold later versions to the same marks: at least 7 of 8 recessions, each start
+  seen within 6 months, and at most 5 false signals. The rule was chosen on the same
+  history it is measured on, so version 1's result under it is not evidence for it.
+- It reads the model's output: it is not in the model document, and no hash changes.

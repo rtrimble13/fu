@@ -135,6 +135,52 @@ def test_false_signals_are_episodes_above_the_level_with_no_recession_month() ->
     ]
 
 
+def test_the_state_is_confirmed_by_consecutive_months_and_ends_at_once() -> None:
+    months = [D(2019, m, 1) for m in (1, 2, 3, 4, 5, 7, 8)]  # June is missing
+    p = [0.8, 0.9, 0.79, 0.9, 0.9, 0.9, 0.9]
+    assert ev.contraction_state(months, p, 0.8) == [True, True, False, True, True, True, True]
+    assert ev.contraction_state(months, p, 0.8, 2) == [
+        False,
+        True,  # the second month at or above the level
+        False,  # one month below ends it
+        False,
+        True,
+        False,  # the missing month starts the count again
+        True,
+    ]
+
+
+def test_detection_waits_for_the_confirming_month() -> None:
+    turns = [{"turn": "peak", "month": D(2020, 2, 1)}, {"turn": "trough", "month": D(2020, 5, 1)}]
+    runs = [
+        _run(D(2020, 5, 10), D(2020, 3, 1), 0.9),
+        _run(D(2020, 5, 24), D(2020, 3, 1), 0.95),  # the same month again confirms nothing
+        _run(D(2020, 6, 10), D(2020, 4, 1), 0.9),
+        _run(D(2020, 7, 10), D(2020, 5, 1), 0.9),
+        _run(D(2020, 8, 10), D(2020, 6, 1), 0.2),
+    ]
+    peak, trough = ev.detections(turns, runs, 0.8, {}, 2)
+    assert (peak["as_of"], peak["reference_month"]) == (D(2020, 6, 10), D(2020, 4, 1))
+    assert trough["as_of"] == D(2020, 8, 10)
+    assert ev.detections(turns, runs, 0.8, {})[0]["as_of"] == D(2020, 5, 10)
+
+
+def test_an_unconfirmed_month_is_no_false_signal() -> None:
+    months = [D(2019, m, 1) for m in range(1, 7)]
+    path = pd.DataFrame(
+        {
+            "reference_month": months,
+            "as_of": [m.replace(day=20) for m in months],
+            "basis": ["genuine"] * 6,
+            "p_contraction": [0.9, 0.1, 0.9, 0.9, 0.9, 0.1],
+        }
+    )
+    labels = _labels([], months[0], months[-1])
+    assert len(ev.false_signals(path, labels, 0.8)) == 2
+    (only,) = ev.false_signals(path, labels, 0.8, 2)
+    assert (only["first_month"], only["months"]) == (D(2019, 4, 1), 2)
+
+
 def test_a_gap_in_the_months_splits_an_episode() -> None:
     path = pd.DataFrame(
         {
@@ -157,7 +203,7 @@ def test_the_scores_by_hand_and_a_certain_wrong_answer_is_not_clipped() -> None:
 
 
 def test_an_unchanging_state_has_no_concordance_rather_than_a_number() -> None:
-    c = ev.concordance_of(np.array([0.1, 0.2, 0.3, 0.1]), np.array([0, 1, 1, 0.0]), 0.5)
+    c = ev.concordance_of(np.zeros(4, dtype=bool), np.array([0, 1, 1, 0.0]))
     assert c["concordance"] is None and "never changes" in c["note"]
 
 
@@ -333,7 +379,12 @@ def test_the_cli_writes_the_report_and_refuses_a_bad_level(
     out = json.loads(capsys.readouterr().out)
     assert out["summary"]["level"] == 0.5
     assert main([*args, "--level", "1.5"]) == 2  # and --out is not empty either
+    assert out["summary"]["confirm_months"] == 1
+    two = [*args[:-1], str(tmp_path / "two"), "--level", "0.5"]
+    assert main([*two, "--confirm-months", "0"]) == 2
     capsys.readouterr()
+    assert main([*two, "--confirm-months", "2"]) == 0
+    assert json.loads(capsys.readouterr().out)["summary"]["confirm_months"] == 2
     with pytest.raises(UsageError):
         ev.evaluate(
             FixtureSource(built["fixture"]),
