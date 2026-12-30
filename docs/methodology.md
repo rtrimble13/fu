@@ -546,6 +546,15 @@ statsmodels' Markov-switching regression is the test-only reference for the like
 the filter and the smoother at stated parameters (settled in EI-14.1); no module under
 `src/` imports it.
 
+**The outlier limit** (`outliers` in the model document; optional, fafnir's regime
+contract version 2). With it, each value of the window is first limited to the window's
+median plus or minus `max_robust_sd` robust standard deviations (1.4826 times the median
+absolute deviation from the median), both over the same window, so nothing later than `T`
+is used. A value is limited, never dropped, and the manifest's input record and digest
+stay those of the values as read. The model is estimated, filtered and smoothed on the
+limited values. It keeps one extreme month, April 2020 above all, from widening the
+contraction state until an ordinary recession no longer registers.
+
 **The search.** scipy's BFGS minimizes the negative log-likelihood from every start,
 on the series standardized by its sample mean and standard deviation. The model is
 affine-equivariant, so the estimate is scaled back exactly (the log-likelihood shifts by
@@ -619,6 +628,10 @@ known at the last run's as-of date.
   (negative: before NBER said so).
 - **False signals** are runs of consecutive reference months in the contraction state
   that hold no NBER recession month.
+- **Past recessions under the last parameters**: the last run's parameters are run over
+  its whole input, and each NBER recession in the span is recognised or not by the rule
+  above. The real-time path cannot show this, because it classified each recession with
+  that day's parameters. It uses data after each month, so it is evaluation only.
 - **The parameters' path** is every run's estimates and standard errors, by as-of date.
 - **Genuine and pseudo real time.** A run whose input rested on a `lag_rule` value
   (`dated_by_rule > 0`; only a research run may) is pseudo real time. Every measure is

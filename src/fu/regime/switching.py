@@ -204,6 +204,27 @@ def _series(y: object) -> FloatArray:
     return a
 
 
+def limit_outliers(y: object, max_robust_sd: float) -> FloatArray:
+    """``y`` with every value limited to its median plus or minus ``max_robust_sd``
+    robust standard deviations (1.4826 times the median absolute deviation).
+
+    The median and the deviation are of ``y`` itself, so on a window ending at ``T``
+    nothing later is used. A value is limited, never dropped."""
+    series = _series(y)
+    if not (max_robust_sd > 0 and math.isfinite(max_robust_sd)):
+        raise SwitchingInputError("max_robust_sd must be positive and finite")
+    centre = float(np.median(series))
+    spread = 1.4826 * float(np.median(np.abs(series - centre)))
+    if spread == 0:
+        raise SwitchingInputError(
+            "the median absolute deviation is zero: the series has no spread to limit by"
+        )
+    limited: FloatArray = np.clip(
+        series, centre - max_robust_sd * spread, centre + max_robust_sd * spread
+    )
+    return limited
+
+
 @dataclass(frozen=True)
 class _Pass:
     """One filter pass: everything the smoother and the score need."""

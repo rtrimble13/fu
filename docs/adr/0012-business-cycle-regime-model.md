@@ -352,15 +352,50 @@ B"). What that settled for it:
   with status `refused` and no files so its loader can be tested on one, but fu never
   writes one.
 
-## Amendment, 2026-12-30: a confirmed level in the evaluation
+## Amendment, 2026-12-30: the first review, a reading rule and an outlier limit
 
-- **`fu regime evaluate --confirm-months N`** (decision 15): the state is contraction from
-  the Nth consecutive reference month at or above the stated level. N is 1 unless stated,
-  which is the rule as built. It uses only months already reported, so it can be applied
-  in real time.
-- **Why.** Version 1's first review, at level 0.5, detected all eight recessions and gave
-  14 false signals. The owner agreed to read the model at 0.8 for two months in a row,
-  and to hold later versions to the same marks: at least 7 of 8 recessions, each start
-  seen within 6 months, and at most 5 false signals. The rule was chosen on the same
-  history it is measured on, so version 1's result under it is not evidence for it.
-- It reads the model's output: it is not in the model document, and no hash changes.
+Version 1's review found three things. The figures are from 683 real-time months, 1969-12
+to 2026-11, against NBER's eight recessions.
+
+- **False signals.** At level 0.5 version 1 saw all eight and gave 14 false signals. The
+  owner agreed to read a model at **0.8 for two months in a row**
+  (`fu regime evaluate --level 0.8 --confirm-months 2`) and to hold every version to the
+  same marks: at least 7 of 8 recessions, each start seen within 6 months, and at most 5
+  false signals. Version 1 then has 5. The rule was chosen on the history it is measured
+  on, so that result is not evidence for it. The rule reads the model's output and is not
+  in its document or hash.
+- **2020 broke version 1's current parameters.** The contraction state's standard
+  deviation went from 0.86% a month to 1.97%. Run over today's data, the latest
+  parameters recognise 5 of the 8 recessions under the rule (not 1981-82, 1990-91 or
+  2001). The real-time path cannot show this, because no recession has followed 2020.
+- **A version may therefore limit outliers** (decision 7; fafnir's contract version 2):
+  `outliers` in the model document, as docs/methodology.md states it.
+
+What was tried, each design written down before its result:
+
+| Version | Seen | Starts, months | False | Months wrongly in contraction | Last parameters recognise |
+|---|---|---|---|---|---|
+| Version 1 | 8 | 3 to 6 | 5 | 35 | 5 of 8 |
+| Limit at 4 robust standard deviations | 8 | 3 to 6 | 5 | 40 | 7 of 8 |
+| Limit at 5 | 8 | 3 to 6 | 5 | 35 | 7 of 8 |
+| Limit at 3 | 7 | 3 to 10 | 6 | 40 | 7 of 8 |
+| Three states, no limit | 8 | 2 to 9 | 2 | 27 | not measured |
+
+- **The owner accepted the limit at 4.** The mark set beforehand was 8 of 8 on the last
+  column, and it was missed: in 2001 two months in a row above 0.8 did not occur (0.92,
+  then 0.76). Version 1's parameters of February 2020, before the damage, also recognise
+  7 of 8 and miss 2001 the same way. The owner then changed the mark to "at least as
+  good as those". The change was made after the result was known.
+- **It is a repair, not a better detector**: the false signals are the same. It describes
+  weakness in activity, not a recession call.
+- **Three states were rejected** (decision 5 stands): three starts were seen after more
+  than 6 months, and the lowest state's meaning moved as the window grew, from deep
+  recession in 1977 to nearly flat growth in 2003.
+- The prototypes were scripts outside this repository, estimated by EM. The two-state one
+  reproduced version 1's probabilities (median difference 0.0006, largest 0.032, on a
+  sample of 87 months). fu's own estimator with the limit at 4, run on the same 683
+  months, gives the table's result with 41 wrong months for 40. It refused 3 months of
+  2005 (`too_few_agreeing_starts`), which count as no signal, and none at the floor. A
+  limit tight enough to put many months on one value can be refused as degenerate
+  (`sigma_at_floor`), a second reason not to go below 4. The version's own review,
+  on its runs, is what the owner publishes on (decision 18).

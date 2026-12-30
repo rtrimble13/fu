@@ -181,6 +181,21 @@ def test_an_unconfirmed_month_is_no_false_signal() -> None:
     assert (only["first_month"], only["months"]) == (D(2019, 4, 1), 2)
 
 
+def test_the_last_parameters_are_asked_about_every_past_recession() -> None:
+    months = pd.date_range("2019-01-01", "2020-06-01", freq="MS").date
+    first, second = [D(2019, 4, 1), D(2019, 5, 1)], [D(2020, 3, 1), D(2020, 4, 1)]
+    p = [0.1] * 18
+    p[3], p[4] = 0.9, 0.7  # one month above the level, then below it
+    p[14], p[15] = 0.85, 0.95
+    frame = pd.DataFrame({"month": months, "p_contraction_last_parameters": p})
+    labels = _labels([*first, *second], D(2019, 1, 1), D(2020, 6, 1))
+    a, b = ev.last_parameters(frame, labels, 0.8, 2)
+    assert (a["peak"], a["trough"], a["months"]) == (D(2019, 3, 1), D(2019, 5, 1), 2)
+    assert (a["recognised"], a["highest_p"]) == (False, 0.9)
+    assert (b["recognised"], b["months_in_state"]) == (True, 1)
+    assert ev.last_parameters(frame, labels, 0.8)[0]["recognised"]
+
+
 def test_a_gap_in_the_months_splits_an_episode() -> None:
     path = pd.DataFrame(
         {
@@ -282,6 +297,12 @@ def test_every_smoothed_value_is_labelled_and_only_in_its_own_file(report: dict[
         assert not [c for c in columns if "smooth" in c], name
     realtime = pq.read_table(out / "realtime.parquet").to_pandas()
     assert set(realtime["label"]) == {"filtered probability; not a forecast"}
+
+
+def test_the_report_says_which_past_recessions_still_register(report: dict[str, Any]) -> None:
+    s = json.loads((report["out"] / "summary.json").read_text())["last_parameters"]
+    assert "evaluation only" in s["label"]
+    assert s["recessions"] == len(s["episodes"]) and "## Past recessions" in report["md"]
 
 
 def test_no_output_holds_a_forecast(report: dict[str, Any]) -> None:

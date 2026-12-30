@@ -7,11 +7,21 @@ them; `make bump` turns that section into the release's dated one.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-30
+
 - **`fu regime evaluate --confirm-months N`** counts the model's state as contraction only
   from the Nth consecutive reference month at or above `--level`, for the concordance, the
   turning points and the false signals. The default is 1, the rule until now, and gives the
   same results. It is a rule for reading a model's output: no model number and no hash
   changes. The report, its summary and its provenance state it.
+- **A regime model may limit outliers** (`outliers` in its document; fafnir's regime
+  contract version 2, vendored): each month's value is limited to the window's median plus
+  or minus a stated number of robust standard deviations before the estimation. Version
+  1's numbers, hash and run ids do not change. `fu regime new --set
+  'outliers={"rule":"limit_to_median_mad","max_robust_sd":4}'` adds it to a new version.
+- **`fu regime evaluate` reports whether the last run's parameters still recognise each
+  past recession.** The real-time path cannot show it. The smoothed output gains the
+  column `p_contraction_last_parameters`.
 
 ## [0.31.1] - 2026-12-30
 

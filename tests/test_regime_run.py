@@ -35,8 +35,9 @@ from fu.artifacts import regime_manifest_schema
 from fu.cli import main
 from fu.data import FixtureSource
 from fu.errors import ExitCode, InputError, OutputInvariantError, ReproductionMismatch, UsageError
-from fu.regime.model import FIRST_DRAFT, RegimeModelFile
-from fu.regime.run import backfill_regime, compute_regime, reproduce_regime
+from fu.regime.model import FIRST_DRAFT, RegimeModelFile, switching_options
+from fu.regime.run import backfill_regime, compute_regime, read_input, reproduce_regime
+from fu.regime.switching import fit_markov_switching, limit_outliers
 
 T = date(2015, 6, 1)
 LATER = date(2016, 6, 1)
@@ -204,6 +205,36 @@ def test_a_rerun_writes_nothing_new_and_the_same_bytes(fixture_dir: Path, tmp_pa
     assert again.run_id == first.run_id and again.new is False
     elsewhere = _run(FixtureSource(fixture_dir), tmp_path / "b")
     assert elsewhere.new and _bytes(elsewhere.artifact) == _bytes(first.artifact)
+
+
+def test_a_model_with_an_outlier_limit_estimates_on_limited_values(
+    fixture_dir: Path, tmp_path: Path
+) -> None:
+    """The limit is taken over the window at T, changes only what is estimated on, and
+    makes the run contract version 2; a model without it stays version 1."""
+    limited = _model()
+    limited.document["outliers"] = {"rule": "limit_to_median_mad", "max_robust_sd": 4}
+    # One extreme month: its fall and the recovery after it are the two values limited.
+    source = FixtureSource(fixture_dir)
+    rows = source.table("indicator_vintages").to_pylist()
+    for r in rows:
+        if r["code"] == rs.CODE and r["obs_date"] == date(2010, 5, 1):
+            rs._scale(r, "0.90")
+    source = rs.replace_vintages(source, rows)
+    plain, result = _run(source, tmp_path), _run(source, tmp_path, model=limited)
+    assert plain.manifest["contract_version"] == 1
+    assert result.manifest["contract_version"] == 2 and result.run_id != plain.run_id
+    validator = Draft202012Validator(regime_manifest_schema(), format_checker=FormatChecker())
+    assert [e.message for e in validator.iter_errors(result.manifest)] == []
+    # The input is recorded as read, before the limit.
+    assert result.manifest["input"] == plain.manifest["input"]
+    values = read_input(source, limited.document, T, include_lag_rule=False).values
+    fit = fit_markov_switching(limit_outliers(values, 4), switching_options(limited.document))
+    held = pq.read_table(result.artifact / "parameter.parquet")["estimate"].to_pylist()
+    assert held == list(fit.params.as_tuple())
+    assert held != pq.read_table(plain.artifact / "parameter.parquet")["estimate"].to_pylist()
+    report = reproduce_regime(result.artifact / "manifest.json", source, allow_dirty=True)
+    assert report["same_run_id"]
 
 
 def test_a_reproduced_run_matches_and_a_changed_one_does_not(

@@ -26,7 +26,9 @@ known then. Against the labels (``USREC``, read latest: ex post) the report give
   without one says so;
 - false signals: each run of consecutive reference months in the contraction state
   that holds no NBER recession month;
-- the parameters' path: every run's estimates and standard errors, by as-of date.
+- the parameters' path: every run's estimates and standard errors, by as-of date;
+- past recessions under the last run's parameters: whether each still registers as a
+  contraction when those parameters are run over the last input (``last_parameters``).
 
 Every result is given for all months and split into **genuine real time** (the run's
 input rested on no ``lag_rule`` value: ``dated_by_rule`` is 0) and **pseudo real
@@ -62,17 +64,21 @@ from fu.diagnostics import timeseries as ts
 from fu.diagnostics.macro import EX_POST, LABEL_CODES
 from fu.errors import InputError, UsageError
 from fu.regime.model import RegimeModelFile, check_document
-from fu.regime.run import RegimeSource, read_input
+from fu.regime.run import RegimeSource, estimation_values, read_input
 from fu.regime.switching import (
     PARAMETERS,
     STATES,
     SwitchingInputError,
     SwitchingParams,
+    hamilton_filter,
     kim_smoother,
 )
 
 FILTERED = "filtered probability; not a forecast"
 SMOOTHED = "smoothed (uses data after each month; evaluation only)"
+LAST_PARAMETERS = (
+    "the last run's parameters over its whole input (uses data after each month; evaluation only)"
+)
 GENUINE = "genuine real time (no lag_rule value in the run's input)"
 PSEUDO = "pseudo real time (the run's input rested on lag_rule values)"
 BASES = {"genuine": GENUINE, "pseudo": PSEUDO}
@@ -429,6 +435,41 @@ def parameter_path(runs: Sequence[Run]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def last_parameters(
+    frame: pd.DataFrame, labels: pd.Series, level: float, confirm_months: int = 1
+) -> list[dict[str, Any]]:
+    """Whether the last run's parameters still classify each past recession as one.
+
+    ``frame`` is the smoothed frame; its filtered column runs the last run's parameters
+    over the last input. For each NBER recession with both turns in ``labels``: the
+    months, those in the contraction state, and the highest probability. The real-time
+    path cannot show this: it ran each recession with that day's parameters, and a later
+    extreme month can change them so that an ordinary recession no longer registers."""
+    months = frame["month"].tolist()
+    p = frame["p_contraction_last_parameters"].tolist()
+    states = contraction_state(months, p, level, confirm_months)
+    turns = turning_points(labels)
+    out = []
+    for peak, trough in zip(turns, turns[1:], strict=False):
+        if peak["turn"] != "peak":
+            continue
+        rows = [i for i, m in enumerate(months) if peak["month"] < m <= trough["month"]]
+        if not rows:
+            continue
+        in_state = sum(states[i] for i in rows)
+        out.append(
+            {
+                "peak": peak["month"],
+                "trough": trough["month"],
+                "months": len(rows),
+                "months_in_state": in_state,
+                "recognised": in_state > 0,
+                "highest_p": max(p[i] for i in rows),
+            }
+        )
+    return out
+
+
 # --------------------------------------------------------------------------------------
 # Reads
 
@@ -470,7 +511,8 @@ def smoothed_path(
     source: RegimeSource, model: RegimeModelFile, last: Run
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """The Kim smoother over the input as known at ``last``'s as-of date, with its
-    parameters. The read must be the one the run digested."""
+    parameters, and the filter beside it (:func:`last_parameters`). The read must be the
+    one the run digested."""
     document = check_document(model.document)
     data = read_input(
         source,
@@ -488,13 +530,16 @@ def smoothed_path(
             )
     try:
         params = SwitchingParams(*(last.parameters[name] for name in PARAMETERS))
-        result = kim_smoother(data.values, params)
+        values = estimation_values(document, data.values)
+        result = kim_smoother(values, params)
+        filtered = hamilton_filter(values, params).filtered
     except SwitchingInputError as exc:  # pragma: no cover - a stored estimate is valid
         raise InputError(f"run {last.run_id}'s parameters cannot be smoothed with: {exc}") from exc
     frame = pd.DataFrame(
         {
             "month": list(data.months),
             "p_contraction_smoothed": result.smoothed[:, STATES.index("contraction")],
+            "p_contraction_last_parameters": filtered[:, STATES.index("contraction")],
             "label": result.label,
         }
     )
@@ -538,6 +583,7 @@ def evaluate(
     last = path_runs(runs)[-1]
     smoothed, smoothed_read = smoothed_path(source, model, last)
     smoothed["nber"] = smoothed["month"].map(labels)
+    recognised = last_parameters(smoothed, labels, level, confirm_months)
 
     basis_counts = path["basis"].value_counts().to_dict()
     summary = {
@@ -562,6 +608,12 @@ def evaluate(
             "genuine": sum(1 for f in false if f["bases"] == ["genuine"]),
             "pseudo": sum(1 for f in false if "pseudo" in f["bases"]),
             "episodes": false,
+        },
+        "last_parameters": {
+            "label": LAST_PARAMETERS,
+            "recessions": len(recognised),
+            "recognised": sum(1 for r in recognised if r["recognised"]),
+            "episodes": recognised,
         },
         "smoothed": {"as_of": last.as_of, "run_id": last.run_id, "months": len(smoothed)},
     }
@@ -688,6 +740,17 @@ def _report(
             f"- {e['first_month']} to {e['last_month']} ({e['months']} months; first seen "
             f"as of {e['first_as_of']}; {', '.join(e['bases'])})"
         )
+    lp = s["last_parameters"]
+    lines += [
+        "",
+        "## Past recessions under the last parameters",
+        "",
+        f"{lp['recognised']} of {lp['recessions']} recognised: {lp['label']}. The real-time "
+        "path cannot show this, since it ran each recession with that day's parameters.",
+        "",
+    ]
+    if lp["episodes"]:
+        lines += md_table(pd.DataFrame(lp["episodes"]), list(lp["episodes"][0]))
     lines += [
         "",
         "## The parameters across the expanding window",
