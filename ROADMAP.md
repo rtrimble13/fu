@@ -51,7 +51,7 @@ end of this file. It changes none of the milestones below.
 | Audit | Audit of the estimation code before M9 (M9 step 3, brought forward) | M8 | all findings closed in 0.7.0 |
 | M9 | Backfill (fu's part) | fafnir M0b reviewed, M6; M8 | in progress (2026-12-28): version 4 published and its 1999 pilot reviewed; step 3's audit done (fu#67), its guards in 0.28.0, the other minor findings in 0.29.0; step 4, the full history, computed on the host 2026-12-24 with 0.29.0 and loaded in fafnir by 2026-12-25 (1999 to 2026); recomputed after the price repairs with 0.30.0 (`fu backfill --recompute`, fu#71) and loaded 2026-12-25; its diagnostics reviewed 2026-12-27, which found Symantec's market cap 54 times too large until 2011 (fafnir#515); repaired, recomputed with 0.31.0 and loaded again 2026-12-27; the owner's review of the new diagnostics, then promotion, are next |
 | M10 | Daily automation and the factor-lifecycle skills (fu's part) | M9 | built, 0.8.0; the end-to-end run on a real factor is open |
-| M12 | Documentation and handover (fu's part) | all | in progress (2026-12-28): the README, the usage guides and the methodology's text written (#73, #74, #75); the methodology's measured numbers (#75) are open, and the history on repaired prices they waited for is loaded (2026-12-27) |
+| M12 | Documentation and handover (fu's part) | all | in progress (2026-12-28): the README, the usage guides and the methodology's text written (#73, #74, #75); the methodology's measured dates and worked example added 2026-12-30; recording the dates in the factor registry is the host's (#75) |
 
 The fafnir milestones fu waits on: **M0a** Treasury rates, **M0b** point-in-time
 classification from SEC EDGAR, **M2** the factor schema and store, **M3** bulk
@@ -464,7 +464,7 @@ R-IDs: R10, R13. Scoped 2026-12-25 with fafnir's part (rtrimble13/fafnir#508 to 
 |---|---|---|
 | The README and the documentation index describe fu as built | #73 | done |
 | Usage guides ([`docs/guides/`](docs/guides/README.md)): running and reproducing, diagnostics, attribution and risk from Python. Adding a factor is the [runbook](docs/runbooks/add-factor.md)'s | #74 | done; `tests/test_guides.py` runs every example |
-| The [methodology guide](docs/methodology.md) completed: its text for version 4 (`tests/test_methodology.py` holds its tables to the model file); then each factor's first fully observed date and a worked example from the real history | #75 | text done; `fu registry export --runs` records the dates (0.31.0); the numbers are open, and the history on repaired prices they waited for is loaded (2026-12-27) |
+| The [methodology guide](docs/methodology.md) completed: its text for version 4 (`tests/test_methodology.py` holds its tables to the model file); then each factor's first fully observed date and a worked example from the real history | #75 | done 2026-12-30 (`tests/test_methodology.py` holds the example to its arithmetic); recording the dates in the factor registry, with `fu registry export --runs`, is open on the host |
 | fu's rows of the project's traceability matrix, and the handover checks | rtrimble13/fafnir#511, rtrimble13/fafnir#512 | fafnir's |
 
 Exit criteria: every example in the guides runs in CI or against the fixture; the

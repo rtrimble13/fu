@@ -2,7 +2,7 @@
 
 A wrong weight or a missing industry in the guide would pass unread: nothing computes
 from it. These tests hold its three tables to the newest published version's model file,
-the industry map and the published hashes.
+the industry map and the published hashes, and the worked example to its own arithmetic.
 """
 
 from __future__ import annotations
@@ -66,3 +66,35 @@ def test_the_version_table_is_the_published_versions():
     hashes = {version: doc["config_hash"] for version, doc in PUBLISHED.items()}
     hashes["1"] = PUBLISHED["2"]["predecessor"]["config_hash"]  # built in: it has no file
     assert table == {version: value[:8] for version, value in hashes.items()}
+
+
+def test_the_worked_example_adds_up():
+    """Every factor of the model once, each product right, and the parts the total."""
+    rows = _rows("| Factor | Exposure, 09-30 | Factor return, 10-01 (%) | Contribution (%) |")
+    factors, totals = rows[:-3], {row[0].strip("*"): row[3].strip("*") for row in rows[-3:]}
+    styles = [s["code"] for s in PUBLISHED[NEWEST]["config"]["styles"]]
+    assert [row[0] for row in factors] == ["market", "ind_autos_parts", *styles]
+    for code, exposure, factor_return, contribution in factors:
+        product = float(exposure) * float(factor_return)
+        assert abs(product - float(contribution)) < 2e-4, code
+    explained = sum(float(row[3]) for row in factors)
+    assert abs(explained - float(totals["All factors"])) < 5e-4
+    parts = float(totals["All factors"]) + float(totals["Specific return"])
+    assert abs(parts - float(totals["Total return"])) < 1.5e-4
+
+
+def test_the_worked_examples_risk_adds_up():
+    rows = _rows("| Portfolio | Factor | Specific | Total | Factor share of variance |")
+    assert len(rows) == 3
+    for name, factor, specific, total, share in rows:
+        variance = float(factor) ** 2 + float(specific) ** 2
+        assert abs(variance**0.5 - float(total)) < 0.011, name
+        assert round(100 * float(factor) ** 2 / variance) == int(share.rstrip("%")), name
+
+
+def test_the_first_fully_observed_dates_name_every_style():
+    rows = _rows("| Styles | First fully observed | Share of ESTU cap observed on 1999-01-04 |")
+    styles = {s["code"] for s in PUBLISHED[NEWEST]["config"]["styles"]}
+    late = {row[0] for row in rows[1:]}
+    assert late < styles
+    assert rows[0][0] == f"the other {len(styles) - len(late)}"

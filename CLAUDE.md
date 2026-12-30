@@ -47,9 +47,10 @@ feature. When in doubt, refuse and explain.
 | The audit's other minor findings: a style lists a descriptor once and a model file records its hash; a descriptor's definition version reaches the hash; a reproduction under another configuration exits 6; `cumulative_return_year` only for whole years and `winsor_hit_rate_mean` the mean of the judged row (diagnostics configuration version 4) | M9 step 3 (fu#67: R2-2, R2-3, R2-4, R2-7, R2-8; ADR 0009, ADR 0008 and ADR 0005, amendments 2026-12-22) | **built** (0.29.0); no model number or published hash changes |
 | Recomputing years already computed (`fu backfill --recompute`): a new generation of states beside the old | M9 step 4 (fu#71; ADR 0006, amendment 2026-12-25) | **built** (0.30.0); no number or hash changes; version 4 recomputed on the host and loaded 2026-12-25 |
 | Alert limits set on the full history (diagnostics configuration version 5); each style's first fully observed date measured from a model's runs (`fu registry export --runs`) | M9 step 4 and M12 (fafnir#512, #75; ADR 0008, amendment 2026-12-27) | **built** (0.31.0); no model number or hash changes; the history was computed again with it after Symantec's prices were repaired (fafnir#515) and loaded 2026-12-27 |
-| The README, the usage guides (`docs/guides/`, run by `tests/test_guides.py`) and the methodology for version 4 (tables held to the model file by `tests/test_methodology.py`) | M12 (#73 to #75) | **built**; the methodology's first fully observed dates and real worked example (#75) are open; the history on repaired prices they waited for is loaded (2026-12-27) |
+| The README, the usage guides (`docs/guides/`, run by `tests/test_guides.py`) and the methodology for version 4 (tables held to the model file by `tests/test_methodology.py`) | M12 (#73 to #75) | **built**; the methodology's first fully observed dates and worked example added 2026-12-30; recording the dates in the factor registry is open, on the host (#75) |
 
-Version 4's history in fafnir was computed by 0.31.0 and loaded 2026-12-27.
+Version 4's history in fafnir was computed by 0.31.0: 1999 loaded 2026-12-27, 2000 to 2026
+recomputed after more price repairs and loaded 2026-12-28.
 
 Keep this table current. `ROADMAP.md` has the detail.
 

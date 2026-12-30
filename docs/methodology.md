@@ -2,11 +2,8 @@
 
 This is the model as fu 0.31.0 computes it. The tables give `us_equity_v1` version 4;
 section 11 says what each earlier version did differently. Where this guide and an
-[ADR](adr/README.md) disagree, the ADR governs, and the guide has a bug.
-
-> **Not here yet** ([#75](https://github.com/rtrimble13/fu/issues/75)): each factor's
-> first fully observed date, and a worked example on real history. Both are to be taken
-> from the history computed on repaired prices, loaded on 2026-12-27 (ROADMAP, M9 step 4).
+[ADR](adr/README.md) disagree, the ADR governs, and the guide has a bug. To follow one
+stock through every step first, start with the [worked example](#13-a-worked-example).
 
 ## 1. What the model is
 
@@ -174,6 +171,19 @@ Rules that hold for all of them:
 A high exposure means more of the thing named: a high Value exposure is a cheap stock, a
 high Investment exposure is heavy investment and issuance. No sign is turned to make an
 expected premium positive.
+
+**First fully observed dates.** A style is fully observed from the first date on which at
+least 90% of ESTU cap has an observed exposure, not an imputed one (ADR 0005). Measured on
+version 4's stored history on 2026-12-30:
+
+| Styles | First fully observed | Share of ESTU cap observed on 1999-01-04 |
+|---|---|---|
+| the other 12 | 1999-01-04, the model's first session | 99% or more |
+| `investment` | 1999-03-26 | 81% |
+| `growth` | 2000-03-27 | 82% |
+
+Before its date, 10% to 19% of the ESTU's cap has that style filled in from size and
+industry, so its returns mean less.
 
 ## 6. From descriptors to exposures
 
@@ -685,5 +695,105 @@ These come from the source data and are stated wherever results are reported.
 | Which industries are merged is decided over the whole history | The industry map's thin rule counts ESTU names from 1999 to 2026, so a 1999 security's model industry reflects later counts: a fixed look-ahead in the grouping, not in any security's code (ADR 0004, amendment 2026-12-21). Versions 2 to 4 use the map built on version 1's ESTU, by decision |
 | The model industries are coarse: 26 | Thin Fama-French industries are merged by rule (`maps/README.md` lists the groups; ADR 0004, amendments 2026-12-17 and 2026-12-18). Metals & Mining holds steel, gold, coal and other mining, for example, whose returns differ |
 | Spin-off price adjustment depends on manually maintained rows in the warehouse | Possible one-day return errors on spin-off dates; screened and flagged |
-| Growth needs several fiscal years | Largely imputed in the first years, and its factor returns there mean little. Its first fully observed date (at least 90% of ESTU cap observed, not imputed; ADR 0005) is not measured yet ([#75](https://github.com/rtrimble13/fu/issues/75)) |
+| Growth needs several fiscal years, and Investment a year-ago balance sheet | Growth is imputed for 10% to 18% of ESTU cap until 2000-03-27, and Investment for up to 19% until 1999-03-26 (section 5): their factor returns before those dates mean less |
 | No risk forecast in the model's first year, or longer | The covariance needs 252 complete sessions, so a style absent early in history delays it further |
+
+## 13. A worked example
+
+One stock and one session, from filing to forecast: General Motors, from the close of
+2026-09-30 to the close of 2026-10-01. The numbers are version 4's, as stored by run
+`14d4703c-f187-5d3b-815b-5e88b2ff668f` (fu 0.31.0, 2026-01-02 to 2026-12-23). A later
+repair of the prices and a recompute can change them.
+
+**From filings to descriptors.** GM closed at 77.00, a cap of $67,564 million. The latest
+quarter known that day was June's, filed on 2026-07-21. Three descriptors, in $ millions:
+
+| Descriptor | Statement value | Over cap |
+|---|---|---|
+| `book_to_price` | common equity 62,000 | 0.9177 |
+| `earnings_to_price` | net income of the last four quarters: 1,297 - 3,330 + 2,614 + 1,287 = 1,868 | 0.0276 |
+| `cash_flow_to_price` | operating cash flow of the same four: 7,103 + 6,795 + 2,950 + 6,354 = 23,202 | 0.3434 |
+
+**From descriptors to exposures** (section 6). The limits, mean and standard deviation come
+from that day's 1,664 ESTU stocks:
+
+| Descriptor | Winsor limits | GM, clipped | Cap-weighted mean | Standard deviation | Standardized |
+|---|---|---|---|---|---|
+| `book_to_price` | -1.1323 to 1.7774 | 0.9177 | 0.2045 | 0.3401 | 2.0967 |
+| `earnings_to_price` | -0.1548 to 0.2312 | 0.0276 | 0.0362 | 0.0629 | -0.1366 |
+| `cash_flow_to_price` | -0.2009 to 0.3399 | 0.3399 | 0.0503 | 0.0839 | 3.4522 |
+
+- **Value** has one descriptor. Filling in the 84 ESTU stocks with no usable book value
+  moves the mean and the spread a little, so the last step gives
+  (2.0967 - 0.0012) / 0.9803 = **2.1376**. GM is a cheap stock on book.
+- **Earnings Yield** combines two: 0.75 x -0.1366 + 0.25 x 3.4522 = 0.7606. Its standard
+  deviation over the ESTU is 0.8821, so the style is 0.7606 / 0.8821 = 0.8623, and
+  **0.8624** after the last step. GM's earnings are a little below the market's average for
+  its price and its cash flow is far above it; the winsor limit binds on the second.
+
+**From exposures to a return.** GM closed at 79.31 the next day, a return of 3.0000%. Each
+exposure of 09-30 is multiplied by its factor's return over 10-01:
+
+| Factor | Exposure, 09-30 | Factor return, 10-01 (%) | Contribution (%) |
+|---|---|---|---|
+| `market` | 1.0000 | 0.2291 | 0.2291 |
+| `ind_autos_parts` | 1.0000 | 0.5746 | 0.5746 |
+| `size` | -1.2145 | -0.3749 | 0.4553 |
+| `nonlinear_size` | 0.4138 | 0.3730 | 0.1543 |
+| `beta` | 0.0829 | 0.2629 | 0.0218 |
+| `residual_volatility` | -0.6430 | 0.3720 | -0.2392 |
+| `momentum` | 0.3721 | 0.2961 | 0.1102 |
+| `short_term_reversal` | 1.0477 | 0.1635 | 0.1713 |
+| `value` | 2.1376 | 0.0407 | 0.0869 |
+| `earnings_yield` | 0.8624 | 0.1954 | 0.1685 |
+| `growth` | -0.0698 | -0.0516 | 0.0036 |
+| `leverage` | 2.4119 | -0.1511 | -0.3644 |
+| `liquidity` | 0.4320 | 0.0232 | 0.0100 |
+| `dividend_yield` | 0.3221 | -0.0187 | -0.0060 |
+| `profitability` | -1.4586 | 0.2224 | -0.3244 |
+| `investment` | -1.4432 | -0.1337 | 0.1930 |
+| **All factors** | | | **1.2446** |
+| **Specific return** | | | **1.7554** |
+| **Total return** | | | **3.0000** |
+
+The model explains 1.24 of the 3.00 points: 0.23 from the market, 0.57 from the industry and
+0.44 from the styles. The other 1.76 is GM's own. A negative exposure to a factor that fell
+adds to the return: GM is small by the cap-weighted average, and large companies did worse
+that day.
+
+**Where a factor return comes from** (sections 7 and 8). One regression of the 1,664 stocks'
+returns gives all 41 factor returns; its R-squared was 0.247. Value's return, 0.0407%, is
+also the return of a portfolio: 715 stocks long and 949 short, gross 1.26 and net 0, with an
+exposure of 1 to Value and 0 to every other factor. GM's weight in it is +0.44%. Value's
+t-statistic was 0.47, so its return that day cannot be told from zero, and Size's was -6.07.
+Value's index went from 105.6432 to 105.6432 x 1.000407 = 105.6861.
+
+**Risk** (section 9), forecast at the close of 09-30, a year's volatility in percent:
+
+| Portfolio | Factor | Specific | Total | Factor share of variance |
+|---|---|---|---|---|
+| GM | 26.17 | 27.08 | 37.66 | 48% |
+| Microsoft | 22.92 | 25.78 | 34.50 | 44% |
+| Half of each | 18.87 | 18.70 | 26.57 | 50% |
+
+GM's total is `sqrt(26.17^2 + 27.08^2) = 37.66`. The factor and specific parts add as
+variances, never as volatilities. Holding both stocks cuts the risk because their specific
+returns are taken as independent, and because their factors partly offset: the model's
+correlation between the two is 0.08. The market is 31% of the pair's variance.
+
+**To read the same numbers** from the warehouse
+([Factor data](https://github.com/rtrimble13/fafnir/blob/main/doc/factors.md)):
+
+```bash
+duk fs GM --statement balance --period quarter --as-of 2026-09-30
+duk factor exposures GM --date 2026-09-30 --raw --model us_equity_v1@4
+duk factor exposures GM --date 2026-09-30 --model us_equity_v1@4
+duk factor returns -s 2026-10-01 -e 2026-10-01 --model us_equity_v1@4
+duk factor specific GM -s 2026-09-30 -e 2026-10-01 --model us_equity_v1@4
+duk factor covariance --date 2026-09-30 --model us_equity_v1@4
+```
+
+**How it was checked** (2026-12-30). The day was computed again from the stored descriptors,
+caps and returns by separate code that does not use fu. Over all 5,502 covered stocks the
+exposures agree with the stored ones within 4e-6 and the specific returns within 4e-9; the
+41 factor returns agree within 2e-10. The covariance matrix was read, not recomputed.
