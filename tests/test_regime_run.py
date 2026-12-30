@@ -34,7 +34,7 @@ import regime_support as rs
 from fu.artifacts import regime_manifest_schema
 from fu.cli import main
 from fu.data import FixtureSource
-from fu.errors import InputError, OutputInvariantError, ReproductionMismatch, UsageError
+from fu.errors import ExitCode, InputError, OutputInvariantError, ReproductionMismatch, UsageError
 from fu.regime.model import FIRST_DRAFT, RegimeModelFile
 from fu.regime.run import backfill_regime, compute_regime, reproduce_regime
 
@@ -291,6 +291,24 @@ def test_backfill_runs_each_vintage_change_and_resumes(fixture_dir: Path, tmp_pa
     assert all(m["run_type"] == "backfill" for m in manifests)
     again = backfill_regime(source, model, lo, hi, "backfill", tmp_path, allow_dirty=True)
     assert again["resumed"] == len(expected) and again["run"] == 0
+
+
+def test_a_backfill_with_refusals_exits_4_with_its_report(
+    fixture_dir: Path, tmp_path: Path
+) -> None:
+    """The count and the dates are both in the report: one name each, or raising fails."""
+    source = FixtureSource(fixture_dir)
+    model = _model(window__min_months=60, estimation__max_iter=2)
+    lo, hi = date(1989, 11, 1), date(1990, 9, 30)
+    with pytest.raises(OutputInvariantError) as caught:
+        backfill_regime(source, model, lo, hi, "backfill", tmp_path, allow_dirty=True)
+    assert caught.value.exit_code == ExitCode.OUTPUT_INVALID == 4
+    report = caught.value.context
+    assert report["refused"] == len(report["refused_dates"]) >= 1
+    assert report["refused"] + report["skipped"] == report["dates"] and report["run"] == 0
+    progress = json.loads(Path(report["progress"]).read_text())["dates"]
+    refused = sorted(k for k, v in progress.items() if v["outcome"] == "refused")
+    assert report["refused_dates"] == refused
 
 
 def test_the_cli_computes_a_run(

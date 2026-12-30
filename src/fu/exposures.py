@@ -137,7 +137,8 @@ def combine(parts: list[tuple[np.ndarray, float]]) -> np.ndarray:
     total = weights.sum(axis=0)
     with np.errstate(invalid="ignore"):
         out = np.nansum(values * weights, axis=0) / total
-    return np.where(total > 0, out, np.nan)
+    masked: np.ndarray = np.where(total > 0, out, np.nan)
+    return masked
 
 
 def orthogonalize(
